@@ -1,0 +1,27 @@
+# Vendor images - never published (bring your own, see README)
+images/
+*.tar
+*.tar.gz
+*.tar.xz
+*.md5sum
+*.qcow2
+*.vmdk
+*.iso
+
+# Secrets - credentials live in .env files only
+.env
+*.env
+secrets/
+
+# Containerlab runtime output (recreated on every deploy)
+clab-*/
+*.bak
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editor and OS clutter
+.vscode/
+.DS_Store
