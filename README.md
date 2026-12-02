@@ -1,0 +1,149 @@
+# NetOps Reference Lab
+
+A data center and five branch sites, built so that the source of truth drives
+everything: add a site in Nautobot, and the configuration, the deployment, the
+backup and the monitoring follow. Every design and hardening decision cites a
+published standard.
+
+**Live build status:** [devnetauto.com/lab](https://devnetauto.com/lab), read from
+[`status.json`](status.json) in this repository.
+
+> **v1 is in progress.** The topology and the source of truth are built and
+> verified. Config generation, backups and telemetry follow. See the status page
+> for where the build is today.
+
+![NetOps Reference Lab v1 topology](docs/img/topology-v1.svg)
+
+## What it is
+
+An enterprise WAN in hub-and-spoke form, running on [containerlab](https://containerlab.dev):
+
+- **2 data center cores** and **5 branch routers** (Arista cEOS), every branch
+  dual-homed to both cores over eBGP.
+- **One Linux host per branch** (one sub-interface per VLAN) and **one DC server**,
+  so there is real traffic and real endpoints to observe.
+- **Out-of-band management** for every device, in a dedicated management VRF.
+- **Nautobot** as the source of truth. Nornir renders and pushes configuration from
+  it; Nautobot itself never touches the network.
+
+Branch 5 is cabled from the start but is **not** in the source of truth: adding it
+in Nautobot and watching it come up is the demo.
+
+### The loop it demonstrates
+
+```
+Intent (Nautobot) -> collect current state -> validate -> approve
+   -> deploy (Nornir) -> collect again -> evidence (Git, dashboard)
+```
+
+Reading the network and changing it are kept separate. Collection runs before a
+change, to record the starting state, and after it, to verify the result. Data
+that is missing, failed or stale is shown as unknown, never as healthy.
+
+## Read an address, know where you are
+
+The numbering is a rule, not a list. The site number appears in the address, the
+AS number and the management address.
+
+| Example | Reads as |
+|---|---|
+| `10.3.40.10` | Site 3, VLAN 40 (voice), host `.10` |
+| `10.3.0.1` | Site 3 router loopback |
+| `10.3.1.0/31` | Site 3 WAN link to core 1 |
+| `AS 65003` | Site 3 |
+| `10.255.3.1` | Site 3 router, out-of-band management |
+
+Full design: [docs/01-topology.md](docs/01-topology.md).
+
+## Built to published standards
+
+Each control is traced to its source in
+[docs/00-design-references.md](docs/00-design-references.md). Among them:
+
+- **BGP session protection:** per-neighbor authentication, TTL security, route
+  limits and prefix filters (RFC 7454), with BFD for fast failover (RFC 5880).
+- **Out-of-band management** in a dedicated VRF (NSA guidance, DISA Arista STIG).
+- **VLAN hygiene:** VLAN 1 unused, a native VLAN that carries nothing else, unused
+  ports shut and parked (NSA Network Infrastructure Security Guidance).
+- **AAA** through two TACACS+ servers, with the local account for emergencies only,
+  and **time** from two authenticated NTP servers (NSA guidance).
+- **Addressing:** `/31` point-to-point links (RFC 3021) and private ASNs (RFC 6996).
+
+Every tool and image is pinned to an exact version, with image digests, in
+[standards/versions.md](standards/versions.md).
+
+## Repository layout
+
+```
+docs/               design, standards references, topology diagram
+topology/           containerlab topology (13 nodes, 17 links)
+nautobot/           Nautobot in Docker Compose
+  seed/             the intent: sites.yaml, and seed.py that loads it
+standards/          pinned versions
+status.json         build status shown on the project page
+services/           TACACS+ and NTP (Phase 3)
+templates/          configuration templates (Phase 4)
+backups/            configuration backups in Git (Phase 5)
+observability/      gNMI telemetry, Prometheus, Grafana (Phase 6)
+```
+
+## Run it
+
+What works today: the topology and the source of truth.
+
+### Requirements
+
+- Linux or WSL2 with Docker and containerlab (versions in
+  [standards/versions.md](standards/versions.md)), and
+  [uv](https://docs.astral.sh/uv/) for Python.
+- About 16 GB of free memory for the lab and its services.
+- The management network uses `10.255.0.0/16`. It must not overlap any network
+  your machine already uses.
+
+### Bring your own cEOS image
+
+Vendor images are never published here. Download **cEOS-lab 4.34.0F** from
+[arista.com](https://www.arista.com/en/support/software-download) (a free account
+is required) and import it under the tag the topology expects:
+
+```
+docker import <downloaded cEOS-lab 4.34.0F .tar.xz file> ceos:4.34.0F
+```
+
+### Start the lab, then Nautobot
+
+```
+# 1. The network (prefix with sudo if your user can't run containerlab directly)
+containerlab deploy -t topology/lab.clab.yml
+
+# 2. Nautobot: create .env from the example and replace every change-me
+cd nautobot
+cp .env.example .env
+docker compose up -d        # first start takes 3-5 minutes
+cd ..
+
+# 3. Load the intent
+uv sync
+uv run python nautobot/seed/seed.py --plan   # show what will be loaded; changes nothing
+uv run python nautobot/seed/seed.py          # load it
+```
+
+Nautobot is then at <http://localhost:8080> (log in with the superuser from
+`nautobot/.env`). The seed script is safe to run again: a second run reports
+`0 created, 0 updated`.
+
+Start the lab before Nautobot: Nautobot joins the lab's management network.
+
+### Stop it
+
+```
+cd nautobot && docker compose down && cd ..     # add -v to also delete Nautobot's data
+containerlab destroy -t topology/lab.clab.yml
+```
+
+Stop Nautobot first, so the lab's management network is free to remove.
+
+## License
+
+[Apache License 2.0](LICENSE). Vendor images are not included and are covered by
+their own licenses.
