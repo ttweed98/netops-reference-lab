@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "updated": "2026-12-02",
+  "phases": [
+    { "n": 0, "name": "Repo, design and standards", "status": "done" },
+    { "n": 1, "name": "Topology in containerlab", "status": "done" },
+    { "n": 2, "name": "Nautobot as source of truth", "status": "done" },
+    { "n": 3, "name": "TACACS+ and NTP services", "status": "active" },
+    { "n": 4, "name": "Config generation and deploy", "status": "next" },
+    { "n": 5, "name": "Backups to Git", "status": "next" },
+    { "n": 6, "name": "Telemetry and dashboard", "status": "next" },
+    { "n": 7, "name": "README and recorded demo", "status": "next" }
+  ],
+  "log": [
+    {
+      "date": "2026-12-02",
+      "phase": 2,
+      "title": "The source of truth, loaded from one small file",
+      "body": "Nautobot 3.2 runs in Docker beside the lab, and only its web front end sits on the management network; the database and queue are on an internal network. The intent comes from a short file that lists the sites and the VLAN plan. A loader derives everything else from the site number: 11 devices, 101 IP addresses, 58 prefixes, 43 VLANs and 14 cables, and it loads them through the API. Running it again changes nothing. Branch 5 is left out on purpose, because adding it is the demo."
+    },
+    {
+      "date": "2026-12-02",
+      "phase": 1,
+      "title": "Thirteen nodes from one file",
+      "body": "One containerlab file brings up 7 Arista cEOS routers and 6 Linux hosts, with every router's management port in a dedicated management VRF. Every management address answered, and LLDP confirmed the cabling port by port. LLDP also showed every router to every other one across the shared management network, so whether to turn it off there is now an open hardening decision."
+    },
+    {
+      "date": "2026-12-01",
+      "phase": 0,
+      "title": "Design first, with every decision sourced",
+      "body": "Settled the topology and a numbering scheme where an address tells you the site and the purpose: 10.<site>.<vlan>.x, AS 6500<site>. Checked every design choice against the IETF RFCs, NSA hardening guidance, DISA STIGs, and Cisco and Arista design guides, and adopted the gaps they found: a management VRF, a dedicated native VLAN, BGP session hardening with BFD, two TACACS+ servers and two NTP servers. Pinned every tool version."
+    }
+  ]
+}
