@@ -246,9 +246,6 @@ def apply(nb, intent):
     global_ns = nb.ipam.namespaces.get(name="Global")
 
     print("Organization")
-    ensure(nb.extras.custom_fields, "custom field bgp_asn", {"label": "BGP ASN"},
-           {"key": "bgp_asn", "label": "BGP ASN", "type": "integer", "content_types": ["dcim.location"],
-            "description": "BGP autonomous system of the site (65000 + site number)"})
     site_type = ensure(nb.dcim.location_types, "location type Site", {"name": "Site"},
                        {"name": "Site", "content_types": ["dcim.device", "ipam.prefix", "ipam.vlan", "ipam.vlangroup"]})
     locations = {}
@@ -256,7 +253,7 @@ def apply(nb, intent):
         locations[s["name"]] = ensure(
             nb.dcim.locations, f"location {s['name']}", {"name": s["name"]},
             {"name": s["name"], "location_type": site_type.id, "status": active.id},
-            {"description": s["description"], "custom_fields": {"bgp_asn": s["bgp_asn"]}})
+            {"description": s["description"], "asn": s["bgp_asn"]})
 
     print("Device types, platforms, roles")
     arista = ensure(nb.dcim.manufacturers, "manufacturer Arista", {"name": "Arista"}, {"name": "Arista"})
