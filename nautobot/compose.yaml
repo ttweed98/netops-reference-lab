@@ -1,0 +1,94 @@
+# Nautobot for the NetOps Reference Lab (Phase 2).
+# Start the lab first: Nautobot joins containerlab's netops-mgmt network.
+# Run from this folder: docker compose up -d
+
+name: netops-nautobot
+
+# Shared settings for the three containers that run Nautobot itself.
+x-nautobot-common: &nautobot-common
+  image: networktocode/nautobot:3.2.10-py3.13@sha256:1a3550d0de2c07c20b17c6ea6e1a4cada445ec378fc86ff0d9d9988a5fa1c31c
+  env_file: .env
+
+services:
+  nautobot:
+    <<: *nautobot-common
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/health/ > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 5m
+      retries: 3
+    networks:
+      backend:
+      mgmt:
+        ipv4_address: 10.255.100.10
+
+  celery-worker:
+    <<: *nautobot-common
+    entrypoint: ["nautobot-server", "celery", "worker", "--loglevel", "INFO", "--events"]
+    depends_on:
+      nautobot:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nautobot-server celery inspect ping --destination celery@$$HOSTNAME"]
+      interval: 30s
+      timeout: 15s
+      start_period: 60s
+      retries: 3
+    networks:
+      - backend
+
+  celery-beat:
+    <<: *nautobot-common
+    entrypoint: ["nautobot-server", "celery", "beat", "--loglevel", "INFO"]
+    depends_on:
+      nautobot:
+        condition: service_healthy
+    networks:
+      - backend
+
+  postgres:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: ${NAUTOBOT_DB_NAME}
+      POSTGRES_USER: ${NAUTOBOT_DB_USER}
+      POSTGRES_PASSWORD: ${NAUTOBOT_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - backend
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    environment:
+      REDIS_PASSWORD: ${NAUTOBOT_REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - backend
+
+volumes:
+  postgres-data:
+
+networks:
+  backend:
+    internal: true
+  mgmt:
+    name: netops-mgmt
+    external: true
