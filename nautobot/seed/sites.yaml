@@ -1,0 +1,49 @@
+# Intent loaded into Nautobot by seed.py.
+#
+# Only the sites and the VLAN plan are listed here. Every address, interface,
+# VLAN assignment and cable is derived from the site number by the rules in
+# docs/01-topology.md (site number = 2nd octet = AS 6500N = mgmt 3rd octet).
+#
+# br5 is deliberately absent: the demo adds it.
+
+sites:
+  - name: DC
+    number: 0
+    kind: dc
+    description: Data center
+  - name: BR1
+    number: 1
+    kind: branch
+    description: Branch 1
+  - name: BR2
+    number: 2
+    kind: branch
+    description: Branch 2
+  - name: BR3
+    number: 3
+    kind: branch
+    description: Branch 3
+  - name: BR4
+    number: 4
+    kind: branch
+    description: Branch 4
+
+# Routed VLANs at every branch. VLAN ID = 3rd octet: 10.<site>.<vid>.0/24, gateway .1
+branch_vlans:
+  10: DATA
+  20: PRINTERS
+  30: SERVERS
+  40: VOICE
+  50: WIRELESS_USERS
+  60: WIRELESS_APS
+  100: SECURITY
+  200: NETWORK_MGT
+
+# Routed VLANs in the data center (v1: servers only)
+dc_vlans:
+  30: SERVERS
+
+# Layer-2-only VLANs at every site (no SVI, no subnet)
+l2_vlans:
+  998: PARKING
+  999: NATIVE
