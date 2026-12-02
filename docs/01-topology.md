@@ -88,7 +88,7 @@ Trunks allow **only the VLANs in use** and are set to trunk mode explicitly; acc
 
 ### Out-of-band management (`10.255.0.0/16`)
 
-Every router's `Management1` sits in a dedicated VRF named **`MGMT`**, so management traffic never touches the data plane (Arista AVD reference design; DISA Arista STIG ARST-L2-000200; NSA *Performing Out-of-Band Network Management*).
+Every router's `Management0` sits in a dedicated VRF named **`MGMT`**, so management traffic never touches the data plane (Arista AVD reference design; DISA Arista STIG ARST-L2-000200; NSA *Performing Out-of-Band Network Management*).
 
 | Device | Mgmt IP |
 |---|---|
@@ -151,6 +151,17 @@ Example, branch 3: `10.3.1.0/31` (core-01 `.0`, br3 `.1`) and `10.3.1.2/31` (cor
 | BFD on every WAN BGP session, for sub-second failover | RFC 5880; Arista AVD reference design |
 
 Exact EOS syntax is verified on cEOS 4.34.0F in Phase 4 before it goes into a template.
+
+### Management network and the host LAN
+
+The out-of-band network is 10.255.0.0/16 on the Docker bridge `netops-mgmt`
+(gateway 10.255.255.254). All lab services attach to it.
+
+The lab host's own LAN is 10.0.0.0/24, which overlaps the DC site block
+(10.0.0.0/16). This is safe only because the data plane has no path to the host.
+
+**Rule:** never add a route from the host or any service into the lab's
+10.0.x data plane. Services reach devices only through 10.255.0.0/16.
 
 ## Management-plane standards (every device)
 

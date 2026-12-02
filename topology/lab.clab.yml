@@ -1,0 +1,77 @@
+name: netops-ref
+
+mgmt:
+  network: netops-mgmt
+  ipv4-subnet: 10.255.0.0/16
+  ipv4-gw: 10.255.255.254
+
+topology:
+  kinds:
+    arista_ceos:
+      image: ceos:4.34.0F
+      env:
+        CLAB_MGMT_VRF: MGMT
+    linux:
+      image: alpine:3.24.4
+  nodes:
+    dc-core-01:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.0.1
+    dc-core-02:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.0.2
+    br1-rtr-01:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.1.1
+    br2-rtr-01:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.2.1
+    br3-rtr-01:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.3.1
+    br4-rtr-01:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.4.1
+    br5-rtr-01:
+      kind: arista_ceos
+      mgmt-ipv4: 10.255.5.1
+    dc-srv-01:
+      kind: linux
+      mgmt-ipv4: 10.255.0.10
+    br1-host-01:
+      kind: linux
+      mgmt-ipv4: 10.255.1.10
+    br2-host-01:
+      kind: linux
+      mgmt-ipv4: 10.255.2.10
+    br3-host-01:
+      kind: linux
+      mgmt-ipv4: 10.255.3.10
+    br4-host-01:
+      kind: linux
+      mgmt-ipv4: 10.255.4.10
+    br5-host-01:
+      kind: linux
+      mgmt-ipv4: 10.255.5.10
+  links:
+    # Core to core
+    - endpoints: ["dc-core-01:eth6", "dc-core-02:eth6"]
+    # dc-core01 to each branch: core port = branch number, branch side eth1
+    - endpoints: ["dc-core-01:eth1", "br1-rtr-01:eth1"]
+    - endpoints: ["dc-core-01:eth2", "br2-rtr-01:eth1"]
+    - endpoints: ["dc-core-01:eth3", "br3-rtr-01:eth1"]
+    - endpoints: ["dc-core-01:eth4", "br4-rtr-01:eth1"]
+    - endpoints: ["dc-core-01:eth5", "br5-rtr-01:eth1"]
+    # dc-core-02 to each branch: core port = branch number, branch side eth2
+    - endpoints: ["dc-core-02:eth1", "br1-rtr-01:eth2"]
+    - endpoints: ["dc-core-02:eth2", "br2-rtr-01:eth2"]
+    - endpoints: ["dc-core-02:eth3", "br3-rtr-01:eth2"]
+    - endpoints: ["dc-core-02:eth4", "br4-rtr-01:eth2"]
+    - endpoints: ["dc-core-02:eth5", "br5-rtr-01:eth2"]
+    # LAN segments: router port to host eth1
+    - endpoints: ["dc-core-01:eth7", "dc-srv-01:eth1"]
+    - endpoints: ["br1-rtr-01:eth3", "br1-host-01:eth1"]
+    - endpoints: ["br2-rtr-01:eth3", "br2-host-01:eth1"]
+    - endpoints: ["br3-rtr-01:eth3", "br3-host-01:eth1"]
+    - endpoints: ["br4-rtr-01:eth3", "br4-host-01:eth1"]
+    - endpoints: ["br5-rtr-01:eth3", "br5-host-01:eth1"]
