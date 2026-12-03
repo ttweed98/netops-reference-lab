@@ -1,0 +1,634 @@
+{
+  "bgp_routing_instances": [
+    {
+      "address_families": [
+        {
+          "afi_safi": "IPV4_UNICAST"
+        }
+      ],
+      "autonomous_system": {
+        "asn": 65003
+      },
+      "endpoints": [
+        {
+          "address_families": [
+            {
+              "afi_safi": "IPV4_UNICAST",
+              "export_policy": "RM-CORE-OUT",
+              "import_policy": "RM-CORE-IN"
+            }
+          ],
+          "description": "",
+          "enabled": true,
+          "peer": {
+            "routing_instance": {
+              "autonomous_system": {
+                "asn": 65000
+              },
+              "device": {
+                "name": "dc-core-01"
+              }
+            },
+            "source_ip": {
+              "host": "10.3.1.0"
+            }
+          },
+          "role": {
+            "name": "bgp-branch-uplink"
+          },
+          "secret": {
+            "name": "lab-bgp-as65003"
+          },
+          "source_interface": null,
+          "source_ip": {
+            "host": "10.3.1.1"
+          }
+        },
+        {
+          "address_families": [
+            {
+              "afi_safi": "IPV4_UNICAST",
+              "export_policy": "RM-CORE-OUT",
+              "import_policy": "RM-CORE-IN"
+            }
+          ],
+          "description": "",
+          "enabled": true,
+          "peer": {
+            "routing_instance": {
+              "autonomous_system": {
+                "asn": 65000
+              },
+              "device": {
+                "name": "dc-core-02"
+              }
+            },
+            "source_ip": {
+              "host": "10.3.1.2"
+            }
+          },
+          "role": {
+            "name": "bgp-branch-uplink"
+          },
+          "secret": {
+            "name": "lab-bgp-as65003"
+          },
+          "source_interface": null,
+          "source_ip": {
+            "host": "10.3.1.3"
+          }
+        }
+      ],
+      "router_id": {
+        "host": "10.3.0.1"
+      }
+    }
+  ],
+  "config_context": {
+    "aaa": {
+      "local_account": {
+        "role": "network-admin",
+        "secrets_group": "lab-local-account",
+        "username": "breakglass"
+      },
+      "tacacs": {
+        "secrets_group": "lab-tacacs",
+        "servers": [
+          "10.255.100.21",
+          "10.255.100.22"
+        ],
+        "timeout": 5
+      }
+    },
+    "bgp": {
+      "bfd": {
+        "interval_ms": 300,
+        "min_rx_ms": 300,
+        "multiplier": 3
+      },
+      "community_asn": 65000,
+      "maximum_routes": {
+        "minimum": 10,
+        "multiplier": 2,
+        "warning_percent": 75
+      },
+      "roles": {
+        "bgp-branch-uplink": {
+          "bfd": true,
+          "default_originate": false,
+          "expected_routes": 1,
+          "gtsm_max_hops": 1,
+          "send_community": false,
+          "set_site_community": false
+        },
+        "bgp-core-downlink": {
+          "bfd": true,
+          "default_originate": true,
+          "expected_routes": 1,
+          "gtsm_max_hops": 1,
+          "send_community": false,
+          "set_site_community": true
+        },
+        "bgp-core-ibgp": {
+          "bfd": false,
+          "default_originate": false,
+          "expected_routes": 8,
+          "gtsm_max_hops": null,
+          "send_community": true,
+          "set_site_community": false
+        }
+      }
+    },
+    "dns": {
+      "domain": "mgmt.netops.internal",
+      "enabled": false,
+      "servers": [
+        "10.255.100.61",
+        "10.255.100.62"
+      ]
+    },
+    "login": {
+      "banner": "AUTHORIZED USE ONLY\nThis device is part of the NetOps Reference Lab. All access and activity\nare logged and monitored. Disconnect now if you are not authorized.\n",
+      "exec_timeout_minutes": 5,
+      "max_failed_attempts": 3
+    },
+    "management": {
+      "allowed_sources": [
+        "10.255.100.0/24",
+        "10.255.255.254/32"
+      ],
+      "default_gateway": "10.255.255.254",
+      "lldp": false,
+      "vrf": "MGMT"
+    },
+    "ntp": {
+      "key_algorithm": "sha1",
+      "key_id": 1,
+      "secrets_group": "lab-ntp",
+      "servers": [
+        "10.255.100.31",
+        "10.255.100.32"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "connected_interface": {
+        "device": {
+          "name": "dc-core-01"
+        },
+        "ip_addresses": [
+          {
+            "host": "10.3.1.0"
+          }
+        ],
+        "name": "Ethernet3"
+      },
+      "description": "to dc-core-01",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.1.1/31",
+          "host": "10.3.1.1",
+          "mask_length": 31
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Ethernet1",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": {
+        "device": {
+          "name": "dc-core-02"
+        },
+        "ip_addresses": [
+          {
+            "host": "10.3.1.2"
+          }
+        ],
+        "name": "Ethernet3"
+      },
+      "description": "to dc-core-02",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.1.3/31",
+          "host": "10.3.1.3",
+          "mask_length": 31
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Ethernet2",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": {
+        "device": {
+          "name": "br3-host-01"
+        },
+        "ip_addresses": [],
+        "name": "eth1"
+      },
+      "description": "to br3-host-01 eth1 (trunk)",
+      "enabled": true,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "TAGGED",
+      "name": "Ethernet3",
+      "parent_interface": null,
+      "tagged_vlans": [
+        {
+          "name": "DATA",
+          "vid": 10
+        },
+        {
+          "name": "PRINTERS",
+          "vid": 20
+        },
+        {
+          "name": "SERVERS",
+          "vid": 30
+        },
+        {
+          "name": "VOICE",
+          "vid": 40
+        },
+        {
+          "name": "WIRELESS_USERS",
+          "vid": 50
+        },
+        {
+          "name": "WIRELESS_APS",
+          "vid": 60
+        },
+        {
+          "name": "SECURITY",
+          "vid": 100
+        },
+        {
+          "name": "NETWORK_MGT",
+          "vid": 200
+        }
+      ],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "NATIVE",
+        "vid": 999
+      },
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "unused",
+      "enabled": false,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "ACCESS",
+      "name": "Ethernet4",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "PARKING",
+        "vid": 998
+      },
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "unused",
+      "enabled": false,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "ACCESS",
+      "name": "Ethernet5",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "PARKING",
+        "vid": 998
+      },
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "unused",
+      "enabled": false,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "ACCESS",
+      "name": "Ethernet6",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "PARKING",
+        "vid": 998
+      },
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "unused",
+      "enabled": false,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "ACCESS",
+      "name": "Ethernet7",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "PARKING",
+        "vid": 998
+      },
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "Router ID",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.0.1/32",
+          "host": "10.3.0.1",
+          "mask_length": 32
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Loopback0",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.255.3.1/16",
+          "host": "10.255.3.1",
+          "mask_length": 16
+        }
+      ],
+      "mgmt_only": true,
+      "mode": null,
+      "name": "Management0",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": null,
+      "vrf": {
+        "name": "MGMT"
+      }
+    },
+    {
+      "connected_interface": null,
+      "description": "DATA gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.10.1/24",
+          "host": "10.3.10.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan10",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "PRINTERS gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.20.1/24",
+          "host": "10.3.20.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan20",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "SERVERS gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.30.1/24",
+          "host": "10.3.30.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan30",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "VOICE gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.40.1/24",
+          "host": "10.3.40.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan40",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "WIRELESS_USERS gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.50.1/24",
+          "host": "10.3.50.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan50",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "WIRELESS_APS gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.60.1/24",
+          "host": "10.3.60.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan60",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "SECURITY gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.100.1/24",
+          "host": "10.3.100.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan100",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    },
+    {
+      "connected_interface": null,
+      "description": "NETWORK_MGT gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.3.200.1/24",
+          "host": "10.3.200.1",
+          "mask_length": 24
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan200",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
+    }
+  ],
+  "location": {
+    "description": "Branch 3",
+    "name": "BR3",
+    "prefixes": [
+      {
+        "prefix": "10.3.0.0/16"
+      }
+    ],
+    "vlan_groups": [
+      {
+        "name": "BR3",
+        "vlans": [
+          {
+            "name": "DATA",
+            "vid": 10
+          },
+          {
+            "name": "PRINTERS",
+            "vid": 20
+          },
+          {
+            "name": "SERVERS",
+            "vid": 30
+          },
+          {
+            "name": "VOICE",
+            "vid": 40
+          },
+          {
+            "name": "WIRELESS_USERS",
+            "vid": 50
+          },
+          {
+            "name": "WIRELESS_APS",
+            "vid": 60
+          },
+          {
+            "name": "SECURITY",
+            "vid": 100
+          },
+          {
+            "name": "NETWORK_MGT",
+            "vid": 200
+          },
+          {
+            "name": "PARKING",
+            "vid": 998
+          },
+          {
+            "name": "NATIVE",
+            "vid": 999
+          }
+        ]
+      }
+    ]
+  },
+  "name": "br3-rtr-01",
+  "platform": {
+    "name": "arista_eos",
+    "network_driver": "arista_eos"
+  },
+  "primary_ip4": {
+    "address": "10.255.3.1/16",
+    "host": "10.255.3.1",
+    "mask_length": 16
+  },
+  "role": {
+    "name": "branch-router"
+  },
+  "status": {
+    "name": "Active"
+  }
+}

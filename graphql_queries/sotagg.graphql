@@ -1,0 +1,59 @@
+# Golden Config SoTAgg query: the one query rendered per device (design doc §4.5).
+# Templates read only what this returns, plus config context. CI renders from the
+# same output, exported per device to tests/fixtures/ by nautobot/setup/export_fixtures.py.
+# Secrets appear by NAME only (Nautobot holds references; values stay in Vault).
+query ($device_id: ID!) {
+  device(id: $device_id) {
+    name
+    platform { name network_driver }
+    role { name }
+    status { name }
+    primary_ip4 { address host mask_length }
+    config_context
+    location {
+      name
+      description
+      prefixes { prefix }
+      vlan_groups { name vlans { vid name } }
+    }
+    interfaces {
+      name
+      description
+      enabled
+      mode
+      type
+      mgmt_only
+      vrf { name }
+      ip_addresses { address host mask_length }
+      untagged_vlan { vid name }
+      tagged_vlans { vid name }
+      parent_interface { name }
+      connected_interface {
+        name
+        device { name }
+        ip_addresses { host }
+      }
+    }
+    bgp_routing_instances {
+      autonomous_system { asn }
+      router_id { host }
+      address_families { afi_safi }
+      endpoints {
+        description
+        enabled
+        role { name }
+        source_ip { host }
+        source_interface { name }
+        secret { name }
+        address_families { afi_safi import_policy export_policy }
+        peer {
+          source_ip { host }
+          routing_instance {
+            autonomous_system { asn }
+            device { name }
+          }
+        }
+      }
+    }
+  }
+}
