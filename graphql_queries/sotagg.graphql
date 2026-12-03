@@ -1,8 +1,10 @@
-# Golden Config SoTAgg query: the one query rendered per device (design doc §4.5).
-# Templates read only what this returns, plus config context. CI renders from the
-# same output, exported per device to tests/fixtures/ by nautobot/setup/export_fixtures.py.
-# Secrets appear by NAME only (Nautobot holds references; values stay in Vault).
 query ($device_id: ID!) {
+  # Golden Config SoTAgg query: the one query rendered per device (design doc §4.5).
+  # Templates read only what this returns, plus config context. CI renders from the
+  # same output, exported per device to tests/fixtures/ by nautobot/setup/export_fixtures.py.
+  # Secrets appear by NAME only (Nautobot holds references; values stay in Vault).
+  # Golden Config requires the stored query to START with exactly
+  # `query ($device_id: ID!)`, so these notes sit inside it, not above it.
   device(id: $device_id) {
     name
     platform { name network_driver }
