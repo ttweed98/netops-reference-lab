@@ -30,7 +30,7 @@ data_schema:
     management:
       type: object
       additionalProperties: false
-      required: [vrf, default_gateway, allowed_sources, lldp]
+      required: [vrf, default_gateway, allowed_sources, lldp, tls]
       properties:
         vrf: {type: string, pattern: "^[A-Z][A-Z0-9_-]*$"}
         default_gateway: {$ref: "#/definitions/ipv4"}
@@ -41,6 +41,20 @@ data_schema:
           minItems: 1
           uniqueItems: true
         lldp: {type: boolean}
+        tls:
+          type: object
+          additionalProperties: false
+          required: [profile, versions, certificate, key]
+          properties:
+            profile: {type: string, pattern: "^[A-Z][A-Z0-9_-]*$"}
+            versions:
+              # NIST SP 800-52r2: TLS 1.2 or later only.
+              type: array
+              items: {enum: ["1.2", "1.3"]}
+              minItems: 1
+              uniqueItems: true
+            certificate: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.crt$"}
+            key: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.key$"}
     aaa:
       type: object
       additionalProperties: false
@@ -88,8 +102,9 @@ data_schema:
     login:
       type: object
       additionalProperties: false
-      required: [exec_timeout_minutes, max_failed_attempts, banner]
+      required: [exec_timeout_minutes, max_failed_attempts, lockout_minutes, banner]
       properties:
         exec_timeout_minutes: {type: integer, minimum: 1, maximum: 5}   # standard F: <= 5 min
         max_failed_attempts: {type: integer, minimum: 1, maximum: 3}    # standard F: <= 3
+        lockout_minutes: {type: integer, minimum: 15, maximum: 1440}   # AC-7: a lockout too short to slow guessing is refused
         banner: {type: string, minLength: 1}

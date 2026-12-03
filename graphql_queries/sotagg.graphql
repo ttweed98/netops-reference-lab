@@ -24,7 +24,7 @@ query ($device_id: ID!) {
       type
       mgmt_only
       vrf { name }
-      ip_addresses { address host mask_length }
+      ip_addresses { address host mask_length parent { prefix } }
       untagged_vlan { vid name }
       tagged_vlans { vid name }
       parent_interface { name }
@@ -50,7 +50,7 @@ query ($device_id: ID!) {
           source_ip { host }
           routing_instance {
             autonomous_system { asn }
-            device { name }
+            device { name location { name prefixes { prefix } } }
           }
         }
       }

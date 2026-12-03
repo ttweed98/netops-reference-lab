@@ -91,6 +91,8 @@ def main():
             "an unknown key": lambda d: d["ntp"].__setitem__("sever", "typo"),
             "a secret value where a group name belongs": lambda d: d["ntp"].__setitem__("secrets_group", "S3cr3t!"),
             "DNS on with one server": lambda d: (d["dns"].__setitem__("enabled", True), d["dns"]["servers"].pop()),
+            "TLS 1.1 allowed": lambda d: d["management"]["tls"]["versions"].append("1.1"),
+            "a 1-minute lockout": lambda d: d["login"].__setitem__("lockout_minutes", 1),
         },
         ("lab-bgp.yml", "lab-bgp"): {
             "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),

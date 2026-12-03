@@ -13,6 +13,7 @@ package = false
 
 [dependency-groups]
 dev = [
+    "jinja2==3.1.6",  # same as the Nautobot image: CI renders with Golden Config's engine
     "jsonschema==4.26.0",
     "tacacs-plus==2.6",
 ]

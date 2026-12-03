@@ -16,6 +16,11 @@ management:
     - 10.255.100.0/24      # lab services: Nautobot, TACACS+, NTP, telemetry, Vault, DNS
     - 10.255.255.254/32    # the lab host: host-run executor/collector, operator SSH
   lldp: false              # LLDP off on Management0 (decided session 4)
+  tls:                     # eAPI and gNMI (design doc §4.2, option A); NIST SP 800-52r2: TLS 1.2 minimum
+    profile: LAB-MGMT
+    versions: ["1.2", "1.3"]
+    certificate: mgmt.crt  # issued by Vault pki_int role router-mgmt; the executor installs it
+    key: mgmt.key          # generated on the router, never leaves it
 
 aaa:
   tacacs:                  # standard E; NSA §4.1, §4.2, §5.4
@@ -41,6 +46,7 @@ dns:
 login:                     # standard F; NSA §4.6, §7.4, §10.1
   exec_timeout_minutes: 5
   max_failed_attempts: 3
+  lockout_minutes: 15      # NIST SP 800-53 AC-7; DISA NDM SRG: 3 attempts, then lock (900 s on EOS)
   banner: |
     AUTHORIZED USE ONLY
     This device is part of the NetOps Reference Lab. All access and activity
