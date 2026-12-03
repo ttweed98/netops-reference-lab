@@ -1,0 +1,325 @@
+# Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
+
+**Status:** Approved 2026-12-03
+**Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
+**How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
+
+---
+
+## 1. Sources
+
+| Ref | Source |
+|---|---|
+| SIF | S. Baksh, sifbaksh.com: *Observability Is Not Monitoring: Turning Network State into Evidence* (2026-11-22); *Collector vs Executor: Reading the Network Is Not the Same as Changing It* (2026-09-18); *"Source of Truth" Is Confusing Network Automation Teams* (2026-05-22) |
+| BYERS | K. Byers: Netmiko (creator), NAPALM (co-author), Nornir (co-founder); pynet.twb-tech.com, incl. *Netmiko and what constitutes done* |
+| NAF | Network Automation Forum, *NAF Framework (Network Automation Architecture)*, https://reference.networkautomation.forum/Framework/Framework/ (CC0-1.0) |
+| ADELL | C. Adell Querol, *Designing Network Automation at Scale* (2026), https://designingnetworkautomation.com/ — ch. 4 Intent, 5 Source of Truth, 6 Execution, 13 Security, 16 Closed Loop |
+| MNO | D. Flores et al., *Modern Network Observability* (Packt, 2024) — ch. 6, 7, 10, 12 |
+| NIST-DNS | NIST SP 800-81r3, *Secure DNS Deployment Guide* (March 2026), https://doi.org/10.6028/NIST.SP.800-81r3 |
+| NSA | NSA, *Network Infrastructure Security Guidance* (PP-22-0266) |
+| STIG | DISA Network Device Management STIG, CISC-ND-000490 (one local account of last resort) |
+| GC | Nautobot Golden Config docs, https://docs.nautobot.com/projects/golden-config/ |
+| NB | Nautobot core docs: Secrets, Config Contexts, Config Context Schemas |
+| KEA | ISC Kea Administrator Reference Manual: DDNS (D2), High Availability hook |
+| RFC | RFC 2136 (dynamic update), RFC 2182 (secondary servers), RFC 4703 (DHCID conflict resolution), RFC 8945 (TSIG), RFC 7454 (BGP operations and security) |
+| NAPALM | NAPALM support matrix (EOS: commit confirm, config replace, compare config) |
+| CLAB | containerlab cEOS kind documentation |
+
+---
+
+## 2. Phase plan (renumbered)
+
+| # | Phase | Status |
+|---|---|---|
+| 0–3 | Repo, topology, Nautobot, TACACS+/NTP | Done |
+| 4 | Config generation + deploy (this document, §4) | Next |
+| 5 | **DDI: DHCP + DNS + IPAM** (this document, §5) | New |
+| 6 | Backups to Git | Was 5 |
+| 7 | Monitoring and evidence | Was 6 |
+| 8 | README + demo | Was 7 |
+
+`status.json` and the landing page move to eight phases in the first Phase 4 commit.
+
+---
+
+## 3. The lab mapped to the NAF building blocks
+
+NAF defines six building blocks. The network itself is outside them.
+
+| NAF block | In this lab | Key NAF clauses |
+|---|---|---|
+| **Intent** | Nautobot (devices, IPAM, VLANs, ASNs, config context, DNS records, secret *references*) | MUST represent any network aspect in structured form, incl. IP addressing, routing, secrets, policies; MUST support CRUD; MUST expose a documented API |
+| **Executor** | Nornir executor tasks (config push, Kea/BIND changes) | MUST use network write interfaces; input SHOULD come from intended state; SHOULD offer dry-run; SHOULD be transactional and idempotent |
+| **Collector** | gnmic, Nornir read tasks (`svc-collector`), Golden Config backups, Kea lease reads, DNS checks | MUST read live data through read interfaces; SHOULD normalize data |
+| **Observability** | Prometheus, Golden Config compliance, check-tool results | MUST persist history with programmatic access; SHOULD have a query language; SHOULD raise events when actual ≠ intended; MAY enrich with intent |
+| **Orchestration** | Orchestrator package (§4.7) | MUST coordinate across blocks and MUST NOT touch the network; SHOULD be event-driven, support rollback, dry-run, scheduling, logging/traceability |
+| **Presentation** | Nautobot UI, Grafana, devnetauto.com/lab | MUST provide robust authentication and authorization |
+| *(cross-cutting)* | Git + GitHub Actions | All components SHOULD use version control and CI/CD |
+
+Supporting services (Vault, TACACS+, NTP, DNS, DHCP) are infrastructure the blocks depend on, not NAF blocks.
+
+The read path and the write path stay separate: Collector tasks use read-only credentials and never change the network; only the Executor writes (SIF, *Collector vs Executor*). Intent is what the network should be, operational state is what it is, and drift is the gap between them (SIF, *Source of Truth*).
+
+---
+
+## 4. Phase 4: config generation and deploy
+
+### 4.1 Intent additions
+
+**Custom Nautobot image.** Nautobot 3.2.10 plus these apps, pinned exactly:
+
+| App | Version | Released | Needs |
+|---|---|---|---|
+| nautobot-golden-config | 3.1.0 | 2026-11-13 | Nautobot ≥ 3.1.0, nautobot-plugin-nornir ≥ 3.4.0 |
+| nautobot-plugin-nornir | 3.4.0 | 2026-11-10 | nornir-nautobot 5.x (NAPALM 5.x) |
+| nornir-nautobot | 5.0.1 | 2026-11-11 | — |
+| nautobot-secrets-providers (`hashicorp` extra) | 4.1.0 | 2026-10-14 | Nautobot ≥ 3.1.0 |
+| nautobot-dns-models | 3.0.0 | 2026-11-10 | Nautobot ≥ 3.1.0 (used in Phase 5; installed now so the image is built once) |
+
+Golden Config settings: intended, backup and compliance **on**; `enable_deploy` and `enable_plan` **off** (Nautobot never changes the network); `enable_postprocessing` **on** (§4.2). Jinja environment as the GC docs recommend: `StrictUndefined`, `trim_blocks: true`, `lstrip_blocks: false`.
+
+**Config context for service data and secret references.** Server IPs, domain name, and the *names* of secrets (never values) live in config context, loaded from the lab repo. `[NAF Intent: MUST represent … secrets, policies]` NB describes config context as data attached to groups of devices for automated configuration, with syslog servers as its own example.
+
+Example shape (illustrative, final keys set during build):
+
+```yaml
+# config_contexts/global.yml
+ntp:
+  servers: [10.255.100.31, 10.255.100.32]
+  key_id: 1
+  key_secret_group: ntp-key          # reference only
+tacacs:
+  servers: [10.255.100.21, 10.255.100.22]
+  key_secret_group: tacacs-key       # reference only
+dns:
+  domain: netops.internal
+  servers_mgmt: [10.255.100.61, 10.255.100.62]
+```
+
+**Schemas.** Every config context has a JSON Schema (draft 7). Nautobot rejects a save that fails validation. `[NAF Intent: SHOULD support custom validation]` ADELL ch. 4: reject bad intent by default, using typed schemas rather than hand-rolled regexes.
+
+### 4.2 Secrets: HashiCorp Vault
+
+Nautobot stores only *references* to secrets, never the values (NB, Secrets). The values live in Vault. `[NAF Intent: MUST represent secrets]` ADELL ch. 4/13: secrets are references; the source of truth never stores values; generate or resolve credentials at run time.
+
+| Item | Design |
+|---|---|
+| Service | HashiCorp Vault, container on `netops-mgmt` at `10.255.100.51`, version pinned by tag + digest at build |
+| Engine | KV v2 |
+| Audit | Audit device on: every secret read is logged (ADELL ch. 13: a secrets store logs reads, a database doesn't) |
+| AppRoles | `nautobot` (render-time secrets), `executor` (`svc-executor` + bootstrap credential), `collector` (`svc-collector` only). Each reads only its own paths (ADELL ch. 6: read-only credentials for gathering, write credentials scoped to the change) |
+| Unseal | Manual after every NUC restart. Unseal key and root token kept offline, never on the NUC or in Git (STIG "sealed envelope" principle) |
+| Bring-up order | lab → Vault (unseal) → Nautobot → services |
+
+**Secrets held in Vault:** TACACS+ key, NTP key, per-neighbor BGP keys, the local account (cleartext for login, SHA-512 hash for config), `svc-executor` and `svc-collector` passwords, Nautobot API tokens, the GitHub token for the intended/backup repos, and TSIG keys (Phase 5).
+
+**Getting secrets into rendered config.** Templates emit a reference that Golden Config config postprocessing (`render_secrets`) resolves at request time through the Vault provider. The intended config stored in Git holds the reference, never the value (GC: intended configs shouldn't contain secrets because they're saved to the database and Git). The orchestrator fetches the postprocessed config from `GET /api/plugins/golden-config/config-postprocessing/{device_id}` immediately before the push.
+
+`services/.env` (Phase 3) is migrated into Vault in Phase 4. `.env` keeps only what is needed to reach Vault.
+
+### 4.3 Git repositories
+
+| Repo | Holds | Visibility | Nautobot access |
+|---|---|---|---|
+| `netops-reference-lab` | Templates, config contexts, schemas, code, docs | Public | Read only |
+| `netops-lab-intended` | Golden Config intended configs (secret references only) | Public | Write (Golden Config commits) |
+| `netops-lab-backups` | Golden Config backups and run records (§4.10) | **Private**: EOS shows keys in reversible form | Write |
+
+Golden Config accepts only http(s) remote URLs. Nautobot never writes to the lab repo, so its commits can't collide with work on `main`.
+
+### 4.4 Nautobot networking change
+
+The Celery worker runs Git syncs and every Golden Config job, so it joins `netops-mgmt` at **`10.255.100.11`**. That gives it GitHub access through Docker's NAT (the same path NTP uses to reach the pool) and device access for backups in Phase 6. Beat, PostgreSQL and Redis stay on the internal network. The host-LAN rule is unchanged: nothing routes into the 10.0.x data plane.
+
+### 4.5 Config generation
+
+- **Golden Config renders full intended configs.** ADELL ch. 6: generate full configuration where the platform can replace a section; merge-style config can't remove what intent no longer contains. `[NAF Intent: SHOULD derive vendor artifacts from a neutral representation]`
+- **One template file per feature**, each block citing its source in `00-design-references.md`. Templates hold logic; values come from Nautobot data and config context (ADELL ch. 6: no constants copied into templates).
+- **Template set:**
+
+| Template | Standard | Notes |
+|---|---|---|
+| `base` | — | Hostname, cEOS platform lines captured from a br1 baseline |
+| `mgmt` | A | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT, management ACL. **LLDP off on Management0** |
+| `aaa` | E, F | 2× TACACS+, `group tacacs+ local`, command authorization (keeps `svc-collector` read-only), one local account (§4.8) |
+| `login` | F | SSH v2, ≤ 3 attempts, banner, exec timeout ≤ 5 min |
+| `snmp` | F | v1/v2c off |
+| `ntp` | G | Both servers, SHA1 key 1, UTC |
+| `dns-client` | Phase 5 | Name servers (VRF MGMT), domain name |
+| `interfaces` / `vlans` | B | Native 999, parking 998, trunks carry only VLANs in use, unused ports disabled |
+| `dhcp-relay` | Phase 5 | Relay on branch VLAN interfaces to both data-plane DHCP servers |
+| `routing` | C, D | eBGP/iBGP, next-hop-self, per-neighbor auth, GTSM, maximum-routes, prefix filters, BFD, control-plane ACL |
+
+- **BGP design review.** Before the `routing` template is written, the BGP design is reviewed against RFC 7454, Arista guidance and Narbik Kocharians' published BGP material. Design reasoning is cited, not copied.
+- **Must-have lines.** Every rendered config must contain: VRF MGMT, Management0 address, MGMT default route, eAPI and gNMI in VRF MGMT, AAA with local fallback, and the local account. CI fails if any is missing (§4.6).
+
+### 4.6 CI (GitHub Actions)
+
+`[NAF cross-cutting: SHOULD use version control and CI/CD]`
+
+| Check | What it proves |
+|---|---|
+| yamllint, template lint | Files are well-formed |
+| Config context schema validation | Intent data matches its schema before Nautobot sees it |
+| Render every device | Templates render with Golden Config's exact Jinja settings against committed fixture data (GraphQL output exported per device from Nautobot) |
+| Golden-file diff | Output matches the approved `expected/<device>.cfg`. Any change shows as a reviewable diff |
+| Must-have assertions | §4.5 lines present in every rendered config |
+| Secret scan (gitleaks) | No secret reaches Git. Also runs as a pre-commit hook (ADELL ch. 13) |
+
+**Limit:** GitHub runners can't run cEOS (the image isn't public), so CI proves rendering, not device behavior. Device behavior is proven by the orchestrator's verification steps (§4.7).
+
+### 4.7 Orchestration and Executor, kept separate
+
+NAF: the orchestrator coordinates and MUST NOT touch the network; only the executor writes. The orchestrator is its own Python package that calls executor tasks; it never opens a device session itself.
+
+**Change workflow, one run:**
+
+| Step | Block | What happens |
+|---|---|---|
+| 1 | Orchestration | Assign a run ID; confirm the device isn't locked by another run |
+| 2 | Intent | Re-render intended config; confirm the intent hasn't changed since render (ADELL ch. 6) |
+| 3 | Collector | Pre-checks: reachability, BGP state, AAA reachable; snapshot running config |
+| 4 | Executor | Load the postprocessed config into an EOS config session; return the diff, nothing committed `[NAF Executor: SHOULD dry-run]` |
+| 5 | Orchestration | Show the diff; risky changes (mgmt, AAA, routing policy) flagged at the top; wait for approval |
+| 6 | Executor | Commit with **commit confirm** (NAPALM supports it on EOS) `[NAF Executor: SHOULD be transactional]` |
+| 7 | Orchestration | Wait for convergence (bounded timeout) before judging (ADELL ch. 6, ch. 16) |
+| 8 | Collector | Verify three levels: config reads back as intended; operational state (BGP up, interfaces); service (TACACS+ login works, NTP synced, hosts reach gateway) |
+| 9 | Executor / Orchestration | All pass: confirm the commit. Any fail: let commit confirm roll back, or restore the snapshot `[NAF Orchestration: SHOULD support rollback]` |
+| 10 | Orchestration | Write the run record (§4.10) `[NAF Orchestration: SHOULD provide traceability]` |
+
+**Timeouts and completion.** A returned command is not proof of a finished change. Each step has an explicit completion check and a timeout sized from measured run times, and the device state is verified afterwards (BYERS, *what constitutes done*; ADELL ch. 6: timeouts at connection, task and job level).
+
+**Transport.** The executor and collector use the NAPALM EOS driver over eAPI for config sessions, diffs and commit confirm, and Netmiko for any SSH-only step. Both libraries, and Nornir itself, come from BYERS's foundational work; executor and collector code follows their documented patterns (context-managed sessions, explicit expect strings).
+
+**Waves.** br1 first, then the rest of the branches, then dc-core-01, then dc-core-02. The two cores are never in the same wave (ADELL ch. 6: halves of a redundant pair in different waves).
+
+### 4.8 Accounts and credentials
+
+| Account | Where | Used for |
+|---|---|---|
+| `svc-executor` | TACACS+ | Every automated change. The automation account is the recorded actor |
+| `svc-collector` | TACACS+ | Reads only (command authorization: `show`, `terminal`) |
+| `netops` | TACACS+ | People |
+| **One local account** | Every device, rendered by config generation, password in Vault | Bootstrap (before AAA exists) and last resort when both TACACS+ servers are down. STIG: only one local account, the account of last resort; NSA §4.1 |
+
+- **containerlab's `admin/admin` is removed.** Startup configs are rendered at deploy time with the local account from Vault. They're git-ignored because they contain a password hash.
+- **Credential selection by Nautobot device status:** *Planned* or *Staged* → local account; *Active* → `svc-executor`. No try-then-fallback, because failed logins count toward the three-attempt limit (standard F).
+
+### 4.9 Safety layers
+
+1. Must-have lines checked in CI (§4.5)
+2. Diff before apply, in an EOS config session (§4.7 step 4)
+3. Commit confirm on every push (§4.7 step 6)
+4. Snapshot before every change, restored automatically on failure
+5. Waves with verification between them (§4.7)
+
+### 4.10 Evidence: the run record
+
+Each run writes one JSON record: run ID, requester, approver, device, intent hash, template commit, diff, pre and post snapshots, check results, outcome. Stored append-only in `netops-lab-backups` (private, because snapshots hold secrets). ADELL ch. 13: tie every record to one run ID. MNO ch. 7: in Phase 7 the run ID is exported as a `config_version` info metric, so the dashboard shows which config is live.
+
+### 4.11 To verify on cEOS 4.34.0F before templating
+
+- NTP SHA1 authentication-key syntax
+- TACACS+ key syntax and command-authorization behavior
+- Whether eAPI sends `enable` first, which the collector's show/terminal-only rule would refuse
+- Platform default lines cEOS adds to the running config (baseline from br1)
+- gNMI port and VRF
+- BGP features: GTSM, maximum-routes, BFD, per-neighbor auth
+- Commit confirm through NAPALM on a config session
+
+### 4.12 Phase 4 done when
+
+- Custom image running; Vault up and unsealed; worker on `netops-mgmt`
+- CI green on `main`
+- Every router configured from intent, with no hand-typed config
+- BGP up everywhere; devices log in through TACACS+ and sync to NTP
+- `containerlab admin/admin` gone
+- One run record per change
+
+---
+
+## 5. Phase 5: DDI (DHCP + DNS + IPAM)
+
+### 5.1 Ownership
+
+- **Nautobot is the IPAM.** ADELL ch. 5: the IPAM owns IP allocations, subnet sizes and DHCP scopes; DNS entries are IPAM-owned data. `[NAF Intent: MUST represent … IP addressing]`
+- **DNS records in Nautobot** through the DNS Models app: A and AAAA records point at Nautobot IPAM objects, so an address and its name are one linked record.
+- **One owner per name.** Nautobot owns static records (devices, loopbacks, servers, services, reservations). Kea DDNS owns names for dynamic-pool hosts only. ADELL ch. 5 warns against two systems claiming the same value. `[NAF Intent: SHOULD carry ownership metadata]`
+- **Allocation** uses Nautobot's available-IP API, which allocates and saves in one request.
+
+### 5.2 Software
+
+| Role | Software | Source |
+|---|---|---|
+| DHCP | ISC Kea, two servers, HA hot standby | KEA (HA hook is open source) |
+| DNS | ISC BIND 9 | NIST-DNS examples |
+| DHCP → DNS | Kea DDNS (D2), RFC 2136 updates signed with TSIG, RFC 4703 conflict resolution | KEA, RFC |
+
+### 5.3 DNS layout (NIST SP 800-81r3)
+
+| Requirement | Design | NIST |
+|---|---|---|
+| Primary + ≥ 1 secondary, two on different segments | Hidden primary + **two** visible secondaries per plane, secondaries on different segments | §2.3.2; RFC 2182 |
+| Hidden primary | Only secondaries in the NS set; primary accepts transfers only from them | §2.3.2 |
+| Dynamic updates | Only to the hidden primary, only from TSIG-authorized senders | §3.3.1, §3.3.2 |
+| Zone transfers | TSIG, restricted to listed secondaries; secondaries serve no transfers | §3.1, §3.1.1 |
+| Roles | **Authoritative only, recursion off.** No lab client needs internet resolution | §2.3.1 |
+| DNSSEC | Not on internal zones | §3.8.6 |
+| TTLs | 1800–86400 s; never 0 | §3.7.1 |
+| Logging | Query logging on; correlated with Kea lease history in Phase 7 (Loki in v2) | §2.1.3 |
+| Encrypted DNS | **v2**, recorded as a known gap | Exec. summary, §4.2 |
+
+**Two writers, one zone, no collisions.** Every zone is dynamic. Nautobot's static records are pushed by the executor as RFC 2136 updates with its own TSIG key; Kea D2 uses a separate key. BIND's `update-policy` limits each key to the names it owns. Nothing overwrites a zone file under a running dynamic zone.
+
+### 5.4 Placement and topology change
+
+The management plane and the data plane never route to each other, so each has its own DNS.
+
+| Plane | Hidden primary | Secondaries | DHCP |
+|---|---|---|---|
+| Management (`netops-mgmt`) | `ns-mgmt-pri` `10.255.100.60` | `ns-mgmt-01` `.100.61`, `ns-mgmt-02` `.100.62` | — |
+| Data | **`dc-ns-01`** (new, dc-core-01 Ethernet8) | `dc-srv-01` (dc-core-01 Ethernet7), **`dc-srv-02`** (new, dc-core-02 Ethernet7) | Kea on `dc-srv-01` + `dc-srv-02`, HA |
+
+- **New nodes:** `dc-ns-01` (mgmt `10.255.0.12`) and `dc-srv-02` (mgmt `10.255.0.11`).
+- **Segment for dc-srv-02:** VLAN 30 lives on dc-core-01 only, so dc-srv-02 sits on a second server VLAN on dc-core-02. Proposed: **VLAN 31 SERVERS2** (`10.0.31.0/24`), a spare in the SERVERS block, which keeps the "3rd octet = VLAN ID" rule. *(Decision needed, §6.)*
+- `sites.yaml`, `lab.clab.yml` and `01-topology.md` change accordingly; the seed adds the new devices, cables and VLAN.
+
+**Zones:** `netops.internal` (data plane), `mgmt.netops.internal` (management plane), and reverse zones per site `/16` (`N.10.in-addr.arpa`) plus `255.10.in-addr.arpa`. `.internal` is reserved by ICANN for private use.
+
+### 5.5 The DDI check tool (Collector, read-only)
+
+| Check | Green | Red | Grey |
+|---|---|---|---|
+| Forward + reverse lookup for every Nautobot record, against both secondaries | Answer matches intent | Missing or wrong | Server doesn't answer |
+| Kea leases vs Nautobot reservations | Match | Unknown lease, or reserved IP on the wrong client | Kea unreachable |
+| SOA serial on both secondaries vs hidden primary | Equal | Lagging past refresh | No answer |
+
+`[NAF Collector: MUST read live data]` `[NAF Observability: SHOULD raise events when actual ≠ intended]` ADELL ch. 16: missing data is a failure, not a pass. SIF, *Observability Is Not Monitoring*: every result carries its source, freshness and collection status, and unknown or stale is never green. SIF, *Source of Truth*, names DNS/IPAM consistency as a candidate intent-based workflow. MNO ch. 5: synthetic DNS probes and DNS query metrics feed the Phase 7 dashboard.
+
+### 5.6 For the demo
+
+When br5 comes up, its host gets a lease from Kea, its name is registered by D2 and resolves on both secondaries, and the check tool shows green.
+
+### 5.7 Phase 5 done when
+
+- Both planes: hidden primary + two secondaries answering, transfers TSIG-signed, recursion off
+- Kea HA pair serving all branch VLANs through relays; failover tested with one server stopped
+- Every Nautobot record resolves forward and reverse; DDNS names registered and removed with leases
+- Check tool all green; stopping a server turns its checks grey, never green
+
+---
+
+## 6. Decisions settled with this document
+
+| # | Decision | Settled |
+|---|---|---|
+| 1 | Second server segment for dc-srv-02 | VLAN 31 SERVERS2 (`10.0.31.0/24`) on dc-core-02 |
+| 2 | Orchestrator tooling | v1: a small Python package over Nornir. Prefect (MNO ch. 12) considered for v2 |
+| 3 | Secrets into rendered config | Golden Config postprocessing (`render_secrets`) resolving through the Vault provider (§4.2) |
+| 4 | Credit | All sources are credited publicly, including SIF, ADELL and BYERS (`ACKNOWLEDGMENTS.md`) |
+
+## 7. Records to update when this is approved
+
+- Handover §3 (decisions), §4 (phases), §7 (versions), §10 (start point)
+- `status.json` and the landing page (eight phases)
+- `01-topology.md`, `standards/versions.md`, `00-design-references.md` (add NAF, NIST-DNS, STIG, RFCs, SIF, ADELL)

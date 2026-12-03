@@ -9,9 +9,11 @@
     { "n": 4, "name": "Config generation and deploy", "status": "active" },
     { "n": 5, "name": "Backups to Git", "status": "next" },
     { "n": 6, "name": "Telemetry and dashboard", "status": "next" },
-    { "n": 7, "name": "README and recorded demo", "status": "next" }
+    { "n": 7, "name": "README and recorded demo", "status": "next" },
+    {"n": 8, "name": "README and demo", "status": "next"}
   ],
   "log": [
+    {"date": "2026-12-03", "phase": 4, "title": "Phase 4 and 5 designed", "body": "Config generation, deploy and a new DHCP/DNS/IPAM phase designed against the NAF framework, NIST SP 800-81r3 and the cited standards. Vault for secrets, CI for every template, commit-confirm on every push. Sources credited in ACKNOWLEDGMENTS.md."},
     {
       "date": "2026-12-03",
       "phase": 3,
