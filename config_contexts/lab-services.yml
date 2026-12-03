@@ -1,0 +1,47 @@
+# Shared management services for every router (design doc §4.1).
+# Secrets: only Secrets Group names appear here; the values live in Vault.
+_metadata:
+  name: lab-services
+  weight: 1000
+  description: Management VRF, AAA, NTP, DNS and login settings shared by every router.
+  is_active: true
+  config_context_schema: lab-services
+  platforms:
+    - name: arista_eos
+
+management:
+  vrf: MGMT
+  default_gateway: 10.255.255.254
+  allowed_sources:
+    - 10.255.100.0/24      # lab services: Nautobot, TACACS+, NTP, telemetry, Vault, DNS
+    - 10.255.255.254/32    # the lab host: host-run executor/collector, operator SSH
+  lldp: false              # LLDP off on Management0 (decided session 4)
+
+aaa:
+  tacacs:                  # standard E; NSA §4.1, §4.2, §5.4
+    servers: [10.255.100.21, 10.255.100.22]
+    timeout: 5
+    secrets_group: lab-tacacs
+  local_account:           # one account of last resort (DISA STIG CISC-ND-000490)
+    username: breakglass
+    role: network-admin
+    secrets_group: lab-local-account
+
+ntp:                       # standard G; NSA §6.3, §6.4
+  servers: [10.255.100.31, 10.255.100.32]
+  key_id: 1
+  key_algorithm: sha1
+  secrets_group: lab-ntp
+
+dns:
+  enabled: false           # Phase 5 turns this on once the management name servers exist
+  domain: mgmt.netops.internal
+  servers: [10.255.100.61, 10.255.100.62]
+
+login:                     # standard F; NSA §4.6, §7.4, §10.1
+  exec_timeout_minutes: 5
+  max_failed_attempts: 3
+  banner: |
+    AUTHORIZED USE ONLY
+    This device is part of the NetOps Reference Lab. All access and activity
+    are logged and monitored. Disconnect now if you are not authorized.

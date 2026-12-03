@@ -1,0 +1,95 @@
+# Schema for the lab-services config context (design doc §4.1).
+# Nautobot enforces it on UI/API edits; for Git-sourced contexts, CI enforces it
+# (tests/validate_config_contexts.py runs the same Draft 7 check Nautobot does).
+_metadata:
+  name: lab-services
+  description: Shared management services every router uses. Secrets appear only as Secrets Group names.
+data_schema:
+  $schema: "http://json-schema.org/draft-07/schema#"
+  type: object
+  additionalProperties: false
+  required: [management, aaa, ntp, dns, login]
+  definitions:
+    ipv4:
+      type: string
+      format: ipv4
+    two_servers:
+      # Standards E and G: two of every management service.
+      type: array
+      items: {$ref: "#/definitions/ipv4"}
+      minItems: 2
+      uniqueItems: true
+    secrets_group:
+      # The NAME of a Nautobot Secrets Group. Never a secret value.
+      type: string
+      pattern: "^lab-[a-z0-9-]+$"
+    domain:
+      type: string
+      pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+  properties:
+    management:
+      type: object
+      additionalProperties: false
+      required: [vrf, default_gateway, allowed_sources, lldp]
+      properties:
+        vrf: {type: string, pattern: "^[A-Z][A-Z0-9_-]*$"}
+        default_gateway: {$ref: "#/definitions/ipv4"}
+        allowed_sources:
+          # IPv4 prefixes in CIDR form; checked as real prefixes by the validator.
+          type: array
+          items: {type: string}
+          minItems: 1
+          uniqueItems: true
+        lldp: {type: boolean}
+    aaa:
+      type: object
+      additionalProperties: false
+      required: [tacacs, local_account]
+      properties:
+        tacacs:
+          type: object
+          additionalProperties: false
+          required: [servers, timeout, secrets_group]
+          properties:
+            servers: {$ref: "#/definitions/two_servers"}
+            timeout: {type: integer, minimum: 1, maximum: 30}
+            secrets_group: {$ref: "#/definitions/secrets_group"}
+        local_account:
+          type: object
+          additionalProperties: false
+          required: [username, role, secrets_group]
+          properties:
+            username: {type: string, pattern: "^[a-z][a-z0-9_-]{2,31}$"}
+            role: {type: string, minLength: 1}
+            secrets_group: {$ref: "#/definitions/secrets_group"}
+    ntp:
+      type: object
+      additionalProperties: false
+      required: [servers, key_id, key_algorithm, secrets_group]
+      properties:
+        servers: {$ref: "#/definitions/two_servers"}
+        key_id: {type: integer, minimum: 1, maximum: 65535}
+        key_algorithm: {enum: [sha1]}
+        secrets_group: {$ref: "#/definitions/secrets_group"}
+    dns:
+      type: object
+      additionalProperties: false
+      required: [enabled, domain, servers]
+      properties:
+        enabled: {type: boolean}
+        domain: {$ref: "#/definitions/domain"}
+        servers:
+          type: array
+          items: {$ref: "#/definitions/ipv4"}
+          uniqueItems: true
+      # Once DNS is turned on, it needs two name servers (RFC 2182, NIST SP 800-81r3 §2.3.2).
+      if: {properties: {enabled: {const: true}}}
+      then: {properties: {servers: {minItems: 2}}}
+    login:
+      type: object
+      additionalProperties: false
+      required: [exec_timeout_minutes, max_failed_attempts, banner]
+      properties:
+        exec_timeout_minutes: {type: integer, minimum: 1, maximum: 5}   # standard F: <= 5 min
+        max_failed_attempts: {type: integer, minimum: 1, maximum: 3}    # standard F: <= 3
+        banner: {type: string, minLength: 1}
