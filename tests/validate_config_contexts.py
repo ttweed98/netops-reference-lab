@@ -8,8 +8,10 @@ config contexts without that check. This script closes the gap in CI:
     data validates with the same call Nautobot makes:
         Draft7Validator(schema, format_checker=Draft7Validator.FORMAT_CHECKER)
   - semantic checks JSON Schema can't express (CIDR prefixes are real prefixes)
-  - a self-test proves the schemas REJECT known-bad data (a bad address,
-    one server instead of two, an exec timeout over 5, an unknown key)
+  - a self-test proves each schema REJECTS known-bad data: for lab-services a
+    bad address, one server instead of two, an exec timeout over 5, an unknown
+    key; for lab-bgp a missing or unknown endpoint role, GTSM over 254, a 100 %
+    warning, BFD as a string, a public community ASN
 
 Usage (from the repo's top folder):
     uv run python tests/validate_config_contexts.py
@@ -79,24 +81,38 @@ def main():
         except (ValidationError, ValueError) as err:
             report(False, f"{fname}: validates against '{schema_name}'", getattr(err, "message", str(err)))
 
-    print("Self-test: the schema must reject bad data")
-    base = {k: v for k, v in contexts.get("lab-services.yml", {}).items() if k != "_metadata"}
+    print("Self-test: each schema must reject bad data")
+    roles = lambda d: d["bgp"]["roles"]  # noqa: E731
     bad_cases = {
-        "an impossible address (10.255.100.311)": lambda d: d["ntp"]["servers"].__setitem__(0, "10.255.100.311"),
-        "one TACACS+ server instead of two": lambda d: d["aaa"]["tacacs"]["servers"].pop(),
-        "exec timeout over 5 minutes": lambda d: d["login"].__setitem__("exec_timeout_minutes", 10),
-        "an unknown key": lambda d: d["ntp"].__setitem__("sever", "typo"),
-        "a secret value where a group name belongs": lambda d: d["ntp"].__setitem__("secrets_group", "S3cr3t!"),
-        "DNS on with one server": lambda d: (d["dns"].__setitem__("enabled", True), d["dns"]["servers"].pop()),
+        ("lab-services.yml", "lab-services"): {
+            "an impossible address (10.255.100.311)": lambda d: d["ntp"]["servers"].__setitem__(0, "10.255.100.311"),
+            "one TACACS+ server instead of two": lambda d: d["aaa"]["tacacs"]["servers"].pop(),
+            "exec timeout over 5 minutes": lambda d: d["login"].__setitem__("exec_timeout_minutes", 10),
+            "an unknown key": lambda d: d["ntp"].__setitem__("sever", "typo"),
+            "a secret value where a group name belongs": lambda d: d["ntp"].__setitem__("secrets_group", "S3cr3t!"),
+            "DNS on with one server": lambda d: (d["dns"].__setitem__("enabled", True), d["dns"]["servers"].pop()),
+        },
+        ("lab-bgp.yml", "lab-bgp"): {
+            "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),
+            "an endpoint role the seed does not create": lambda d: roles(d).__setitem__("bgp-typo", roles(d)["bgp-core-ibgp"]),
+            "GTSM hops over 254": lambda d: roles(d)["bgp-branch-uplink"].__setitem__("gtsm_max_hops", 255),
+            "a maximum-routes warning at 100 %": lambda d: d["bgp"]["maximum_routes"].__setitem__("warning_percent", 100),
+            "BFD written as a string": lambda d: roles(d)["bgp-core-downlink"].__setitem__("bfd", "yes"),
+            "a public community ASN": lambda d: d["bgp"].__setitem__("community_asn", 3356),
+        },
     }
-    for label, mutate in bad_cases.items():
-        data = copy.deepcopy(base)
-        mutate(data)
-        try:
-            validate(schemas["lab-services"], data)
-            report(False, f"rejects {label}", "accepted")
-        except ValidationError:
-            report(True, f"rejects {label}")
+    for (fname, schema_name), cases in bad_cases.items():
+        base = {k: v for k, v in contexts.get(fname, {}).items() if k != "_metadata"}
+        for label, mutate in cases.items():
+            data = copy.deepcopy(base)
+            try:
+                mutate(data)
+                validate(schemas[schema_name], data)
+                report(False, f"{schema_name}: rejects {label}", "accepted")
+            except ValidationError:
+                report(True, f"{schema_name}: rejects {label}")
+            except (KeyError, IndexError) as err:
+                report(False, f"{schema_name}: rejects {label}", f"test data missing {err}")
 
     print(f"\n{'All checks passed.' if not failed else f'{failed} check(s) FAILED.'}")
     return 1 if failed else 0

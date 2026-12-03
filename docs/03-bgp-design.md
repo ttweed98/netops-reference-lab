@@ -67,7 +67,7 @@ Notes:
 
 | Control | Setting | Source |
 |---|---|---|
-| Authentication | MD5, **unique key per peer AS**. Key path in Vault: `secret/lab/bgp/as650NN`. Nautobot Secrets Group `lab-bgp-as650NN`. Golden Config postprocessing resolves it (same path as TACACS/NTP). | STIG SV-256010 (partial, DV-1), SV-256027; NSA 2.6 |
+| Authentication | MD5, **unique key per peer AS**. Key path in Vault: `secret/lab/bgp/as650NN`. Nautobot **Secret** `lab-bgp-as650NN` (provider HashiCorp Vault), set on each peer endpoint through BGP Models' `secret` field. Golden Config postprocessing resolves it (same path as TACACS/NTP). | STIG SV-256010 (partial, DV-1), SV-256027; NSA 2.6 |
 | GTSM | `neighbor X ttl maximum-hops 1` on every eBGP neighbor, **both ends** | RFC 5082; RFC 7454 §5.2 (SHOULD); STIG SV-256039; NSA 2.7 |
 | Max prefixes | `maximum-routes` = max(10, expected × 2), warning at 75 %, all from intent | STIG SV-256035; RFC 7454 §8; NSA 2.3 (NSA's example values are explicitly not recommendations) |
 | TCP/179 | The control-plane ACL permits BGP only from configured neighbor addresses, in both directions (dst port 179 and src port 179) | RFC 7454 §4; STIG SV-256016; NSA 2.1 |
@@ -99,7 +99,10 @@ Notes:
 
 ## 7. Where each part lives (NAF)
 
-- `[INTENT]` Nautobot BGP Models holds ASNs, routing instances, peer groups, peer endpoints and peerings. Anything the app does not model (maximum-routes expectations, GTSM, BFD timers, community values) goes in config context, keyed by peering role and validated by the JSON Schema in CI. *Check this split against the app's models at install time.*
+- `[INTENT]` Split checked against BGP Models 3.1.1 at install time (2026-12-03):
+  - **BGP Models** (loaded by `nautobot/seed/seed.py`): autonomous systems, one routing instance per router (router-id = Loopback0), an `ipv4_unicast` address family on each, one peering per session with two peer endpoints (source IP; `Loopback0` as source interface for iBGP), an endpoint **role** (`bgp-branch-uplink`, `bgp-core-downlink`, `bgp-core-ibgp`), the route-map names as each endpoint's import/export policy, and the MD5 key as each endpoint's `secret`. No peer groups in v1: the template renders per-neighbor lines (§4).
+  - **Config context `lab-bgp`** (`config_contexts/lab-bgp.yml`, schema `config_context_schemas/lab-bgp.yml`): what the app has no field for, keyed by endpoint role: expected routes for maximum-routes, GTSM hops, BFD on/off and timers, send-community, default-originate, the site community. CI validates it with Nautobot's own Draft 7 call, because a Git sync does not.
+  - The Location's native `asn` field is left empty: BGP Models is the one owner of each ASN (Adell ch. 5). The Phase 2 `bgp_asn` custom field was deleted 2026-12-03 after its values were confirmed in BGP Models.
 - `[EXECUTOR]` Golden Config renders the config from GraphQL plus config context, resolves secrets in postprocessing, and Nornir pushes it with commit-confirm.
 - `[COLLECTOR]/[OBSERVABILITY]` Neighbor-change syslog, plus the checks in §8, turned into telemetry assertions in Phase 7.
 

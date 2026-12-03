@@ -1,0 +1,60 @@
+# JSON Schema (Draft 7) for config context lab-bgp. Nautobot enforces it on
+# UI/API edits; tests/validate_config_contexts.py enforces it in CI, because
+# a Git sync saves config contexts without checking them.
+_metadata:
+  name: lab-bgp
+  description: Per-role BGP settings not modelled by Nautobot BGP Models (docs/03-bgp-design.md §7).
+
+data_schema:
+  type: object
+  additionalProperties: false         # Nautobot checks each context's own data, before merging
+  required: [bgp]
+  properties:
+    bgp:
+      type: object
+      additionalProperties: false
+      required: [community_asn, maximum_routes, bfd, roles]
+      properties:
+        community_asn:
+          type: integer
+          minimum: 64512              # private 16-bit range (RFC 6996)
+          maximum: 65534
+        maximum_routes:
+          type: object
+          additionalProperties: false
+          required: [multiplier, minimum, warning_percent]
+          properties:
+            multiplier: {type: integer, minimum: 1, maximum: 10}
+            minimum: {type: integer, minimum: 1, maximum: 100000}
+            warning_percent: {type: integer, minimum: 50, maximum: 95}
+        bfd:
+          type: object
+          additionalProperties: false
+          required: [interval_ms, min_rx_ms, multiplier]
+          properties:
+            interval_ms: {type: integer, minimum: 50, maximum: 60000}
+            min_rx_ms: {type: integer, minimum: 50, maximum: 60000}
+            multiplier: {type: integer, minimum: 3, maximum: 50}
+        roles:
+          type: object
+          additionalProperties: false   # only the three endpoint roles the seed creates
+          required: [bgp-branch-uplink, bgp-core-downlink, bgp-core-ibgp]
+          properties:
+            bgp-branch-uplink: {$ref: "#/definitions/role"}
+            bgp-core-downlink: {$ref: "#/definitions/role"}
+            bgp-core-ibgp: {$ref: "#/definitions/role"}
+  definitions:
+    role:
+      type: object
+      additionalProperties: false
+      required: [expected_routes, gtsm_max_hops, bfd, send_community, default_originate, set_site_community]
+      properties:
+        expected_routes: {type: integer, minimum: 1, maximum: 100000}
+        gtsm_max_hops:
+          oneOf:
+            - {type: integer, minimum: 1, maximum: 254}
+            - {type: "null"}
+        bfd: {type: boolean}
+        send_community: {type: boolean}
+        default_originate: {type: boolean}
+        set_site_community: {type: boolean}

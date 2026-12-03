@@ -1,0 +1,45 @@
+# BGP settings the Nautobot BGP Models app has no field for (docs/03-bgp-design.md §7).
+# ASNs, routing instances, peerings, endpoint roles and route-map names live in
+# BGP Models; the values below are keyed by those endpoint roles.
+# No secrets here: each MD5 key is a Nautobot Secret on the peer endpoint (Vault).
+_metadata:
+  name: lab-bgp
+  weight: 1000
+  description: Per-role BGP settings not modelled by BGP Models (maximum-routes, GTSM, BFD, communities, default route).
+  is_active: true
+  config_context_schema: lab-bgp
+  platforms:
+    - name: arista_eos
+
+bgp:
+  community_asn: 65000        # site label 65000:<site number>, set at the core (docs/03 §4; RFC 1997)
+  maximum_routes:             # D4: limit = max(minimum, expected_routes x multiplier); STIG SV-256035, RFC 7454 §8
+    multiplier: 2
+    minimum: 10
+    warning_percent: 75
+  bfd:                        # RFC 5880; software BFD on cEOS, not tuned aggressively (docs/03 §5)
+    interval_ms: 300          # 300/300/3 is the EOS default, so the template renders no timer line
+    min_rx_ms: 300
+    multiplier: 3
+  roles:
+    bgp-branch-uplink:        # branch side of a branch <-> core session
+      expected_routes: 1      # the default route only (D2)
+      gtsm_max_hops: 1        # directly connected; RFC 5082, RFC 7454 §5.2, STIG SV-256039
+      bfd: true
+      send_community: false
+      default_originate: false
+      set_site_community: false
+    bgp-core-downlink:        # core side of a branch <-> core session
+      expected_routes: 1      # the branch's own /16 only
+      gtsm_max_hops: 1
+      bfd: true
+      send_community: false
+      default_originate: true # D2: default only toward branches
+      set_site_community: true  # SET, not additive: scrubs what the branch sent (RFC 7454 §11)
+    bgp-core-ibgp:            # core <-> core over Loopback0
+      expected_routes: 8      # 5 branch /16s + the DC server VLANs (D5), with room for one more
+      gtsm_max_hops: null     # Loopback0 peering is not single-hop; GTSM applies to eBGP only
+      bfd: false              # BFD is for the eBGP failover between cores (docs/03 §5)
+      send_community: true    # keeps the 65000:<site> label across the cores (STIG SV-256048)
+      default_originate: false
+      set_site_community: false
