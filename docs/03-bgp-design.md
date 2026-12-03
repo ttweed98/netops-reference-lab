@@ -1,6 +1,6 @@
 # BGP Design — NetOps Reference Lab v1
 
-Status: **APPROVED 2026-12-03** (decisions D1–D4 below were made by the lab owner).
+Status: **APPROVED 2026-12-03** (decisions D1–D4 below were made by the lab owner). **Amended 2026-12-03** with the cEOS syntax-check results (§9) and decisions D5–D7.
 Scope: eBGP between the DC and five branches, plus iBGP between the two DC cores, on cEOS 4.34.0F.
 NAF tags: `[INTENT]` `[EXECUTOR]` `[COLLECTOR]` `[OBSERVABILITY]` mark which NAF block owns each item.
 Requirement tags: **MUST / SHOULD** follow the cited source's own wording.
@@ -15,6 +15,9 @@ Requirement tags: **MUST / SHOULD** follow the cited source's own wording.
 | D2 | What the cores send to branches | **Default route only** |
 | D3 | MD5 instead of TCP-AO / FIPS 198-1 MAC | **Accepted v1 risk**, recorded below. TCP-AO is planned for v2. |
 | D4 | How maximum-routes is set | **Rendered from intent** (expected × 2, warning at 75 %) |
+| D5 | Policy on the iBGP session between the cores | **Route-map in both directions**: permits the branch /16s (`le 24`) and the DC LAN prefixes; no default route over iBGP |
+| D6 | How each site originates its own prefixes | **Static route to Null0 plus a `network` statement** (branch /16). Not `aggregate-address`, which advertises only when a more specific route is already in BGP |
+| D7 | TCP-AO, now that the cEOS parser accepts it | **Keep MD5 for v1** (D3 stands), and test TCP-AO on one live session once BGP is up (§8). A pass closes DV-1 early |
 
 ## 2. AS plan `[INTENT]`
 
@@ -35,7 +38,7 @@ AS numbers follow the site number, matching the readable addressing (management 
 | Session | Type | Transport | Notes |
 |---|---|---|---|
 | core-0x ↔ br-n | eBGP | directly connected link | Each branch peers with **both** cores |
-| core-01 ↔ core-02 | iBGP | Loopback0 ↔ Loopback0 | `update-source Loopback0`, `next-hop-self`, `send-community` (STIG SV-256048) |
+| core-01 ↔ core-02 | iBGP | Loopback0 ↔ Loopback0 | `update-source Loopback0`, `next-hop-self`, `send-community` (STIG SV-256048); route-map in and out (D5) |
 
 **OPEN (confirm from the topology before templating):** how the cores reach each other's Loopback0. The options are a static /32 over the core-to-core link, or a small IGP. Pick the simplest one the topology supports. Do not add an IGP just to have one.
 
@@ -45,15 +48,17 @@ All of these lines are rendered per neighbor from Nautobot. None is hand-written
 
 | Direction | Policy | Source |
 |---|---|---|
-| Branch → core | Permit **only the branch's own /16 aggregate**. Everything else is denied: no transit, and no P2P or loopback prefixes. | RFC 7454 §6.3, §9; STIG SV-255991, SV-256020; NSA 2.4/2.5 |
+| Branch → core | Permit **only the branch's own /16 aggregate**, originated as `ip route 10.N.0.0/16 Null0` plus `network 10.N.0.0/16` (D6). Everything else is denied: no transit, and no P2P or loopback prefixes. | RFC 7454 §6.3, §9; STIG SV-255991, SV-256020; NSA 2.4/2.5 |
 | Core ← branch | Prefix list allows **only that branch's /16, `le 24`**. The route-map then **sets** (replaces) community `65000:<site>`. | STIG SV-255988 (adapted, see DV-2), SV-255989, SV-256036; RFC 7454 §11 |
 | Core → branch | **Default only**: `default-originate`, and the outbound route-map permits only 0.0.0.0/0. | RFC 7454 §6.1.6 (a defined setup); D2 |
+| Core ↔ core (iBGP) | One route-map, used **in and out**, permits the branch /16s (`10.1.0.0/16` … `10.5.0.0/16`, each `le 24`) and the DC LAN prefixes (`10.0.0.0/16 ge 24 le 24`, which leaves out the /32 loopbacks and /31 links). No default route. Each core originates its own server VLAN with a `network` statement (VLAN 30 on core-01, VLAN 31 on core-02), so each learns the other's, plus the branch routes the other core learned while a WAN link is down. | RFC 8212 (missing-policy covers iBGP too); D5 |
 | Everywhere | `bgp missing-policy direction in action deny` and `… direction out action deny` | RFC 8212 (EOS is non-compliant by default; these lines emulate it) |
-| Everywhere | `bgp enforce-first-as` (EOS default; verify it, and render it only if it is not the default) | STIG SV-255992 |
+| Everywhere | `bgp enforce-first-as`: **EOS default, so not rendered** (syntax check 2026-12-03: accepted, absent from the diff). Re-checked with `show running-config all` after the first push | STIG SV-255992 |
 
 Notes:
 
 - The community uses `set` without `additive`, so any communities a branch sends are scrubbed on entry (RFC 7454 §11). The community gives monitoring a per-site label.
+- **Line order.** EOS writes neighbor lines in this order, and the template follows it so compliance shows only real drift: `remote-as`, `next-hop-self`, `update-source`, `bfd`, `description`, `ttl maximum-hops`, `route-map … in`, `route-map … out`, `password`, `send-community`, `default-originate`, `maximum-routes`. `network` statements go under `address-family ipv4`.
 - The STIG's sample bogon list denies 10.0.0.0/8. Our whole data plane is 10.x, so that list is **not** used. A per-neighbor allow-list rejects bogons by construction (DV-2).
 
 ## 5. Session protection
@@ -65,7 +70,7 @@ Notes:
 | Max prefixes | `maximum-routes` = max(10, expected × 2), warning at 75 %, all from intent | STIG SV-256035; RFC 7454 §8; NSA 2.3 (NSA's example values are explicitly not recommendations) |
 | TCP/179 | The control-plane ACL permits BGP only from configured neighbor addresses, in both directions (dst port 179 and src port 179) | RFC 7454 §4; STIG SV-256016; NSA 2.1 |
 | BFD | On eBGP sessions, 300 ms × 3 (software BFD on cEOS, so it is not tuned aggressively) | RFC 5880 |
-| Neighbor logging | Up/down events go to syslog. Render the line only if `show running-config all` shows it is not the EOS default. | NSA 2.8 |
+| Neighbor logging | Up/down events go to syslog. `bgp log-neighbor-changes` is the **EOS default, so not rendered** (syntax check 2026-12-03). Re-checked after the first push. | NSA 2.8 |
 | Graceful restart | **Not enabled in v1.** BFD-driven failover between the two cores is the intended behaviour. | Design choice |
 
 **Control-plane ACL caution:**
@@ -76,14 +81,16 @@ Notes:
   - BFD: UDP 3784/3785.
   - ICMP.
   - Return traffic for NTP and TACACS+.
-  - SSH, eAPI and gNMI from the management sources in config context.
+  - SSH, eAPI and gNMI from the management sources in config context. EOS writes gNMI's port 6030 as `eq gnmi`, so the template renders that.
+  - DHCP relay: UDP bootps/bootpc. The `dhcp-relay` template needs the CPU to receive client broadcasts and server replies (Arista's default ACL permits them; ours must too).
 - The cEOS syntax check and CI must prove each of these entries is present.
+- IPv6: `default-control-plane-acl` stays applied for IPv6. v1 has no IPv6 addressing, so this is recorded, not changed.
 
 ## 6. Deviation register
 
 | ID | Deviation | Why | Compensating control | Fix in |
 |---|---|---|---|---|
-| DV-1 | MD5, not TCP-AO / FIPS 198-1 MAC (RFC 7454 §5.1, STIG SV-256010) | Arista documents EOS BGP auth as TCP MD5, and TCP-AO does not work on the cEOS container because it uses the Linux TCP stack (netlab BGP lab notes). | GTSM + CP-ACL + unique per-AS keys held in Vault | v2 (full EOS VMs or other vendors) |
+| DV-1 | MD5, not TCP-AO / FIPS 198-1 MAC (RFC 7454 §5.1, STIG SV-256010) | The cEOS 4.34.0F parser **accepts** TCP-AO (`password shared-secret profile … algorithm aes-128-cmac-96`, syntax check 2026-12-03), but netlab's BGP lab notes report it does not work on the container, which uses the Linux TCP stack. Not yet proven either way (D7). | GTSM + CP-ACL + unique per-AS keys held in Vault | v1 if the §8 TCP-AO test passes; otherwise v2 (full EOS VMs or other vendors) |
 | DV-2 | The STIG sample bogon list is not used verbatim | It denies 10/8, our own address space | A strict per-neighbor allow-list (a stronger control) | n/a |
 | DV-3 | No hardware CoPP (NSA 2.2) | cEOS forwards in software | The CP-ACL does the restricting | n/a |
 | DV-4 | No RPKI/ROV | Private ASNs and internal prefixes; there are no ROAs to validate against | Allow-list filtering | n/a |
@@ -107,15 +114,27 @@ Notes:
 | Exceed maximum-routes | Warning at 75 %, session tear-down at the limit |
 | Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second |
 | TCP/179 from a non-neighbor | Dropped by the CP-ACL |
+| Core-to-core (iBGP) | core-02 has core-01's VLAN 30 and core-01 has core-02's VLAN 31; no 0.0.0.0/0 crosses iBGP (D5) |
+| br1–core-01 link down | core-01 still reaches br1's /16, learned over iBGP from core-02 (D5) |
+| BGP defaults | `show running-config all section router bgp` shows `bgp enforce-first-as` and `bgp log-neighbor-changes` on |
+| TCP-AO on one session (D7) | br1↔core-01 moved to a TCP-AO profile. Establishes: DV-1 closes in v1. Does not: DV-1 stands, with the result recorded as evidence. Restore MD5 afterwards either way |
 
-## 9. Lines to add to the cEOS syntax check before templating
+## 9. cEOS syntax check results (2026-12-03, br1-rtr-01 and dc-core-01)
 
-1. TCP-AO profile form: confirm whether 4.34.0F cEOS accepts it (expected: rejected, or accepted but non-functional).
-2. `bgp missing-policy direction in|out action deny`
-3. `neighbor X maximum-routes N warning-limit 75 percent` (the exact keyword is unverified)
-4. `default-originate` combined with an outbound route-map that permits only 0/0. Confirm the default is still sent.
-5. A custom CP-ACL with the BGP, BFD, ICMP, NTP, TACACS+ and management entries
-6. `show running-config all | include log-neighbor-changes|enforce-first-as` to read the EOS defaults
+All checks ran in aborted configuration sessions (`tests/ceos/syntax_check.sh`); the running-config hash was identical before and after on both devices.
+
+| # | Line | Result |
+|---|---|---|
+| 1 | TCP-AO: `management security` / `session shared-secret profile …` and `neighbor X password shared-secret profile … algorithm aes-128-cmac-96` | **Accepted** by the parser. Function on cEOS unproven → D7, DV-1 |
+| 2 | `bgp missing-policy direction in\|out action deny` | Accepted |
+| 3 | `neighbor X maximum-routes N warning-limit 75 percent` | Accepted (the absolute form `warning-limit N` is also accepted) |
+| 4 | `default-originate` with an outbound route-map permitting only 0/0 | Accepted. Whether the default is sent is the §8 "Branch RIB" test |
+| 5 | Custom CP-ACL applied to the default VRF and VRF MGMT | Accepted. Port 6030 is written `gnmi`. DHCP relay entry added after comparing with the default ACL |
+| 6 | `bgp enforce-first-as`, `bgp log-neighbor-changes` | Accepted and absent from the diff, so both are EOS defaults and are not rendered |
+| — | Origination: `ip route 10.N.0.0/16 Null0` + `network`, and `aggregate-address … summary-only` | Both accepted; D6 picks the static route |
+| — | iBGP neighbor on Loopback0 with `update-source`, `next-hop-self`, `send-community`, MD5 | Accepted |
+
+`?` help probes do not work through `Cli -c` (each returns "Invalid input"), so the script no longer uses them.
 
 ## 10. Sources and credit
 
