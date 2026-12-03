@@ -1,17 +1,25 @@
-# Nautobot for the NetOps Reference Lab (Phase 2).
-# Start the lab first: Nautobot joins containerlab's netops-mgmt network.
-# Run from this folder: docker compose up -d
+# Nautobot for the NetOps Reference Lab.
+# Order: lab -> Vault (unseal) -> Nautobot -> services.
+# Build and run from this folder:
+#     docker compose build
+#     docker compose up -d
 
 name: netops-nautobot
 
 # Shared settings for the three containers that run Nautobot itself.
 x-nautobot-common: &nautobot-common
-  image: networktocode/nautobot:3.2.10-py3.13@sha256:1a3550d0de2c07c20b17c6ea6e1a4cada445ec378fc86ff0d9d9988a5fa1c31c
+  image: netops-nautobot:3.2.10-lab1
+  pull_policy: never
   env_file: .env
+  volumes:
+    # The lab CA, so the Vault provider verifies Vault's certificate.
+    - ../services/vault/tls/ca.pem:/opt/nautobot/vault-ca.pem:ro
 
 services:
   nautobot:
     <<: *nautobot-common
+    build:
+      context: .
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -42,8 +50,12 @@ services:
       timeout: 15s
       start_period: 60s
       retries: 3
+    # Joins netops-mgmt (design doc §4.4): Git syncs and Golden Config jobs run
+    # here and need GitHub (through Docker's NAT), Vault, and the devices.
     networks:
-      - backend
+      backend:
+      mgmt:
+        ipv4_address: 10.255.100.11
 
   celery-beat:
     <<: *nautobot-common

@@ -1,0 +1,12 @@
+# Nautobot apps for the NetOps Reference Lab (design doc §4.1).
+# nautobot is pinned here too, so installing the apps can never change it.
+# Exact transitive versions are locked in requirements-apps.lock after the first build.
+nautobot==3.2.10
+nautobot-golden-config==3.1.0
+nautobot-plugin-nornir==3.4.0
+nornir-nautobot==5.0.1
+nautobot-secrets-providers[hashicorp]==4.1.0
+nautobot-dns-models==3.0.0
+nornir==3.6.1
+napalm==5.2.0
+netmiko==4.8.0
