@@ -48,6 +48,11 @@ ROLE_BRANCH_UPLINK = "bgp-branch-uplink"   # branch side of a branch<->core sess
 ROLE_CORE_DOWNLINK = "bgp-core-downlink"   # core side of a branch<->core session
 ROLE_CORE_IBGP = "bgp-core-ibgp"           # either side of the core<->core session
 
+# One MD5 key per peer AS (docs/03 §5): a Nautobot Secret pointing at Vault
+# secret/lab/bgp/as<ASN>, field "password". Both ends of a session use the same one.
+BGP_SECRET_PATH = "lab/bgp/as{asn}"
+BGP_SECRET_NAME = "lab-bgp-as{asn}"
+
 
 # --------------------------------------------------------------------------
 # 1. Derive the intent from sites.yaml (pure data, no Nautobot involved)
@@ -181,9 +186,10 @@ def derive(cfg):
 
 def derive_bgp(sites, branches):
     """BGP intent from the site numbers (docs/03 §2-§4). Addresses match derive()."""
-    bgp = {"asns": [], "instances": [], "peerings": []}
+    bgp = {"asns": [], "instances": [], "peerings": [], "secrets": []}
     for s in sites:
         bgp["asns"].append({"asn": 65000 + s["number"], "description": f"{s['name']} ({s['description']})"})
+        bgp["secrets"].append(65000 + s["number"])
     for k, core in enumerate(CORES, start=1):
         bgp["instances"].append({"device": core, "asn": 65000, "router_id": f"10.0.0.{k}/32"})
     for b in branches:
@@ -197,6 +203,7 @@ def derive_bgp(sites, branches):
             base = 2 * (k - 1)
             bgp["peerings"].append({
                 "label": f"{core} <-> br{n}-rtr-01",
+                "secret": BGP_SECRET_NAME.format(asn=65000 + n),
                 "endpoints": [
                     {"device": core, "ip": f"10.{n}.1.{base}/31", "role": ROLE_CORE_DOWNLINK,
                      "import": f"RM-BR{n}-IN", "export": "RM-BRANCH-OUT"},
@@ -206,6 +213,7 @@ def derive_bgp(sites, branches):
     # Core <-> core iBGP on Loopback0 (D5: one route-map, both directions)
     bgp["peerings"].append({
         "label": "dc-core-01 <-> dc-core-02 (iBGP)",
+        "secret": BGP_SECRET_NAME.format(asn=65000),
         "endpoints": [
             {"device": core, "ip": f"10.0.0.{k}/32", "interface": "Loopback0", "role": ROLE_CORE_IBGP,
              "import": "RM-IBGP", "export": "RM-IBGP"}
@@ -243,7 +251,7 @@ def print_plan(intent):
         print(f"  {ri['device']:<12} AS {ri['asn']}  router-id {ri['router_id']}")
     for p in bgp["peerings"]:
         a, b = p["endpoints"]
-        print(f"  {p['label']}")
+        print(f"  {p['label']}  key {p['secret']}")
         for e in (a, b):
             src = f" via {e['interface']}" if e.get("interface") else ""
             print(f"    {e['device']:<12} {e['ip']:<14}{src:<15} {e['role']:<18} in {e['import']}  out {e['export']}")
@@ -261,7 +269,10 @@ def _norm(value):
     if isinstance(value, Record):
         if getattr(value, "id", None) is not None:
             return str(value.id)
-        return getattr(value, "value", None)  # choice fields such as mode, type
+        choice = getattr(value, "value", None)  # choice fields such as mode, type
+        if choice is not None:
+            return choice
+        return {k: _norm(v) for k, v in dict(value).items()}  # plain JSON objects, e.g. a Secret's parameters
     if isinstance(value, list):
         return frozenset(_norm(v) for v in value)
     if isinstance(value, dict):
@@ -458,6 +469,16 @@ def apply_bgp(nb, bgp):
         roles[name] = ensure(nb.extras.roles, f"role {name}", {"name": name},
                              {"name": name, "content_types": ["nautobot_bgp_models.peerendpoint"]})
 
+    print("BGP: MD5 key references (Nautobot Secrets -> Vault)")
+    secrets = {}
+    for asn in bgp["secrets"]:
+        name = BGP_SECRET_NAME.format(asn=asn)
+        params = {"path": BGP_SECRET_PATH.format(asn=asn), "key": "password"}
+        secrets[name] = ensure(nb.extras.secrets, f"secret {name}", {"name": name},
+                               {"name": name, "provider": "hashicorp-vault"},
+                               {"parameters": params,
+                                "description": f"BGP MD5 key for AS {asn} (Vault secret/{params['path']})"})
+
     print("BGP: routing instances and address families")
     instances = {}
     for r in bgp["instances"]:
@@ -488,7 +509,7 @@ def apply_bgp(nb, bgp):
             print(f"  + peering {p['label']}")
         endpoints = []
         for e, ri, src, _ in sides:
-            update = {"role": roles[e["role"]].id, "source_ip": src.id}
+            update = {"role": roles[e["role"]].id, "source_ip": src.id, "secret": secrets[p["secret"]].id}
             if e.get("interface"):
                 update["source_interface"] = nb.dcim.interfaces.get(device=e["device"], name=e["interface"]).id
             ep = ensure(plugin.peer_endpoints, f"  endpoint {e['device']} {e['ip']}",
