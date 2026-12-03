@@ -67,7 +67,7 @@ Notes:
 
 | Control | Setting | Source |
 |---|---|---|
-| Authentication | MD5, **unique key per peer AS**. Key path in Vault: `secret/lab/bgp/as650NN`. Nautobot **Secret** `lab-bgp-as650NN` (provider HashiCorp Vault), set on each peer endpoint through BGP Models' `secret` field. Golden Config postprocessing resolves it (same path as TACACS/NTP). | STIG SV-256010 (partial, DV-1), SV-256027; NSA 2.6 |
+| Authentication | MD5, **unique key per peer AS**. Key path in Vault: `secret/lab/bgp/as650NN`. Nautobot **Secret** `lab-bgp-as650NN` (provider HashiCorp Vault), set on each peer endpoint through BGP Models' `secret` field, and held in a **Secrets Group of the same name** (Generic/password). Golden Config's `render_secrets` resolves secrets only by group (`get_secret_by_secret_group_name`), so the template takes the group name from the endpoint's Secret. Same path as TACACS+/NTP. | STIG SV-256010 (partial, DV-1), SV-256027; NSA 2.6 |
 | GTSM | `neighbor X ttl maximum-hops 1` on every eBGP neighbor, **both ends** | RFC 5082; RFC 7454 §5.2 (SHOULD); STIG SV-256039; NSA 2.7 |
 | Max prefixes | `maximum-routes` = max(10, expected × 2), warning at 75 %, all from intent | STIG SV-256035; RFC 7454 §8; NSA 2.3 (NSA's example values are explicitly not recommendations) |
 | TCP/179 | The control-plane ACL permits BGP only from configured neighbor addresses, in both directions (dst port 179 and src port 179) | RFC 7454 §4; STIG SV-256016; NSA 2.1 |
@@ -120,7 +120,7 @@ Notes:
 | Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second |
 | TCP/179 from a non-neighbor | Dropped by the CP-ACL |
 | Fail the core-to-core link (Ethernet6) | iBGP goes down; branch sessions stay up on both cores; the documented v1 limitation is visible (each core loses the other's server VLAN) and recovers when the link returns |
-| Core-to-core (iBGP) | core-02 has core-01's VLAN 30 and core-01 has core-02's VLAN 31; no 0.0.0.0/0 crosses iBGP (D5) |
+| Core-to-core (iBGP) | core-02 has core-01's VLAN 30 and core-01 has core-02's VLAN 31; no 0.0.0.0/0 crosses iBGP (D5). VLAN 31 arrives with dc-srv-02 in Phase 5, so Phase 4 checks VLAN 30 and the no-default half; the VLAN 31 half runs in Phase 5 |
 | br1–core-01 link down | core-01 still reaches br1's /16, learned over iBGP from core-02 (D5) |
 | BGP defaults | `show running-config all section router bgp` shows `bgp enforce-first-as` and `bgp log-neighbor-changes` on |
 | TCP-AO on one session (D7) | br1↔core-01 moved to a TCP-AO profile. Establishes: DV-1 closes in v1. Does not: DV-1 stands, with the result recorded as evidence. Restore MD5 afterwards either way |

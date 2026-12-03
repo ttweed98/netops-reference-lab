@@ -117,7 +117,7 @@ Nautobot stores only *references* to secrets, never the values (NB, Secrets). Th
 
 **Secrets held in Vault:** TACACS+ key, NTP key, BGP MD5 keys (one per peer AS, `docs/03-bgp-design.md` §5), the local account (cleartext for login, SHA-512 hash for config), `svc-executor` and `svc-collector` passwords, Nautobot API tokens, the GitHub token for the intended/backup repos, and TSIG keys (Phase 5).
 
-**Getting secrets into rendered config.** Templates emit a reference that Golden Config config postprocessing (`render_secrets`) resolves at request time through the Vault provider. The intended config stored in Git holds the reference, never the value (GC: intended configs shouldn't contain secrets because they're saved to the database and Git). The orchestrator fetches the postprocessed config from `GET /api/plugins/golden-config/config-postprocessing/{device_id}` immediately before the push.
+**Getting secrets into rendered config.** Templates emit a reference that Golden Config config postprocessing (`render_secrets`) resolves at request time through the Vault provider. `render_secrets` looks secrets up only by **Secrets Group** name, so every secret sits in a group: `lab-tacacs`, `lab-ntp`, `lab-local-account` (the SHA-512 hash only) and one `lab-bgp-as650NN` per peer AS. Whoever requests the postprocessed config needs read permission on Secrets Groups, Golden Config and the device; the orchestrator's Nautobot token is scoped to exactly that. The intended config stored in Git holds the reference, never the value (GC: intended configs shouldn't contain secrets because they're saved to the database and Git). The orchestrator fetches the postprocessed config from `GET /api/plugins/golden-config/config-postprocessing/{device_id}` immediately before the push.
 
 `services/.env` (Phase 3) is migrated into Vault in Phase 4. `.env` keeps only what is needed to reach Vault.
 
@@ -141,18 +141,20 @@ The Celery worker runs Git syncs and every Golden Config job, so it joins `netop
 - **One template file per feature**, each block citing its source in `00-design-references.md`. Templates hold logic; values come from Nautobot data and config context (ADELL ch. 6: no constants copied into templates).
 - **Template set:**
 
-| Template | Standard | Notes |
+| Template (`templates/arista_eos/`) | Standard | Notes |
 |---|---|---|
+| `arista_eos.j2` (main) | — | Calls the feature macros in EOS's canonical section order (captured by `tests/ceos/canonical_order.sh`) |
 | `base` | — | Hostname, cEOS platform lines captured from a br1 baseline |
-| `mgmt` | A | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT with SSL profile `LAB-MGMT`, SSH only in VRF MGMT, NETCONF off, management ACL, control-plane ACL built from Arista's default. **LLDP off on Management0** |
-| `aaa` | E, F | 2× TACACS+, `group tacacs+ local`, command authorization (keeps `svc-collector` read-only), one local account (§4.8) |
-| `login` | F | SSH v2, ≤ 3 attempts, banner, exec timeout ≤ 5 min |
-| `snmp` | F | v1/v2c off |
-| `ntp` | G | Both servers, SHA1 key 1, UTC |
-| `dns-client` | Phase 5 | Name servers (VRF MGMT), domain name |
-| `interfaces` / `vlans` | B | Native 999, parking 998, trunks carry only VLANs in use, unused ports disabled |
-| `dhcp-relay` | Phase 5 | Relay on branch VLAN interfaces to both data-plane DHCP servers |
-| `routing` | C, D | Per `docs/03-bgp-design.md`: eBGP/iBGP, next-hop-self, MD5 per peer AS, GTSM, maximum-routes from intent, prefix filters, RFC 8212 missing-policy, BFD, control-plane ACL |
+| `mgmt` | A | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT with SSL profile `LAB-MGMT`, NETCONF off, management ACL, control-plane ACL built from Arista's default. **LLDP off on Management0** |
+| `aaa` | E, F | 2× TACACS+, `group tacacs+ local`, command authorization (keeps `svc-collector` read-only), one local account (§4.8), lockout after 3 failed logins |
+| `login` | F | SSH v2 only in VRF MGMT, banner, idle timeout ≤ 5 min |
+| `ntp` | G | Both servers, SHA1 key 1 |
+| `dns` | Phase 5 | DNS client: name servers (VRF MGMT), domain name. Renders nothing until Phase 5 |
+| `interfaces` | B | VLANs in use only, native 999, parking 998, trunks carry only VLANs in use, unused ports disabled, routed links, SVIs. `ip helper-address` (DHCP relay) joins in Phase 5 |
+| `routing` | C, D | Per `docs/03-bgp-design.md`: eBGP/iBGP, next-hop-self, MD5 per peer AS, GTSM, maximum-routes from intent, prefix filters, RFC 8212 missing-policy, BFD, core-to-core /32 |
+| `_secrets`, `_bgp` | — | Helpers: secret reference text; neighbors in EOS's sort order |
+
+No `snmp` template: SNMP is off by default on EOS (`no snmp-server` is not shown), so standard F needs no line. UTC is also the default and is not rendered.
 
 - **BGP design review.** Done and approved 2026-12-03: [`docs/03-bgp-design.md`](03-bgp-design.md). It sets the AS plan, route policy, session protection, deviation register and verification tests the `routing` template is built from. It was reviewed against RFC 7454, Arista guidance and Narbik Kocharians' published BGP material. Design reasoning is cited, not copied.
 - **Template rules (from the cEOS 4.34 syntax checks).** Render only non-default lines, in EOS's canonical order, so intended config equals `show running-config` and compliance shows only real drift. `ip routing` must be explicit (cEOS default is off); use `dns domain`.

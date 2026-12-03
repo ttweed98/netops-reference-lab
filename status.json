@@ -16,8 +16,14 @@
     {
       "date": "2026-12-03",
       "phase": 4,
+      "title": "Every router's config rendered from intent, proven on EOS, checked by CI",
+      "body": "One template per feature turns Nautobot data and config context into a full EOS configuration, written in the order EOS writes it, so a later compliance check shows only real drift. Secrets appear as references that resolve from Vault only at push time. Loaded into an aborted configuration session on two live routers, the rendered config came back from EOS identical line for line, and the running config was untouched. CI now checks every push: YAML, intent schemas, a render of every router against approved golden files, required management lines, and a secret scan of the whole history. Every tool is pinned by version and checksum."
+    },
+    {
+      "date": "2026-12-03",
+      "phase": 4,
       "title": "BGP designed against RFC 7454, the STIG and the NSA guide",
-      "body": "Each site gets its own private AS, so BGP's loop check is never overridden. Branches send the DC only their own /16, and the DC sends branches only a default route. Every neighbor has its own allow-list, a prefix limit sized from intent, TTL security, BFD, and an MD5 key unique to its AS and held in Vault. EOS is set to deny routes on any session without a policy, as RFC 8212 requires. TCP-AO, which the standards prefer, does not work on the cEOS container, so MD5 is recorded as an accepted deviation with compensating controls, and TCP-AO moves to v2. BGP intent moves into Nautobot's BGP Models app. Every check in the design doubles as a fault scenario for the demo."
+      "body": "Each site gets its own private AS, so BGP's loop check is never overridden. Branches send the DC only their own /16, and the DC sends branches only a default route. Every neighbor has its own allow-list, a prefix limit sized from intent, TTL security, BFD, and an MD5 key unique to its AS and held in Vault. EOS is set to deny routes on any session without a policy, as RFC 8212 requires. TCP-AO, which the standards prefer, is accepted by the cEOS parser but reported not to work on the container, so v1 uses MD5 as an accepted deviation with compensating controls, and TCP-AO gets a live test on one session once BGP is up. BGP intent moves into Nautobot's BGP Models app. Every check in the design doubles as a fault scenario for the demo."
     },
     {
       "date": "2026-12-03",

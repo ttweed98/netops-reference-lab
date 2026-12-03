@@ -4,7 +4,7 @@ Every image and tool in this lab is pinned to an exact version.
 "Pinned" = tested in this lab. "Target" = current release, confirmed
 and pinned when its phase starts.
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-03
 
 ## Host (Intel NUC, WSL2 Ubuntu)
 
@@ -15,6 +15,11 @@ Last reviewed: 2026-12-02
 | uv | 0.12.21 | Pinned | Python and package manager |
 | tacacs_plus (Python, dev) | 2.6 | Pinned | TACACS+ test client used by services/tests/check_tacacs.py |
 | Python (project) | 3.13.15 | Pinned | .python-version pins 3.13 (patch updates allowed); system Python  3.10 (EOL) is not used |
+| Jinja2 (dev) | 3.1.6 | Pinned | Same as the Nautobot image, so CI renders with Golden Config's engine |
+| jsonschema (dev) | 4.26.0 | Pinned | Same as Nautobot; config context validation |
+| yamllint (dev) | 1.38.0 | Pinned | CI and local |
+| pre-commit (dev) | 4.7.0 | Pinned | Runs the gitleaks hook |
+| gitleaks | 8.30.1 | Pinned | `tests/gitleaks.sh`; release tarball sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb |
 
 ## Lab images
 
@@ -27,7 +32,31 @@ Last reviewed: 2026-12-02
 | Redis | 7.4.12 (`redis:7.4.12-alpine`) | 2 | Pinned | sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe |
 | TACACS+ (tac_plus-ng) | commit 08019e2 (`tacplus-ng/event-driven-servers` 08019e20898206f6784175f50f2cffa9df58cfa9) | 3 | Pinned | Built from source on alpine:3.24.4; image netops-tacacs:08019e2 |
 | NTP server (chrony) | 4.9 (`mlichvar/chrony` tag 4.9, 8df4f1263e206585e6c4e61352d042c2dd12916a) | 3 | Pinned | Built from source with SHA support (Alpine's package is MD5-only); image netops-ntp:4.9 |
-| gnmic | - | 6 | Target | |
-| Prometheus | - | 6 | Target | |
-| Grafana | - | 6 | Target | |
-HashiCorp Vault | 2.2.2 | hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6
+| HashiCorp Vault | 2.2.2 | 4 | Pinned | hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 |
+| Nautobot (lab image) | `netops-nautobot:3.2.10-lab2` | 4 | Pinned | Built locally from the Nautobot image above plus the apps below; `lab1` kept as rollback |
+| Kea, BIND 9 | - | 5 | Target | |
+| gnmic | - | 7 | Target | |
+| Prometheus | - | 7 | Target | |
+| Grafana | - | 7 | Target | |
+
+## Nautobot apps (in `netops-nautobot:3.2.10-lab2`)
+
+All transitive versions are locked in `nautobot/requirements-apps.lock`.
+
+| App | Version |
+|---|---|
+| nautobot-golden-config | 3.1.0 |
+| nautobot-plugin-nornir | 3.4.0 |
+| nornir-nautobot | 5.0.1 |
+| nautobot-secrets-providers (`hashicorp`) | 4.1.0 (hvac 1.0.2) |
+| nautobot-dns-models | 3.0.0 |
+| nautobot-bgp-models | 3.1.1 |
+| nornir / napalm / netmiko | 3.6.1 / 5.2.0 / 4.8.0 |
+
+## CI (GitHub Actions, pinned by commit SHA)
+
+| Action | Version | Commit |
+|---|---|---|
+| actions/checkout | v7.0.1 | 3d3c42e5aac5ba805825da76410c181273ba90b1 |
+| astral-sh/setup-uv | v10.4.2 | 36300bab3f61b84e19f32b6bd26b7897f3c7e951 |
+| Runner | ubuntu-24.04 | |
