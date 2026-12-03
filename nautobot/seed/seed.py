@@ -6,6 +6,13 @@ Reads nautobot/seed/sites.yaml, derives every object from the site numbers
 Safe to run again: existing objects are left alone or corrected to match the
 intent. Nothing is ever deleted.
 
+BGP intent (docs/03-bgp-design.md, D1) goes into the Nautobot BGP Models app:
+one autonomous system per site, one routing instance per router (router-id =
+Loopback0), an ipv4_unicast address family on each, and one peering per
+session (each branch to both cores, plus iBGP between the cores on Loopback0).
+Endpoint roles key the settings BGP Models does not hold, which live in config
+context. Route-map names are set per endpoint as import/export policy.
+
 Usage (from the repo's top folder):
     uv run python nautobot/seed/seed.py --plan   # show the derived intent, touch nothing
     uv run python nautobot/seed/seed.py          # load it into Nautobot
@@ -31,6 +38,13 @@ MGMT_PREFIX = "10.255.0.0/16"
 MGMT_VRF = "MGMT"
 CORES = ["dc-core-01", "dc-core-02"]
 MAX_BRANCH_PORT = 5  # core Ethernet1-5 are cabled to br1-br5
+AFI = "ipv4_unicast"
+
+# Endpoint roles (docs/03 §7): config context keys the per-role BGP settings
+# (maximum-routes, GTSM, BFD, communities) by these names.
+ROLE_BRANCH_UPLINK = "bgp-branch-uplink"   # branch side of a branch<->core session
+ROLE_CORE_DOWNLINK = "bgp-core-downlink"   # core side of a branch<->core session
+ROLE_CORE_IBGP = "bgp-core-ibgp"           # either side of the core<->core session
 
 
 # --------------------------------------------------------------------------
@@ -159,7 +173,43 @@ def derive(cfg):
             (rtr, "Ethernet3", host, "eth1"),
         ]
 
+    out["bgp"] = derive_bgp(sites, branches)
     return out
+
+
+def derive_bgp(sites, branches):
+    """BGP intent from the site numbers (docs/03 §2-§4). Addresses match derive()."""
+    bgp = {"asns": [], "instances": [], "peerings": []}
+    for s in sites:
+        bgp["asns"].append({"asn": 65000 + s["number"], "description": f"{s['name']} ({s['description']})"})
+    for k, core in enumerate(CORES, start=1):
+        bgp["instances"].append({"device": core, "asn": 65000, "router_id": f"10.0.0.{k}/32"})
+    for b in branches:
+        n = b["number"]
+        bgp["instances"].append({"device": f"br{n}-rtr-01", "asn": 65000 + n, "router_id": f"10.{n}.0.1/32"})
+
+    # Branch <-> core eBGP: core-01 holds 10.N.1.0, core-02 10.N.1.2; the branch the odd address
+    for b in branches:
+        n = b["number"]
+        for k, core in enumerate(CORES, start=1):
+            base = 2 * (k - 1)
+            bgp["peerings"].append({
+                "label": f"{core} <-> br{n}-rtr-01",
+                "endpoints": [
+                    {"device": core, "ip": f"10.{n}.1.{base}/31", "role": ROLE_CORE_DOWNLINK,
+                     "import": f"RM-BR{n}-IN", "export": "RM-BRANCH-OUT"},
+                    {"device": f"br{n}-rtr-01", "ip": f"10.{n}.1.{base + 1}/31", "role": ROLE_BRANCH_UPLINK,
+                     "import": "RM-CORE-IN", "export": "RM-CORE-OUT"},
+                ]})
+    # Core <-> core iBGP on Loopback0 (D5: one route-map, both directions)
+    bgp["peerings"].append({
+        "label": "dc-core-01 <-> dc-core-02 (iBGP)",
+        "endpoints": [
+            {"device": core, "ip": f"10.0.0.{k}/32", "interface": "Loopback0", "role": ROLE_CORE_IBGP,
+             "import": "RM-IBGP", "export": "RM-IBGP"}
+            for k, core in enumerate(CORES, start=1)
+        ]})
+    return bgp
 
 
 def print_plan(intent):
@@ -184,6 +234,17 @@ def print_plan(intent):
     print("\nCables:")
     for a, ai, b, bi in intent["cables"]:
         print(f"  {a} {ai}  <->  {b} {bi}")
+    bgp = intent["bgp"]
+    print(f"\nBGP (BGP Models app): {len(bgp['asns'])} autonomous systems, "
+          f"{len(bgp['instances'])} routing instances, {len(bgp['peerings'])} peerings")
+    for ri in bgp["instances"]:
+        print(f"  {ri['device']:<12} AS {ri['asn']}  router-id {ri['router_id']}")
+    for p in bgp["peerings"]:
+        a, b = p["endpoints"]
+        print(f"  {p['label']}")
+        for e in (a, b):
+            src = f" via {e['interface']}" if e.get("interface") else ""
+            print(f"    {e['device']:<12} {e['ip']:<14}{src:<15} {e['role']:<18} in {e['import']}  out {e['export']}")
 
 
 # --------------------------------------------------------------------------
@@ -372,9 +433,81 @@ def apply(nb, intent):
             sys.exit(f"  ! {label}: one end is already cabled elsewhere. Fix it in Nautobot, then rerun.")
 
 
+def apply_bgp(nb, bgp):
+    """Load the BGP intent into the BGP Models app. Adds objects; never touches the ones above."""
+    active = nb.extras.statuses.get(name="Active")
+    plugin = nb.plugins.bgp
+
+    def ip(addr):
+        found = nb.ipam.ip_addresses.get(address=addr, namespace="Global")
+        if found is None:
+            sys.exit(f"  ! IP {addr} is not in Nautobot; run the rest of the seed first.")
+        return found
+
+    print("BGP: autonomous systems")
+    asns = {}
+    for a in bgp["asns"]:
+        asns[a["asn"]] = ensure(plugin.autonomous_systems, f"AS {a['asn']}", {"asn": a["asn"]},
+                                {"asn": a["asn"]}, {"description": a["description"], "status": active.id})
+
+    print("BGP: endpoint roles")
+    roles = {}
+    for name in (ROLE_BRANCH_UPLINK, ROLE_CORE_DOWNLINK, ROLE_CORE_IBGP):
+        roles[name] = ensure(nb.extras.roles, f"role {name}", {"name": name},
+                             {"name": name, "content_types": ["nautobot_bgp_models.peerendpoint"]})
+
+    print("BGP: routing instances and address families")
+    instances = {}
+    for r in bgp["instances"]:
+        dev = nb.dcim.devices.get(name=r["device"])
+        ri = ensure(plugin.routing_instances, f"routing instance {r['device']}", {"device": dev.id},
+                    {"device": dev.id},
+                    {"autonomous_system": asns[r["asn"]].id, "router_id": ip(r["router_id"]).id,
+                     "status": active.id})
+        instances[r["device"]] = ri
+        ensure(plugin.address_families, f"  {AFI} on {r['device']}", {"routing_instance": ri.id, "afi_safi": AFI},
+               {"routing_instance": ri.id, "afi_safi": AFI})
+
+    print("BGP: peerings")
+    for p in bgp["peerings"]:
+        sides = []
+        for e in p["endpoints"]:
+            ri = instances[e["device"]]
+            sides.append((e, ri, ip(e["ip"]), plugin.peer_endpoints.get(routing_instance=ri.id, source_ip=ip(e["ip"]).id)))
+        found = {str(ep.peering.id) for _, _, _, ep in sides if ep is not None}
+        if len(found) > 1:
+            sys.exit(f"  ! {p['label']}: its endpoints belong to different peerings. Fix it in Nautobot, then rerun.")
+        if found:
+            peering = plugin.peerings.get(id=found.pop())
+            counts["unchanged"] += 1
+        else:
+            peering = plugin.peerings.create(status=active.id)
+            counts["created"] += 1
+            print(f"  + peering {p['label']}")
+        endpoints = []
+        for e, ri, src, _ in sides:
+            update = {"role": roles[e["role"]].id, "source_ip": src.id}
+            if e.get("interface"):
+                update["source_interface"] = nb.dcim.interfaces.get(device=e["device"], name=e["interface"]).id
+            ep = ensure(plugin.peer_endpoints, f"  endpoint {e['device']} {e['ip']}",
+                        {"routing_instance": ri.id, "source_ip": src.id},
+                        {"routing_instance": ri.id, "peering": peering.id}, update)
+            ensure(plugin.peer_endpoint_address_families, f"    {AFI} {e['device']} in {e['import']} out {e['export']}",
+                   {"peer_endpoint": ep.id, "afi_safi": AFI},
+                   {"peer_endpoint": ep.id, "afi_safi": AFI},
+                   {"import_policy": e["import"], "export_policy": e["export"]})
+            endpoints.append(ep)
+        a, b = endpoints
+        ensure(plugin.peer_endpoints, f"  {p['label']}: endpoints point at each other (a)", {"id": a.id}, {},
+               {"peer": b.id})
+        ensure(plugin.peer_endpoints, f"  {p['label']}: endpoints point at each other (b)", {"id": b.id}, {},
+               {"peer": a.id})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", action="store_true", help="show the derived intent and exit; touch nothing")
+    parser.add_argument("--skip-bgp", action="store_true", help="load everything except the BGP Models objects")
     args = parser.parse_args()
 
     intent = derive(yaml.safe_load(SITES_FILE.read_text()))
@@ -387,6 +520,8 @@ def main():
     print(f"Nautobot {nb.version} at {url}")
     try:
         apply(nb, intent)
+        if not args.skip_bgp:
+            apply_bgp(nb, intent["bgp"])
     except pynautobot.RequestError as err:
         sys.exit(f"\nNautobot refused the last step above:\n{err.error}")
     print(f"\nDone: {counts['created']} created, {counts['updated']} updated, {counts['unchanged']} unchanged.")
