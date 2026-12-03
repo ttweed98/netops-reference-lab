@@ -1,0 +1,13 @@
+# Local hooks (design doc §4.6, ADELL ch. 13): stop a secret before it is committed.
+# CI scans the whole history with the same script, version and checksum
+# (tests/gitleaks.sh); this hook catches a secret earlier, on your machine.
+# Install once:  uv run pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (no secrets in staged changes)
+        entry: sh tests/gitleaks.sh staged
+        language: system
+        pass_filenames: false
+        always_run: true

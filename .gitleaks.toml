@@ -1,0 +1,11 @@
+# gitleaks configuration (ADELL ch. 13: no secret reaches Git). All default rules stay on.
+# The one allowlist: Vault KV paths such as secret/lab/bgp/as65001 are references to
+# where a secret lives, not secret values, but the generic-api-key rule reads them
+# as keys. The pattern accepts only a path made of path characters under secret/lab/.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Vault KV paths are references, not secret values"
+regexTarget = "secret"
+regexes = ['''^secret/lab/[A-Za-z0-9/_-]+$''']

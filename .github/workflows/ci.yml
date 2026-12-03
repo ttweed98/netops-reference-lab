@@ -1,0 +1,44 @@
+# CI for the NetOps Reference Lab (design doc §4.6; NAF: version control and CI/CD).
+# Runs on every push and pull request. GitHub's runners cannot reach the lab, so CI
+# proves the repository (intent data, templates, rendered configs, no secrets);
+# device behaviour is proven by the orchestrator's checks after each push.
+# Every action and tool is pinned: actions by commit SHA, tools by version and checksum.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out (full history, for the secret scan)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv (Python 3.13 from .python-version)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.12.21"
+
+      - name: Install the locked dependencies
+        run: uv sync --locked
+
+      - name: YAML is well-formed (yamllint)
+        run: uv run yamllint --strict .
+
+      - name: Config contexts match their schemas (and the schemas reject bad data)
+        run: uv run python tests/validate_config_contexts.py
+
+      - name: Every router renders; secrets resolve; must-have lines; golden files match
+        run: uv run python tests/render_configs.py
+
+      - name: No secrets anywhere in history (gitleaks, pinned and checksum-verified)
+        run: sh tests/gitleaks.sh history
