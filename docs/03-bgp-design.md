@@ -40,7 +40,9 @@ AS numbers follow the site number, matching the readable addressing (management 
 | core-0x ↔ br-n | eBGP | directly connected link | Each branch peers with **both** cores |
 | core-01 ↔ core-02 | iBGP | Loopback0 ↔ Loopback0 | `update-source Loopback0`, `next-hop-self`, `send-community` (STIG SV-256048); route-map in and out (D5) |
 
-**OPEN (confirm from the topology before templating):** how the cores reach each other's Loopback0. The options are a static /32 over the core-to-core link, or a small IGP. Pick the simplest one the topology supports. Do not add an IGP just to have one.
+**Loopback0 reachability between the cores (settled 2026-12-03 from `topology/lab.clab.yml`):** the cores share exactly one link, `dc-core-01:eth6` ↔ `dc-core-02:eth6` (`10.0.1.0/31`). With one path there is nothing for an IGP to choose between, so each core gets **one static /32 to the other core's Loopback0, next hop the other end of the Ethernet6 /31**. Addresses come from Nautobot, not the template. No IGP.
+
+*Known v1 limitation:* if Ethernet6 fails, the iBGP session drops with it. Branches stay dual-homed and still reach both cores, but each core loses the routes only the other core holds, such as the other core's server VLAN. A second core-to-core link (or a port-channel) is the fix and is listed for v2 alongside the DC spine/leaf. Fault scenario in §8.
 
 ## 4. Route policy `[INTENT → EXECUTOR]`
 
@@ -114,6 +116,7 @@ Notes:
 | Exceed maximum-routes | Warning at 75 %, session tear-down at the limit |
 | Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second |
 | TCP/179 from a non-neighbor | Dropped by the CP-ACL |
+| Fail the core-to-core link (Ethernet6) | iBGP goes down; branch sessions stay up on both cores; the documented v1 limitation is visible (each core loses the other's server VLAN) and recovers when the link returns |
 | Core-to-core (iBGP) | core-02 has core-01's VLAN 30 and core-01 has core-02's VLAN 31; no 0.0.0.0/0 crosses iBGP (D5) |
 | br1–core-01 link down | core-01 still reaches br1's /16, learned over iBGP from core-02 (D5) |
 | BGP defaults | `show running-config all section router bgp` shows `bgp enforce-first-as` and `bgp log-neighbor-changes` on |
