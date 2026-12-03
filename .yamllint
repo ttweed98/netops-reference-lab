@@ -3,7 +3,10 @@
 #   document-start  YAML here never uses "---" (compose, containerlab, Nautobot contexts)
 #   line-length     160: schema patterns and comments run long; 80 would split them
 #   truthy keys     GitHub Actions requires the bare key "on"
+# Files Git ignores (containerlab runtime output, .venv) are skipped, so a local run
+# checks exactly what CI checks.
 extends: default
+ignore-from-file: .gitignore
 
 rules:
   document-start: disable
