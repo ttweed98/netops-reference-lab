@@ -13,18 +13,25 @@ This lab is built from public work by people and organizations who share what th
 
 **Kirk Byers** — for the foundational libraries this lab's executor and collector stand on: he created [Netmiko](https://github.com/ktbyers/netmiko), co-authored [NAPALM](https://github.com/napalm-automation/napalm) and co-founded [Nornir](https://github.com/nornir-automation/nornir); and for his teaching at [pynet.twb-tech.com](https://pynet.twb-tech.com/), including [Netmiko and what constitutes done](https://pynet.twb-tech.com/blog/automation/netmiko-what-is-done.html).
 
+**Ivan Pepelnjak** — for [ipSpace.net](https://www.ipspace.net/): his hub-and-spoke and DMVPN BGP design writing, which settled this lab's one-AS-per-site plan without overriding BGP loop prevention; his co-authorship of RFC 7454; and the [netlab](https://netlab.tools/) BGP labs, whose notes on TCP-AO in containers informed the MD5 deviation (DV-1 in `docs/03-bgp-design.md`).
+
+**Narbik Kocharians** — for his BGP teaching: the BGP chapter of *CCIE Enterprise Infrastructure Foundation* (Cisco Press) and his BGP best-path video series. They are the method reference for this lab's prefix-list and route-map filtering and for its path-selection test between the two DC cores.
+
 ## Frameworks and standards
 
 - Network Automation Forum, [NAF Framework](https://reference.networkautomation.forum/Framework/Framework/): the building blocks this lab is organized around
 - NIST SP 800-81r3, [Secure Domain Name System (DNS) Deployment Guide](https://doi.org/10.6028/NIST.SP.800-81r3) (2026)
 - NSA, *Network Infrastructure Security Guidance* (PP-22-0266)
+- NSA, [*A Guide to Border Gateway Protocol (BGP) Best Practices*](https://media.defense.gov/2019/Jul/16/2002158110/-1/-1/0/CTR-GUIDE-TO-BORDER-GATEWAY-PROTOCOL-BEST-PRACTICES.PDF) (U/OO/202911-18)
 - DISA Network Device Management STIG
-- IETF RFCs 2136, 2182, 4703, 5880, 7454, 8573, 8945
+- DISA Arista MLS EOS 4.x Router STIG, V2R2
+- IETF RFCs 1997, 2136, 2182, 4271, 4703, 5082, 5880, 6996, 7454, 8212, 8573, 8945
 
 ## Books
 
 - David Flores, Christian Adell, Josh VanDeraa, *Modern Network Observability* (Packt, 2024), and its [lab repository](https://github.com/network-observability/network-observability-lab)
+- Narbik Kocharians et al., *CCIE Enterprise Infrastructure Foundation* (Cisco Press), BGP chapter
 
 ## Projects
 
-Nautobot and its Golden Config, Nornir, Secrets Providers and DNS Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; gnmic; Prometheus; Grafana.
+Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; gnmic; Prometheus; Grafana.

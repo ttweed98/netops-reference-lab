@@ -24,6 +24,7 @@
 | RFC | RFC 2136 (dynamic update), RFC 2182 (secondary servers), RFC 4703 (DHCID conflict resolution), RFC 8945 (TSIG), RFC 7454 (BGP operations and security) |
 | NAPALM | NAPALM support matrix (EOS: commit confirm, config replace, compare config) |
 | CLAB | containerlab cEOS kind documentation |
+| BGP | The BGP sources (RFC 7454, RFC 8212, DISA Arista EOS Router STIG, NSA BGP guide, ipSpace, Narbik Kocharians, NTC BGP Models) are listed in `docs/03-bgp-design.md` §10 |
 
 ---
 
@@ -32,7 +33,7 @@
 | # | Phase | Status |
 |---|---|---|
 | 0–3 | Repo, topology, Nautobot, TACACS+/NTP | Done |
-| 4 | Config generation + deploy (this document, §4) | Next |
+| 4 | Config generation + deploy (this document, §4) | In progress |
 | 5 | **DDI: DHCP + DNS + IPAM** (this document, §5) | New |
 | 6 | Backups to Git | Was 5 |
 | 7 | Monitoring and evidence | Was 6 |
@@ -48,7 +49,7 @@ NAF defines six building blocks. The network itself is outside them.
 
 | NAF block | In this lab | Key NAF clauses |
 |---|---|---|
-| **Intent** | Nautobot (devices, IPAM, VLANs, ASNs, config context, DNS records, secret *references*) | MUST represent any network aspect in structured form, incl. IP addressing, routing, secrets, policies; MUST support CRUD; MUST expose a documented API |
+| **Intent** | Nautobot (devices, IPAM, VLANs, BGP through the BGP Models app, config context, DNS records, secret *references*) | MUST represent any network aspect in structured form, incl. IP addressing, routing, secrets, policies; MUST support CRUD; MUST expose a documented API |
 | **Executor** | Nornir executor tasks (config push, Kea/BIND changes) | MUST use network write interfaces; input SHOULD come from intended state; SHOULD offer dry-run; SHOULD be transactional and idempotent |
 | **Collector** | gnmic, Nornir read tasks (`svc-collector`), Golden Config backups, Kea lease reads, DNS checks | MUST read live data through read interfaces; SHOULD normalize data |
 | **Observability** | Prometheus, Golden Config compliance, check-tool results | MUST persist history with programmatic access; SHOULD have a query language; SHOULD raise events when actual ≠ intended; MAY enrich with intent |
@@ -75,6 +76,8 @@ The read path and the write path stay separate: Collector tasks use read-only cr
 | nornir-nautobot | 5.0.1 | 2026-11-11 | — |
 | nautobot-secrets-providers (`hashicorp` extra) | 4.1.0 | 2026-10-14 | Nautobot ≥ 3.1.0 |
 | nautobot-dns-models | 3.0.0 | 2026-11-10 | Nautobot ≥ 3.1.0 (used in Phase 5; installed now so the image is built once) |
+
+The Nautobot BGP Models app joins the image when BGP intent moves into it (decision D1 in `docs/03-bgp-design.md`). Its version is pinned at that step, against Nautobot 3.2.10.
 
 Golden Config settings: intended, backup and compliance **on**; `enable_deploy` and `enable_plan` **off** (Nautobot never changes the network); `enable_postprocessing` **on** (§4.2). Jinja environment as the GC docs recommend: `StrictUndefined`, `trim_blocks: true`, `lstrip_blocks: false`.
 
@@ -112,7 +115,7 @@ Nautobot stores only *references* to secrets, never the values (NB, Secrets). Th
 | PKI (option A) | Intermediate CA in Vault `pki_int` (key generated inside Vault), signed by the **offline** lab root. Role `router-mgmt`: sign only, `*.mgmt.netops.internal` + IP SANs, server auth, 30 days. Only the executor may sign. Router keys and CSRs are generated on the router; eAPI and gNMI use SSL profile `LAB-MGMT` (TLS 1.2/1.3) |
 | Bring-up order | lab → Vault (unseal) → Nautobot → services |
 
-**Secrets held in Vault:** TACACS+ key, NTP key, per-neighbor BGP keys, the local account (cleartext for login, SHA-512 hash for config), `svc-executor` and `svc-collector` passwords, Nautobot API tokens, the GitHub token for the intended/backup repos, and TSIG keys (Phase 5).
+**Secrets held in Vault:** TACACS+ key, NTP key, BGP MD5 keys (one per peer AS, `docs/03-bgp-design.md` §5), the local account (cleartext for login, SHA-512 hash for config), `svc-executor` and `svc-collector` passwords, Nautobot API tokens, the GitHub token for the intended/backup repos, and TSIG keys (Phase 5).
 
 **Getting secrets into rendered config.** Templates emit a reference that Golden Config config postprocessing (`render_secrets`) resolves at request time through the Vault provider. The intended config stored in Git holds the reference, never the value (GC: intended configs shouldn't contain secrets because they're saved to the database and Git). The orchestrator fetches the postprocessed config from `GET /api/plugins/golden-config/config-postprocessing/{device_id}` immediately before the push.
 
@@ -149,9 +152,9 @@ The Celery worker runs Git syncs and every Golden Config job, so it joins `netop
 | `dns-client` | Phase 5 | Name servers (VRF MGMT), domain name |
 | `interfaces` / `vlans` | B | Native 999, parking 998, trunks carry only VLANs in use, unused ports disabled |
 | `dhcp-relay` | Phase 5 | Relay on branch VLAN interfaces to both data-plane DHCP servers |
-| `routing` | C, D | eBGP/iBGP, next-hop-self, per-neighbor auth, GTSM, maximum-routes, prefix filters, BFD, control-plane ACL |
+| `routing` | C, D | Per `docs/03-bgp-design.md`: eBGP/iBGP, next-hop-self, MD5 per peer AS, GTSM, maximum-routes from intent, prefix filters, RFC 8212 missing-policy, BFD, control-plane ACL |
 
-- **BGP design review.** Before the `routing` template is written, the BGP design is reviewed against RFC 7454, Arista guidance and Narbik Kocharians' published BGP material. Design reasoning is cited, not copied.
+- **BGP design review.** Done and approved 2026-12-03: [`docs/03-bgp-design.md`](03-bgp-design.md). It sets the AS plan, route policy, session protection, deviation register and verification tests the `routing` template is built from. It was reviewed against RFC 7454, Arista guidance and Narbik Kocharians' published BGP material. Design reasoning is cited, not copied.
 - **Template rules (from the cEOS 4.34 syntax checks).** Render only non-default lines, in EOS's canonical order, so intended config equals `show running-config` and compliance shows only real drift. `ip routing` must be explicit (cEOS default is off); use `dns domain`.
 - **Must-have lines.** Every rendered config must contain: VRF MGMT, Management0 address, MGMT default route, eAPI and gNMI in VRF MGMT, AAA with local fallback, and the local account. CI fails if any is missing (§4.6).
 
@@ -226,7 +229,7 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 - Whether eAPI sends `enable` first, which the collector's show/terminal-only rule would refuse
 - Platform default lines cEOS adds to the running config (baseline from br1)
 - gNMI port and VRF
-- BGP features: GTSM, maximum-routes, BFD, per-neighbor auth
+- BGP features: GTSM, maximum-routes, BFD, per-neighbor auth (the full BGP list is in `docs/03-bgp-design.md` §9)
 - Commit confirm through NAPALM on a config session
 
 ### 4.12 Phase 4 done when

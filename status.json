@@ -7,13 +7,24 @@
     { "n": 2, "name": "Nautobot as source of truth", "status": "done" },
     { "n": 3, "name": "TACACS+ and NTP services", "status": "done" },
     { "n": 4, "name": "Config generation and deploy", "status": "active" },
-    { "n": 5, "name": "Backups to Git", "status": "next" },
-    { "n": 6, "name": "Telemetry and dashboard", "status": "next" },
-    { "n": 7, "name": "README and recorded demo", "status": "next" },
-    {"n": 8, "name": "README and demo", "status": "next"}
+    { "n": 5, "name": "DDI: DHCP, DNS and IPAM", "status": "next" },
+    { "n": 6, "name": "Backups to Git", "status": "next" },
+    { "n": 7, "name": "Monitoring and evidence", "status": "next" },
+    { "n": 8, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
-    {"date": "2026-12-03", "phase": 4, "title": "Phase 4 and 5 designed", "body": "Config generation, deploy and a new DHCP/DNS/IPAM phase designed against the NAF framework, NIST SP 800-81r3 and the cited standards. Vault for secrets, CI for every template, commit-confirm on every push. Sources credited in ACKNOWLEDGMENTS.md."},
+    {
+      "date": "2026-12-03",
+      "phase": 4,
+      "title": "BGP designed against RFC 7454, the STIG and the NSA guide",
+      "body": "Each site gets its own private AS, so BGP's loop check is never overridden. Branches send the DC only their own /16, and the DC sends branches only a default route. Every neighbor has its own allow-list, a prefix limit sized from intent, TTL security, BFD, and an MD5 key unique to its AS and held in Vault. EOS is set to deny routes on any session without a policy, as RFC 8212 requires. TCP-AO, which the standards prefer, does not work on the cEOS container, so MD5 is recorded as an accepted deviation with compensating controls, and TCP-AO moves to v2. BGP intent moves into Nautobot's BGP Models app. Every check in the design doubles as a fault scenario for the demo."
+    },
+    {
+      "date": "2026-12-03",
+      "phase": 4,
+      "title": "Phase 4 and 5 designed",
+      "body": "Config generation, deploy and a new DHCP/DNS/IPAM phase designed against the NAF framework, NIST SP 800-81r3 and the cited standards. Vault for secrets, CI for every template, commit-confirm on every push. Sources credited in ACKNOWLEDGMENTS.md."
+    },
     {
       "date": "2026-12-03",
       "phase": 3,
