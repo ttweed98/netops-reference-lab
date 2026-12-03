@@ -96,7 +96,7 @@ dns:
   servers_mgmt: [10.255.100.61, 10.255.100.62]
 ```
 
-**Schemas.** Every config context has a JSON Schema (draft 7). Nautobot rejects a save that fails validation. `[NAF Intent: SHOULD support custom validation]` ADELL ch. 4: reject bad intent by default, using typed schemas rather than hand-rolled regexes.
+**Schemas.** Every config context has a JSON Schema (draft 7). Nautobot enforces it on UI/API edits, but **saves Git-sourced contexts without checking them**, so CI enforces it for the repo (`tests/validate_config_contexts.py`, same Draft 7 call with format checking). `[NAF Intent: SHOULD support custom validation]` ADELL ch. 4: reject bad intent by default, using typed schemas rather than hand-rolled regexes.
 
 ### 4.2 Secrets: HashiCorp Vault
 
@@ -108,7 +108,8 @@ Nautobot stores only *references* to secrets, never the values (NB, Secrets). Th
 | Engine | KV v2 |
 | Audit | Audit device on: every secret read is logged (ADELL ch. 13: a secrets store logs reads, a database doesn't) |
 | AppRoles | `nautobot` (render-time secrets), `executor` (`svc-executor` + bootstrap credential), `collector` (`svc-collector` only). Each reads only its own paths (ADELL ch. 6: read-only credentials for gathering, write credentials scoped to the change) |
-| Unseal | Manual after every NUC restart. Unseal key and root token kept offline, never on the NUC or in Git (STIG "sealed envelope" principle) |
+| Unseal | Manual after every NUC restart; 3 key shares, 2 needed. Unseal keys kept offline (STIG "sealed envelope" principle). Root token revoked after bootstrap; regenerated only with the admin login + 2 unseal keys (Vault 2.0+ requires a token for `sys/generate-root`) |
+| PKI (option A) | Intermediate CA in Vault `pki_int` (key generated inside Vault), signed by the **offline** lab root. Role `router-mgmt`: sign only, `*.mgmt.netops.internal` + IP SANs, server auth, 30 days. Only the executor may sign. Router keys and CSRs are generated on the router; eAPI and gNMI use SSL profile `LAB-MGMT` (TLS 1.2/1.3) |
 | Bring-up order | lab → Vault (unseal) → Nautobot → services |
 
 **Secrets held in Vault:** TACACS+ key, NTP key, per-neighbor BGP keys, the local account (cleartext for login, SHA-512 hash for config), `svc-executor` and `svc-collector` passwords, Nautobot API tokens, the GitHub token for the intended/backup repos, and TSIG keys (Phase 5).
@@ -140,7 +141,7 @@ The Celery worker runs Git syncs and every Golden Config job, so it joins `netop
 | Template | Standard | Notes |
 |---|---|---|
 | `base` | — | Hostname, cEOS platform lines captured from a br1 baseline |
-| `mgmt` | A | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT, management ACL. **LLDP off on Management0** |
+| `mgmt` | A | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT with SSL profile `LAB-MGMT`, SSH only in VRF MGMT, NETCONF off, management ACL, control-plane ACL built from Arista's default. **LLDP off on Management0** |
 | `aaa` | E, F | 2× TACACS+, `group tacacs+ local`, command authorization (keeps `svc-collector` read-only), one local account (§4.8) |
 | `login` | F | SSH v2, ≤ 3 attempts, banner, exec timeout ≤ 5 min |
 | `snmp` | F | v1/v2c off |
@@ -151,6 +152,7 @@ The Celery worker runs Git syncs and every Golden Config job, so it joins `netop
 | `routing` | C, D | eBGP/iBGP, next-hop-self, per-neighbor auth, GTSM, maximum-routes, prefix filters, BFD, control-plane ACL |
 
 - **BGP design review.** Before the `routing` template is written, the BGP design is reviewed against RFC 7454, Arista guidance and Narbik Kocharians' published BGP material. Design reasoning is cited, not copied.
+- **Template rules (from the cEOS 4.34 syntax checks).** Render only non-default lines, in EOS's canonical order, so intended config equals `show running-config` and compliance shows only real drift. `ip routing` must be explicit (cEOS default is off); use `dns domain`.
 - **Must-have lines.** Every rendered config must contain: VRF MGMT, Management0 address, MGMT default route, eAPI and gNMI in VRF MGMT, AAA with local fallback, and the local account. CI fails if any is missing (§4.6).
 
 ### 4.6 CI (GitHub Actions)
