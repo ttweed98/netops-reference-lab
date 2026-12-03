@@ -12,6 +12,8 @@ Loopback0), an ipv4_unicast address family on each, and one peering per
 session (each branch to both cores, plus iBGP between the cores on Loopback0).
 Endpoint roles key the settings BGP Models does not hold, which live in config
 context. Route-map names are set per endpoint as import/export policy.
+The Location's native asn field is kept empty on purpose: BGP Models is the
+one owner of each ASN (Adell, ch. 5).
 
 Usage (from the repo's top folder):
     uv run python nautobot/seed/seed.py --plan   # show the derived intent, touch nothing
@@ -74,7 +76,7 @@ def derive(cfg):
     )
     for s in sites:
         n = s["number"]
-        out["sites"].append({"name": s["name"], "description": s["description"], "bgp_asn": 65000 + n})
+        out["sites"].append({"name": s["name"], "description": s["description"]})
         routed = dc_vlans if s["kind"] == "dc" else branch_vlans
         for vid, name in {**routed, **l2_vlans}.items():
             out["vlans"].append({"site": s["name"], "vid": vid, "name": name})
@@ -213,7 +215,7 @@ def derive_bgp(sites, branches):
 
 
 def print_plan(intent):
-    print(f"Sites:      {', '.join(s['name'] + ' (AS ' + str(s['bgp_asn']) + ')' for s in intent['sites'])}")
+    print(f"Sites:      {', '.join(s['name'] for s in intent['sites'])}")
     print(f"VLANs:      {len(intent['vlans'])}")
     print(f"Prefixes:   {len(intent['prefixes'])}")
     print(f"Devices:    {len(intent['devices'])}")
@@ -314,7 +316,7 @@ def apply(nb, intent):
         locations[s["name"]] = ensure(
             nb.dcim.locations, f"location {s['name']}", {"name": s["name"]},
             {"name": s["name"], "location_type": site_type.id, "status": active.id},
-            {"description": s["description"], "asn": s["bgp_asn"]})
+            {"description": s["description"], "asn": None})  # ASN lives in BGP Models only
 
     print("Device types, platforms, roles")
     arista = ensure(nb.dcim.manufacturers, "manufacturer Arista", {"name": "Arista"}, {"name": "Arista"})
