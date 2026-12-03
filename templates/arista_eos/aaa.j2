@@ -1,0 +1,52 @@
+{#- AAA: standards E and F (docs/00-design-references.md), design doc §4.8.
+    - Two TACACS+ servers in VRF MGMT, with the local account as fallback when both
+      are down (NSA Network Infrastructure Security Guidance §4.1, §4.2, §5.4).
+    - Command authorization through TACACS+, which keeps svc-collector to show and
+      terminal commands (the read path never writes).
+    - One local account of last resort (DISA NDM STIG CISC-ND-000490). containerlab's
+      built-in admin is removed.
+    - Lockout after failed logins (NIST SP 800-53 AC-7; standard F).
+    Values come from config context lab-services; secrets are Vault references. -#}
+{% from 'templates/arista_eos/_secrets.j2' import secret %}
+{% set _cc = config_context.aaa %}
+{% set _mgmt_vrf = config_context.management.vrf %}
+{% set _group = "LAB-TACACS" %}
+{% set _mgmt_if = (interfaces | selectattr("mgmt_only") | first).name %}
+
+{% macro accounts() %}
+no username admin
+!
+username {{ _cc.local_account.username }} privilege 15 role {{ _cc.local_account.role }} secret sha512 {{ secret(_cc.local_account.secrets_group, "secret") }}
+!
+{% endmacro %}
+
+{% macro servers() %}
+tacacs-server key 0 {{ secret(_cc.tacacs.secrets_group, "key") }}
+{% if _cc.tacacs.timeout != 5 %}
+tacacs-server timeout {{ _cc.tacacs.timeout }}
+{% endif %}
+{% for s in _cc.tacacs.servers %}
+tacacs-server host {{ s }} vrf {{ _mgmt_vrf }}
+{% endfor %}
+!
+{% endmacro %}
+
+{% macro methods() %}
+aaa group server tacacs+ {{ _group }}
+{% for s in _cc.tacacs.servers %}
+   server {{ s }} vrf {{ _mgmt_vrf }}
+{% endfor %}
+!
+aaa authentication login default group {{ _group }} local
+aaa authentication policy lockout failure {{ config_context.login.max_failed_attempts }} duration {{ config_context.login.lockout_minutes * 60 }}
+aaa authorization exec default group {{ _group }} local
+aaa authorization commands all default group {{ _group }} local
+aaa accounting exec default start-stop group {{ _group }}
+aaa accounting commands all default start-stop group {{ _group }}
+!
+{% endmacro %}
+
+{% macro source_interface() %}
+ip tacacs vrf {{ _mgmt_vrf }} source-interface {{ _mgmt_if }}
+!
+{% endmacro %}

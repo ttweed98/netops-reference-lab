@@ -1,0 +1,18 @@
+{#- DNS client (design doc §5). Rendered only once config context turns DNS on: the
+    management name servers are built in Phase 5. Lookups go out of VRF MGMT, from
+    Management0, to two servers (RFC 2182; NIST SP 800-81r3 §2.3.2). EOS writes these
+    lines straight under the hostname. "dns domain" replaces the deprecated
+    "ip domain-name" (cEOS 4.34 syntax check). -#}
+{% set _d = config_context.dns %}
+{% set _vrf = config_context.management.vrf %}
+{% set _mgmt_if = (interfaces | selectattr("mgmt_only") | first).name %}
+
+{% macro client() %}
+{% if _d.enabled %}
+ip domain lookup vrf {{ _vrf }} source-interface {{ _mgmt_if }}
+{% for s in _d.servers %}
+ip name-server vrf {{ _vrf }} {{ s }}
+{% endfor %}
+dns domain {{ _d.domain }}
+{% endif %}
+{% endmacro %}

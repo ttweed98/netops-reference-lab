@@ -1,0 +1,70 @@
+{#- VLANs and interfaces: standard B (docs/00-design-references.md), all from Nautobot.
+    - Only VLANs in use on this router are defined: access, native, tagged, or a VLAN
+      interface (SVI).
+    - Trunks carry only the VLANs in use, with the native VLAN parked on 999 (NSA
+      Network Infrastructure Security Guidance §3.3).
+    - Unused ports are disabled, in access mode, in VLAN 998 PARKING. Access mode is
+      the EOS default, so only the VLAN is rendered.
+    - Routed links: "no switchport" plus the /31 (RFC 3021).
+    - Management0: VRF MGMT and its address; LLDP off when config context says so.
+    BFD timers are 300/300/3, the EOS default, so no interface BFD line is rendered
+    (docs/03-bgp-design.md §5). Line order inside each interface follows EOS
+    (tests/ceos/canonical_order.sh). Interfaces come in Nautobot's natural order,
+    which matches EOS (Ethernet1..N, Loopback, Management, Vlan by number). -#}
+{% set _lldp = config_context.management.lldp %}
+
+{% macro vlans() %}
+{% set ns = namespace(vids=[]) %}
+{% for i in interfaces %}
+{% if i.untagged_vlan %}
+{% set ns.vids = ns.vids + [i.untagged_vlan.vid] %}
+{% endif %}
+{% for v in i.tagged_vlans %}
+{% set ns.vids = ns.vids + [v.vid] %}
+{% endfor %}
+{% if i.name.startswith("Vlan") %}
+{% set ns.vids = ns.vids + [i.name[4:] | int] %}
+{% endif %}
+{% endfor %}
+{% for vid in ns.vids | unique | sort %}
+vlan {{ vid }}
+{% for g in location.vlan_groups %}
+{% for v in g.vlans if v.vid == vid %}
+   name {{ v.name }}
+{% endfor %}
+{% endfor %}
+!
+{% endfor %}
+{% endmacro %}
+
+{% macro interface_blocks() %}
+{% for i in interfaces %}
+interface {{ i.name }}
+{% if i.description %}
+   description {{ i.description }}
+{% endif %}
+{% if not i.enabled %}
+   shutdown
+{% endif %}
+{% if i.mode == "TAGGED" %}
+   switchport trunk native vlan {{ i.untagged_vlan.vid }}
+   switchport trunk allowed vlan {{ i.tagged_vlans | map(attribute="vid") | sort | join(",") }}
+   switchport mode trunk
+{% elif i.mode == "ACCESS" %}
+   switchport access vlan {{ i.untagged_vlan.vid }}
+{% elif i.name.startswith("Ethernet") %}
+   no switchport
+{% endif %}
+{% if i.vrf %}
+   vrf {{ i.vrf.name }}
+{% endif %}
+{% for ip in i.ip_addresses %}
+   ip address {{ ip.address }}
+{% endfor %}
+{% if i.mgmt_only and not _lldp %}
+   no lldp transmit
+   no lldp receive
+{% endif %}
+!
+{% endfor %}
+{% endmacro %}

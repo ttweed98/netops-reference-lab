@@ -1,0 +1,18 @@
+{#- Shared BGP data for routing.j2 and mgmt.j2 (CP-ACL), computed once from the
+    SoTAgg data. Imported "with context"; exports:
+      neighbors       this router's BGP Models peer endpoints, sorted by peer address
+                      the way EOS sorts neighbors
+      site16(list)    the /16 among a location's prefixes (the site block,
+                      docs/01-topology.md)
+-#}
+{% macro site16(prefixes) -%}
+{% for p in prefixes if p.prefix.endswith("/16") %}{% if loop.first %}{{ p.prefix }}{% endif %}{% endfor %}
+{%- endmacro %}
+{% set ns = namespace(eps=[]) %}
+{% for ri in bgp_routing_instances %}
+{% for e in ri.endpoints %}
+{% set o = e.peer.source_ip.host.split(".") | map("int") | list %}
+{% set ns.eps = ns.eps + [{"key": "%03d%03d%03d%03d" | format(o[0], o[1], o[2], o[3]), "e": e}] %}
+{% endfor %}
+{% endfor %}
+{% set neighbors = ns.eps | sort(attribute="key") | map(attribute="e") | list %}

@@ -1,0 +1,18 @@
+{#- Time: standard G (docs/00-design-references.md). Two authenticated NTP servers
+    reached from Management0 in VRF MGMT (NSA Network Infrastructure Security Guidance
+    §6.3, §6.4). SHA1 key, because RFC 8573 rules out MD5 for NTP. "clock timezone
+    UTC" is the EOS default, so it is not rendered. EOS writes "key" after "source". -#}
+{% from 'templates/arista_eos/_secrets.j2' import secret %}
+{% set _n = config_context.ntp %}
+{% set _vrf = config_context.management.vrf %}
+{% set _mgmt_if = (interfaces | selectattr("mgmt_only") | first).name %}
+
+{% macro ntp() %}
+ntp authentication-key {{ _n.key_id }} {{ _n.key_algorithm }} 0 {{ secret(_n.secrets_group, "key") }}
+ntp trusted-key {{ _n.key_id }}
+ntp authenticate
+{% for s in _n.servers %}
+ntp server vrf {{ _vrf }} {{ s }} iburst source {{ _mgmt_if }} key {{ _n.key_id }}
+{% endfor %}
+!
+{% endmacro %}

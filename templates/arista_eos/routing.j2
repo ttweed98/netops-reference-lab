@@ -1,0 +1,154 @@
+{#- Routing: standards C and D, per docs/03-bgp-design.md (decisions D1-D7).
+    Sessions, ASNs, route-map names and MD5 key groups come from Nautobot BGP Models;
+    per-role settings come from config context lab-bgp.
+    - Policy by endpoint role (§4). Each route-map matches a prefix list of the same
+      name with RM- swapped for PL-:
+        bgp-branch-uplink  in: default route only (D2)    out: the site's own /16 (D6)
+        bgp-core-downlink  in: that branch's /16 le 24, community SET to
+                               <community_asn>:<site> (RFC 7454 §11)
+                           out: default route only, with default-originate (D2)
+        bgp-core-ibgp      in and out: branch /16s le 24 and DC LAN /24s, no default (D5)
+    - RFC 8212 is emulated with missing-policy deny in both directions; EOS is not
+      compliant by default.
+    - GTSM, BFD, send-community and default-originate per role; maximum-routes =
+      max(minimum, expected x multiplier) with a warning at the set percent (D4).
+    - MD5 key per peer AS: the endpoint's Secret, resolved through its Secrets Group of
+      the same name (DV-1 accepted for v1).
+    - Origination: a branch originates its /16 with a static route to Null0 plus a
+      network statement (D6); a core originates its own server VLAN subnets (D5).
+    - The cores reach each other's Loopback0 by one static /32 over their single link
+      (docs/03 §3), next hop taken from the cable in Nautobot.
+    - Site number = second octet of the site /16 (docs/01-topology.md numbering rule).
+    EOS writes neighbor lines in a fixed order; the template follows it (docs/03 §4).
+    "bgp enforce-first-as" and "bgp log-neighbor-changes" are EOS defaults, so they
+    are not rendered (docs/03 §9). -#}
+{% from 'templates/arista_eos/_secrets.j2' import secret %}
+{% import 'templates/arista_eos/_bgp.j2' as data with context %}
+{% set _b = config_context.bgp %}
+{% set _ri = bgp_routing_instances | first %}
+{% set _neighbors = data.neighbors %}
+{% set _own = data.site16(location.prefixes) %}
+{% set _roles = _neighbors | map(attribute="role.name") | list %}
+
+{#- One policy per distinct route-map name: what its prefix list permits, and any
+    community it sets. Branch /16s for the iBGP policy come from this core's
+    downlink peers. -#}
+{% set ns = namespace(pols=[], ibgp=[], entries=[]) %}
+{% for e in _neighbors if e.role.name == "bgp-core-downlink" %}
+{% set ns.ibgp = ns.ibgp + [data.site16(e.peer.routing_instance.device.location.prefixes) ~ " le 24"] %}
+{% endfor %}
+{% for e in _neighbors %}
+{% set af = e.address_families | first %}
+{% for rm, direction in [(af.import_policy, "in"), (af.export_policy, "out")] %}
+{% if rm not in ns.pols | map(attribute="rm") | list %}
+{% set role = e.role.name %}
+{% set peer16 = data.site16(e.peer.routing_instance.device.location.prefixes) %}
+{% if role == "bgp-branch-uplink" %}
+{% set ns.entries = ["0.0.0.0/0"] if direction == "in" else [_own] %}
+{% elif role == "bgp-core-downlink" %}
+{% set ns.entries = [peer16 ~ " le 24"] if direction == "in" else ["0.0.0.0/0"] %}
+{% else %}
+{% set ns.entries = ns.ibgp + [_own ~ " ge 24 le 24"] %}
+{% endif %}
+{% set community = _b.community_asn ~ ":" ~ peer16.split(".")[1] if role == "bgp-core-downlink" and direction == "in" and _b.roles[role].set_site_community else none %}
+{% set ns.pols = ns.pols + [{"rm": rm, "pl": rm | replace("RM-", "PL-", 1), "entries": ns.entries, "community": community}] %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% set _policies = ns.pols | sort(attribute="rm") %}
+
+{% macro ip_routing() %}
+ip routing
+no ip routing vrf {{ config_context.management.vrf }}
+!
+{% endmacro %}
+
+{% macro prefix_lists() %}
+{% for p in _policies | sort(attribute="pl") %}
+{% for entry in p.entries %}
+ip prefix-list {{ p.pl }} seq {{ loop.index * 10 }} permit {{ entry }}
+{% endfor %}
+{% endfor %}
+!
+{% endmacro %}
+
+{% macro static_routes() %}
+{% if "bgp-branch-uplink" in _roles %}
+ip route {{ _own }} Null0
+{% endif %}
+{% for e in _neighbors if e.role.name == "bgp-core-ibgp" %}
+{% for i in interfaces if i.connected_interface and i.connected_interface.device.name == e.peer.routing_instance.device.name %}
+ip route {{ e.peer.source_ip.host }}/32 {{ (i.connected_interface.ip_addresses | first).host }}
+{% endfor %}
+{% endfor %}
+ip route vrf {{ config_context.management.vrf }} 0.0.0.0/0 {{ config_context.management.default_gateway }}
+!
+{% endmacro %}
+
+{% macro route_maps() %}
+{% for p in _policies %}
+route-map {{ p.rm }} permit 10
+   match ip address prefix-list {{ p.pl }}
+{% if p.community %}
+   set community {{ p.community }}
+{% endif %}
+!
+{% endfor %}
+{% endmacro %}
+
+{% macro bgp() %}
+router bgp {{ _ri.autonomous_system.asn }}
+   router-id {{ _ri.router_id.host }}
+   no bgp default ipv4-unicast
+   bgp missing-policy direction in action deny
+   bgp missing-policy direction out action deny
+{% for e in _neighbors %}
+{% set r = _b.roles[e.role.name] %}
+{% set n = e.peer.source_ip.host %}
+{% set af = e.address_families | first %}
+{% set limit = [_b.maximum_routes.minimum, r.expected_routes * _b.maximum_routes.multiplier] | max %}
+   neighbor {{ n }} remote-as {{ e.peer.routing_instance.autonomous_system.asn }}
+{% if not e.enabled %}
+   neighbor {{ n }} shutdown
+{% endif %}
+{% if e.peer.routing_instance.autonomous_system.asn == _ri.autonomous_system.asn %}
+   neighbor {{ n }} next-hop-self
+{% endif %}
+{% if e.source_interface %}
+   neighbor {{ n }} update-source {{ e.source_interface.name }}
+{% endif %}
+{% if r.bfd %}
+   neighbor {{ n }} bfd
+{% endif %}
+   neighbor {{ n }} description {{ e.description or e.peer.routing_instance.device.name }}
+{% if r.gtsm_max_hops %}
+   neighbor {{ n }} ttl maximum-hops {{ r.gtsm_max_hops }}
+{% endif %}
+   neighbor {{ n }} route-map {{ af.import_policy }} in
+   neighbor {{ n }} route-map {{ af.export_policy }} out
+   neighbor {{ n }} password 0 {{ secret(e.secret.name, "password") }}
+{% if r.send_community %}
+   neighbor {{ n }} send-community
+{% endif %}
+{% if r.default_originate %}
+   neighbor {{ n }} default-originate
+{% endif %}
+   neighbor {{ n }} maximum-routes {{ limit }} warning-limit {{ _b.maximum_routes.warning_percent }} percent
+{% endfor %}
+   !
+   address-family ipv4
+{% for e in _neighbors %}
+      neighbor {{ e.peer.source_ip.host }} activate
+{% endfor %}
+{% if "bgp-branch-uplink" in _roles %}
+      network {{ _own }}
+{% endif %}
+{% if "bgp-core-downlink" in _roles %}
+{% for i in interfaces if i.name.startswith("Vlan") %}
+{% for ip in i.ip_addresses %}
+      network {{ ip.parent.prefix }}
+{% endfor %}
+{% endfor %}
+{% endif %}
+!
+{% endmacro %}

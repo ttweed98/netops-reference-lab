@@ -26,6 +26,14 @@
                 "asn": 65000
               },
               "device": {
+                "location": {
+                  "name": "DC",
+                  "prefixes": [
+                    {
+                      "prefix": "10.0.0.0/16"
+                    }
+                  ]
+                },
                 "name": "dc-core-02"
               }
             },
@@ -62,6 +70,14 @@
                 "asn": 65001
               },
               "device": {
+                "location": {
+                  "name": "BR1",
+                  "prefixes": [
+                    {
+                      "prefix": "10.1.0.0/16"
+                    }
+                  ]
+                },
                 "name": "br1-rtr-01"
               }
             },
@@ -96,6 +112,14 @@
                 "asn": 65002
               },
               "device": {
+                "location": {
+                  "name": "BR2",
+                  "prefixes": [
+                    {
+                      "prefix": "10.2.0.0/16"
+                    }
+                  ]
+                },
                 "name": "br2-rtr-01"
               }
             },
@@ -130,6 +154,14 @@
                 "asn": 65003
               },
               "device": {
+                "location": {
+                  "name": "BR3",
+                  "prefixes": [
+                    {
+                      "prefix": "10.3.0.0/16"
+                    }
+                  ]
+                },
                 "name": "br3-rtr-01"
               }
             },
@@ -164,6 +196,14 @@
                 "asn": 65004
               },
               "device": {
+                "location": {
+                  "name": "BR4",
+                  "prefixes": [
+                    {
+                      "prefix": "10.4.0.0/16"
+                    }
+                  ]
+                },
                 "name": "br4-rtr-01"
               }
             },
@@ -254,6 +294,7 @@
     "login": {
       "banner": "AUTHORIZED USE ONLY\nThis device is part of the NetOps Reference Lab. All access and activity\nare logged and monitored. Disconnect now if you are not authorized.\n",
       "exec_timeout_minutes": 5,
+      "lockout_minutes": 15,
       "max_failed_attempts": 3
     },
     "management": {
@@ -263,6 +304,15 @@
       ],
       "default_gateway": "10.255.255.254",
       "lldp": false,
+      "tls": {
+        "certificate": "mgmt.crt",
+        "key": "mgmt.key",
+        "profile": "LAB-MGMT",
+        "versions": [
+          "1.2",
+          "1.3"
+        ]
+      },
       "vrf": "MGMT"
     },
     "ntp": {
@@ -294,7 +344,10 @@
         {
           "address": "10.1.1.0/31",
           "host": "10.1.1.0",
-          "mask_length": 31
+          "mask_length": 31,
+          "parent": {
+            "prefix": "10.1.1.0/31"
+          }
         }
       ],
       "mgmt_only": false,
@@ -324,7 +377,10 @@
         {
           "address": "10.2.1.0/31",
           "host": "10.2.1.0",
-          "mask_length": 31
+          "mask_length": 31,
+          "parent": {
+            "prefix": "10.2.1.0/31"
+          }
         }
       ],
       "mgmt_only": false,
@@ -354,7 +410,10 @@
         {
           "address": "10.3.1.0/31",
           "host": "10.3.1.0",
-          "mask_length": 31
+          "mask_length": 31,
+          "parent": {
+            "prefix": "10.3.1.0/31"
+          }
         }
       ],
       "mgmt_only": false,
@@ -384,7 +443,10 @@
         {
           "address": "10.4.1.0/31",
           "host": "10.4.1.0",
-          "mask_length": 31
+          "mask_length": 31,
+          "parent": {
+            "prefix": "10.4.1.0/31"
+          }
         }
       ],
       "mgmt_only": false,
@@ -431,7 +493,10 @@
         {
           "address": "10.0.1.0/31",
           "host": "10.0.1.0",
-          "mask_length": 31
+          "mask_length": 31,
+          "parent": {
+            "prefix": "10.0.1.0/31"
+          }
         }
       ],
       "mgmt_only": false,
@@ -478,7 +543,10 @@
         {
           "address": "10.0.0.1/32",
           "host": "10.0.0.1",
-          "mask_length": 32
+          "mask_length": 32,
+          "parent": {
+            "prefix": "10.0.0.0/24"
+          }
         }
       ],
       "mgmt_only": false,
@@ -498,7 +566,10 @@
         {
           "address": "10.255.0.1/16",
           "host": "10.255.0.1",
-          "mask_length": 16
+          "mask_length": 16,
+          "parent": {
+            "prefix": "10.255.0.0/16"
+          }
         }
       ],
       "mgmt_only": true,
@@ -520,7 +591,10 @@
         {
           "address": "10.0.30.1/24",
           "host": "10.0.30.1",
-          "mask_length": 24
+          "mask_length": 24,
+          "parent": {
+            "prefix": "10.0.30.0/24"
+          }
         }
       ],
       "mgmt_only": false,

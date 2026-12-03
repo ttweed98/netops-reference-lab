@@ -1,0 +1,108 @@
+{#- Management plane: standard A (management VRF) and the control-plane ACL
+    (docs/00-design-references.md; docs/03-bgp-design.md §5; design doc §4.5).
+    - eAPI and gNMI listen in VRF MGMT over TLS 1.2/1.3 with the lab CA's certificate
+      (design doc §4.2, option A; NIST SP 800-52r2). The executor installs the router's
+      key and certificate BEFORE the profile is committed. NETCONF is off.
+    - LLDP is off on Management0 (it showed every router to every other one over the
+      shared Docker bridge; decided session 4).
+    - CP-ACL replaces Arista's permissive default-control-plane-acl, so it re-permits
+      everything the router needs: ICMP, return traffic ("tracked", as the default
+      does), BGP and BFD from configured neighbors only (RFC 7454 §4; DISA STIG
+      SV-256016; NSA BGP guide 2.1), SSH/eAPI/gNMI from the management sources only
+      (NSA Network Infrastructure Security Guidance §4.6), NTP replies, and DHCP relay
+      on branch routers (Phase 5). EOS writes gNMI's port 6030 as "gnmi".
+    Values come from config context lab-services and the BGP Models peers. -#}
+{% set _m = config_context.management %}
+{% set _tls = _m.tls %}
+{% set _bgp_roles = config_context.bgp.roles %}
+{% import 'templates/arista_eos/_bgp.j2' as data with context %}
+
+{%- macro _src(prefix) -%}
+{{ "host " ~ prefix[:-3] if prefix.endswith("/32") else prefix }}
+{%- endmacro %}
+
+{% macro vrf() %}
+vrf instance {{ _m.vrf }}
+!
+{% endmacro %}
+
+{% macro eapi() %}
+management api http-commands
+   protocol https ssl profile {{ _tls.profile }}
+   no shutdown
+   !
+   vrf {{ _m.vrf }}
+      no shutdown
+!
+{% endmacro %}
+
+{% macro gnmi() %}
+management api gnmi
+   transport grpc default
+      ssl profile {{ _tls.profile }}
+      vrf {{ _m.vrf }}
+      ip access-group MGMT-ACCESS
+!
+{% endmacro %}
+
+{% macro security() %}
+management security
+   ssl profile {{ _tls.profile }}
+      tls versions {{ _tls.versions | join(" ") }}
+      certificate {{ _tls.certificate }} key {{ _tls.key }}
+!
+{% endmacro %}
+
+{% macro access_lists() %}
+{% set ns = namespace(seq=0, peers=[], bfd=[]) %}
+{% for e in data.neighbors %}
+{% set ns.peers = ns.peers + [e.peer.source_ip.host] %}
+{% if _bgp_roles[e.role.name].bfd %}
+{% set ns.bfd = ns.bfd + [e.peer.source_ip.host] %}
+{% endif %}
+{% endfor %}
+ip access-list CP-ACL
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit icmp any any
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit ip any any tracked
+{% for p in ns.peers %}
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit tcp host {{ p }} any eq bgp
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit tcp host {{ p }} eq bgp any
+{% endfor %}
+{% for p in ns.bfd %}
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit udp host {{ p }} any eq bfd ttl eq 255
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit udp host {{ p }} any eq bfd-echo ttl eq 254
+{% endfor %}
+{% for service in ["ssh", "https", "gnmi"] %}
+{% for src in _m.allowed_sources %}
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit tcp {{ _src(src) }} any eq {{ service }}
+{% endfor %}
+{% endfor %}
+{% for s in config_context.ntp.servers %}
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit udp host {{ s }} eq ntp any
+{% endfor %}
+{% if role.name == "branch-router" %}
+{% set ns.seq = ns.seq + 10 %}
+   {{ ns.seq }} permit udp any any eq bootps bootpc
+{% endif %}
+!
+ip access-list standard MGMT-ACCESS
+{% for src in _m.allowed_sources %}
+   {{ loop.index * 10 }} permit {{ _src(src) }}
+{% endfor %}
+!
+{% endmacro %}
+
+{% macro control_plane() %}
+system control-plane
+   ip access-group CP-ACL in
+   ip access-group CP-ACL vrf {{ _m.vrf }} in
+!
+{% endmacro %}

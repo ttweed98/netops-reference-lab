@@ -1,0 +1,35 @@
+{#- Login hardening: standard F (docs/00-design-references.md).
+    - Warning banner before login (NSA Network Infrastructure Security Guidance §7.4;
+      DISA NDM STIG).
+    - Idle sessions end after at most 5 minutes on SSH and the console (NSA §4.6).
+    - SSH only in VRF MGMT, only from the management sources (NSA §4.6, §10.1). SSH v2
+      only is the EOS default, so no line is rendered for it. SNMP is off by default on
+      cEOS (the syntax check showed "no snmp-server" leaves no line), so nothing is
+      rendered for SNMP either.
+    The failed-login lockout lives with AAA (aaa.j2). -#}
+{% set _l = config_context.login %}
+{% set _vrf = config_context.management.vrf %}
+
+{% macro banner() %}
+banner login
+{{ _l.banner | trim }}
+EOF
+!
+{% endmacro %}
+
+{% macro console() %}
+management console
+   idle-timeout {{ _l.exec_timeout_minutes }}
+!
+{% endmacro %}
+
+{% macro ssh() %}
+management ssh
+   ip access-group MGMT-ACCESS vrf {{ _vrf }} in
+   idle-timeout {{ _l.exec_timeout_minutes }}
+   shutdown
+   !
+   vrf {{ _vrf }}
+      no shutdown
+!
+{% endmacro %}

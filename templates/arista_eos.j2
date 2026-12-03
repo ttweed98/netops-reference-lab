@@ -1,0 +1,54 @@
+{#- Arista EOS full intended configuration (design doc §4.5).
+
+    Golden Config renders this file for every device on platform arista_eos
+    (jinja path template: templates/{{ obj.platform.network_driver }}.j2) from the
+    SoTAgg query (graphql_queries/sotagg.graphql) plus config context. Nautobot never
+    pushes it; the executor does, with commit confirm.
+
+    Layout: sections appear in the order EOS 4.34.0F writes its running config,
+    captured with tests/ceos/canonical_order.sh. A feature can land in several
+    sections (AAA puts "username" near the top and "ip tacacs" near the end), so each
+    feature file holds macros and this file calls them in EOS's order. Rendering in
+    that order, with only non-default lines, makes intended config read like
+    "show running-config", so compliance shows only real drift.
+
+    Secrets: never rendered here. Each secret is a Golden Config postprocessing
+    reference resolved from Vault at push time (templates/arista_eos/_secrets.j2).
+    Jinja settings (Golden Config docs): StrictUndefined, trim_blocks, no lstrip_blocks.
+-#}
+{% import 'templates/arista_eos/base.j2' as base with context %}
+{% import 'templates/arista_eos/aaa.j2' as aaa with context %}
+{% import 'templates/arista_eos/mgmt.j2' as mgmt with context %}
+{% import 'templates/arista_eos/login.j2' as login with context %}
+{% import 'templates/arista_eos/dns.j2' as dns with context %}
+{% import 'templates/arista_eos/ntp.j2' as ntp with context %}
+{% import 'templates/arista_eos/interfaces.j2' as ports with context %}
+{% import 'templates/arista_eos/routing.j2' as routing with context %}
+{{ base.root() -}}
+{{ aaa.accounts() -}}
+{{ mgmt.eapi() -}}
+{{ base.platform() -}}
+{{ dns.client() -}}
+!
+{{ base.spanning_tree() -}}
+{{ ports.vlans() -}}
+{{ mgmt.vrf() -}}
+{{ login.banner() -}}
+{{ login.console() -}}
+{{ mgmt.gnmi() -}}
+{{ mgmt.security() -}}
+{{ aaa.servers() -}}
+{{ aaa.methods() -}}
+{{ ports.interface_blocks() -}}
+{{ mgmt.access_lists() -}}
+{{ routing.ip_routing() -}}
+{{ routing.prefix_lists() -}}
+{{ mgmt.control_plane() -}}
+{{ routing.static_routes() -}}
+{{ ntp.ntp() -}}
+{{ routing.route_maps() -}}
+{{ routing.bgp() -}}
+{{ base.multicast() -}}
+{{ aaa.source_interface() -}}
+{{ login.ssh() -}}
+end

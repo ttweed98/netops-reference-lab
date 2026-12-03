@@ -1,0 +1,37 @@
+{#- Platform lines EOS writes itself on cEOS 4.34.0F (baseline captured from br1-rtr-01
+    and dc-core-01, handover §5). With a full-config replace, any line left out here
+    would be removed, so they are reproduced exactly. Only the hostname comes from
+    Nautobot. -#}
+{% macro root() %}
+!
+no aaa root
+{% endmacro %}
+
+{% macro platform() %}
+no service interface inactive port-id allocation disabled
+!
+transceiver qsfp default-mode 4x10G
+!
+service routing protocols model multi-agent
+!
+hostname {{ name }}
+{% endmacro %}
+
+{% macro spanning_tree() %}
+spanning-tree mode mstp
+!
+system l1
+   unsupported speed action error
+   unsupported error-correction action error
+!
+{% endmacro %}
+
+{% macro multicast() %}
+router multicast
+   ipv4
+      software-forwarding kernel
+   !
+   ipv6
+      software-forwarding kernel
+!
+{% endmacro %}
