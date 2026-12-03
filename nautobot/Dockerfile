@@ -1,10 +1,7 @@
-# Custom Nautobot image for the NetOps Reference Lab (design doc §4.1).
-# NTC's guidance: apps can't be added to the official image, so build on it,
-# pip install the apps, and copy the config to /opt/nautobot/nautobot_config.py.
 FROM networktocode/nautobot:3.2.10-py3.13@sha256:1a3550d0de2c07c20b17c6ea6e1a4cada445ec378fc86ff0d9d9988a5fa1c31c
 
 LABEL org.opencontainers.image.title="netops-nautobot" \
-      org.opencontainers.image.description="Nautobot 3.2.10 with Golden Config, Nornir, Secrets Providers and DNS Models" \
+      org.opencontainers.image.description="Nautobot 3.2.10 with Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models"\
       org.opencontainers.image.source="https://github.com/ttweed98/netops-reference-lab"
 
 USER root

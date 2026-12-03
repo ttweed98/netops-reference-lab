@@ -3,7 +3,8 @@
 Nautobot's defaults (nautobot.core.settings) already read everything in .env:
 database, Redis, secret key, allowed hosts. This file adds the apps.
 
-Design doc: docs/02-phase4-5-design.md, §4.1 (apps) and §4.2 (Vault).
+Design doc: docs/02-phase4-5-design.md, §4.1 (apps) and §4.2 (Vault);
+BGP Models: docs/03-bgp-design.md, decision D1.
 """
 
 import os
@@ -18,6 +19,8 @@ PLUGINS = [
     "nautobot_golden_config",
     "nautobot_secrets_providers",
     "nautobot_dns_models",
+    # BGP intent: ASNs, routing instances, peer groups, peerings (D1).
+    "nautobot_bgp_models",
 ]
 
 PLUGINS_CONFIG = {

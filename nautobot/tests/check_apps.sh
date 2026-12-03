@@ -16,13 +16,16 @@ check "worker on netops-mgmt at 10.255.100.11" \
     "$(docker inspect -f '{{(index .NetworkSettings.Networks "netops-mgmt").IPAddress}}' netops-nautobot-celery-worker-1)" 10.255.100.11
 
 check "apps loaded" "$(py 'from django.conf import settings; print(",".join(settings.PLUGINS))')" \
-    "nautobot_plugin_nornir,nautobot_golden_config,nautobot_secrets_providers,nautobot_dns_models"
+    "nautobot_plugin_nornir,nautobot_golden_config,nautobot_secrets_providers,nautobot_dns_models,nautobot_bgp_models"
 check "Golden Config deploy/plan off, postprocessing on" \
-    "$(py 'from django.conf import settings as s; c=s.PLUGINS_CONFIG["nautobot_golden_config"]; print(c["enable_deploy"], c["enable_plan"], c["enable_postprocessing"])')" \
+    "$(py 'from django.conf import settings as s; c=s.PLUGINS_CONFIG["nautobot_golden_config"]; print(c["enable_deploy"],c["enable_plan"], c["enable_postprocessing"])')" \
     "False False True"
 check "installed versions" \
-    "$(py 'from importlib.metadata import version as v; print(v("nautobot"), v("nautobot-golden-config"), v("nautobot-plugin-nornir"), v("nautobot-secrets-providers"), v("nautobot-dns-models"), v("hvac"))')" \
-    "3.2.10 3.1.0 3.4.0 4.1.0 3.0.0 1.0.2"
+    "$(py 'from importlib.metadata import version as v; print(v("nautobot"), v("nautobot-golden-config"), v("nautobot-plugin-nornir"), v("nautobot-secrets-providers"), v("nautobot-dns-models"), v("nautobot-bgp-models"), v("hvac"))')" \
+    "3.2.10 3.1.0 3.4.0 4.1.0 3.0.0 3.1.1 1.0.2"
+check "no unapplied database migrations (incl. BGP Models tables)" \
+    "$(py 'from django.db import connection; from django.db.migrations.executor import MigrationExecutor as M; e=M(connection); print(len(e.migration_plan(e.loader.graph.leaf_nodes())))')" \
+    0
 
 # A temporary Secret pointing at Vault; resolve the (non-secret) username field, then delete it.
 check "Vault-backed Secret resolves through AppRole + TLS" "$(py '

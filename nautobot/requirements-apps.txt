@@ -7,6 +7,8 @@ nautobot-plugin-nornir==3.4.0
 nornir-nautobot==5.0.1
 nautobot-secrets-providers[hashicorp]==4.1.0
 nautobot-dns-models==3.0.0
+# BGP intent (docs/03-bgp-design.md, D1). 3.1.1 supports Nautobot >=3.0.0,<4.0.0.
+nautobot-bgp-models==3.1.1
 nornir==3.6.1
 napalm==5.2.0
 netmiko==4.8.0

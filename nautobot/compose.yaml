@@ -8,7 +8,7 @@ name: netops-nautobot
 
 # Shared settings for the three containers that run Nautobot itself.
 x-nautobot-common: &nautobot-common
-  image: netops-nautobot:3.2.10-lab1
+  image: netops-nautobot:3.2.10-lab2
   pull_policy: never
   env_file: .env
   volumes:
