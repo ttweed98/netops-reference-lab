@@ -15,6 +15,15 @@ context. Route-map names are set per endpoint as import/export policy.
 The Location's native asn field is kept empty on purpose: BGP Models is the
 one owner of each ASN (Adell, ch. 5).
 
+Secrets: Nautobot holds only references; the values stay in Vault (design doc
+§4.2). Each Secret sits in a Secrets Group, because Golden Config's
+render_secrets resolves secrets only by group name
+(get_secret_by_secret_group_name). Groups: lab-tacacs, lab-ntp,
+lab-local-account (the SHA-512 hash only; the cleartext is the executor's), and
+one lab-bgp-as<ASN> per BGP peer AS, named the same as its Secret so the
+template can take the group name from each peer endpoint's secret.
+The collector's device group (backups) comes in Phase 6.
+
 Usage (from the repo's top folder):
     uv run python nautobot/seed/seed.py --plan   # show the derived intent, touch nothing
     uv run python nautobot/seed/seed.py          # load it into Nautobot
@@ -51,7 +60,19 @@ ROLE_CORE_IBGP = "bgp-core-ibgp"           # either side of the core<->core sess
 # One MD5 key per peer AS (docs/03 §5): a Nautobot Secret pointing at Vault
 # secret/lab/bgp/as<ASN>, field "password". Both ends of a session use the same one.
 BGP_SECRET_PATH = "lab/bgp/as{asn}"
-BGP_SECRET_NAME = "lab-bgp-as{asn}"
+BGP_SECRET_NAME = "lab-bgp-as{asn}"   # also the name of its Secrets Group
+BGP_SECRET_TYPE = "password"
+
+# Secrets that render into every router's config (config context lab-services
+# names the groups). Vault fields are the ones services/vault/load-secrets.sh
+# writes; Nautobot's AppRole may read exactly these paths (policies/nautobot.hcl).
+#   (group, secret, Vault path, Vault field, secret type)
+SERVICE_SECRETS = [
+    ("lab-tacacs",        "lab-tacacs-key",         "lab/aaa/tacacs",     "key",    "key"),
+    ("lab-ntp",           "lab-ntp-key",            "lab/ntp",            "key",    "key"),
+    ("lab-local-account", "lab-local-account-hash", "lab/aaa/local-hash", "sha512", "secret"),
+]
+ACCESS_TYPE = "Generic"  # Golden Config's render_secrets default
 
 
 # --------------------------------------------------------------------------
@@ -244,6 +265,12 @@ def print_plan(intent):
     print("\nCables:")
     for a, ai, b, bi in intent["cables"]:
         print(f"  {a} {ai}  <->  {b} {bi}")
+    print("\nSecrets Groups (Nautobot reference -> Vault path, field):")
+    for group, secret, path, field, stype in SERVICE_SECRETS:
+        print(f"  {group:<18} {stype:<9} {secret:<24} secret/{path} [{field}]")
+    for asn in intent["bgp"]["secrets"]:
+        name = BGP_SECRET_NAME.format(asn=asn)
+        print(f"  {name:<18} {BGP_SECRET_TYPE:<9} {name:<24} secret/{BGP_SECRET_PATH.format(asn=asn)} [password]")
     bgp = intent["bgp"]
     print(f"\nBGP (BGP Models app): {len(bgp['asns'])} autonomous systems, "
           f"{len(bgp['instances'])} routing instances, {len(bgp['peerings'])} peerings")
@@ -446,6 +473,30 @@ def apply(nb, intent):
             sys.exit(f"  ! {label}: one end is already cabled elsewhere. Fix it in Nautobot, then rerun.")
 
 
+def ensure_secret_in_group(nb, group, secret, path, field, stype, description):
+    """One Vault-backed Secret and the Secrets Group that holds it (Generic access, one type)."""
+    sec = ensure(nb.extras.secrets, f"secret {secret}", {"name": secret},
+                 {"name": secret, "provider": "hashicorp-vault"},
+                 {"parameters": {"path": path, "key": field},
+                  "description": f"{description} (Vault secret/{path})"})
+    grp = ensure(nb.extras.secrets_groups, f"secrets group {group}", {"name": group},
+                 {"name": group}, {"description": description})
+    ensure(nb.extras.secrets_groups_associations, f"  {group}: {ACCESS_TYPE}/{stype} -> {secret}",
+           {"secrets_group": grp.id, "access_type": ACCESS_TYPE, "secret_type": stype},
+           {"secrets_group": grp.id, "access_type": ACCESS_TYPE, "secret_type": stype},
+           {"secret": sec.id})
+    return sec
+
+
+def apply_secrets(nb):
+    """Secrets Groups for the services every router uses. Values stay in Vault."""
+    print("Secrets Groups for router services (references to Vault)")
+    labels = {"lab-tacacs": "TACACS+ shared key", "lab-ntp": "NTP authentication key 1 (SHA1)",
+              "lab-local-account": "Local account of last resort: SHA-512 hash for the config"}
+    for group, secret, path, field, stype in SERVICE_SECRETS:
+        ensure_secret_in_group(nb, group, secret, path, field, stype, labels[group])
+
+
 def apply_bgp(nb, bgp):
     """Load the BGP intent into the BGP Models app. Adds objects; never touches the ones above."""
     active = nb.extras.statuses.get(name="Active")
@@ -469,15 +520,12 @@ def apply_bgp(nb, bgp):
         roles[name] = ensure(nb.extras.roles, f"role {name}", {"name": name},
                              {"name": name, "content_types": ["nautobot_bgp_models.peerendpoint"]})
 
-    print("BGP: MD5 key references (Nautobot Secrets -> Vault)")
+    print("BGP: MD5 key references (Nautobot Secrets in Secrets Groups -> Vault)")
     secrets = {}
     for asn in bgp["secrets"]:
         name = BGP_SECRET_NAME.format(asn=asn)
-        params = {"path": BGP_SECRET_PATH.format(asn=asn), "key": "password"}
-        secrets[name] = ensure(nb.extras.secrets, f"secret {name}", {"name": name},
-                               {"name": name, "provider": "hashicorp-vault"},
-                               {"parameters": params,
-                                "description": f"BGP MD5 key for AS {asn} (Vault secret/{params['path']})"})
+        secrets[name] = ensure_secret_in_group(nb, name, name, BGP_SECRET_PATH.format(asn=asn), "password",
+                                               BGP_SECRET_TYPE, f"BGP MD5 key for AS {asn}")
 
     print("BGP: routing instances and address families")
     instances = {}
@@ -543,6 +591,7 @@ def main():
     print(f"Nautobot {nb.version} at {url}")
     try:
         apply(nb, intent)
+        apply_secrets(nb)
         if not args.skip_bgp:
             apply_bgp(nb, intent["bgp"])
     except pynautobot.RequestError as err:
