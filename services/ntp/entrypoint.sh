@@ -21,4 +21,10 @@ printf '1 SHA1 %s\n' "$NTP_KEY" > /run/chrony/chrony.keys
 chown root:chrony /run/chrony/chrony.keys
 chmod 640 /run/chrony/chrony.keys
 
+# A container restarted after a crash or power loss keeps its old /run, so
+# chronyd.pid can still name PID 1. chronyd then sees itself as "another
+# chronyd" and exits. Nothing else runs in this container, so the file is
+# always stale here.
+rm -f /run/chrony/chronyd.pid
+
 exec chronyd -d -x -u chrony -f /run/chrony/chrony.conf
