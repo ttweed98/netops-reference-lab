@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2.sandbox import SandboxedEnvironment
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -60,9 +61,32 @@ MUST_HAVE = {
 }
 
 
+# How Golden Config hands the query result to the template (nornir-nautobot 5.0.1):
+# generate_config calls task.run(**task.host, task=template_file, template=..., path=...,
+# jinja_filters=..., jinja_env=..., logger=...), and template_file renders with
+# (host=..., obj=..., **rest). Nornir's Task takes `name` and `severity_level` for
+# itself, so a top-level key with any of these names never reaches the template
+# (or breaks the call). The query must not return them; CI fails if it does.
+NORNIR_RESERVED = {"name", "severity_level", "task", "template", "path", "jinja_filters",
+                   "jinja_env", "logger", "nornir", "processors", "global_dry_run",
+                   "parent_task", "host", "obj"}
+
+
 def first_pass_env():
-    return Environment(loader=FileSystemLoader(str(ROOT)), undefined=StrictUndefined,
-                       trim_blocks=True, lstrip_blocks=False, keep_trailing_newline=True)
+    """Golden Config's environment: a SandboxedEnvironment with its jinja_env settings.
+    keep_trailing_newline keeps the golden files' final newline; Golden Config's stored
+    copy has none, which nautobot/setup/golden_config.py allows for."""
+    return SandboxedEnvironment(loader=FileSystemLoader(str(ROOT)), undefined=StrictUndefined,
+                                trim_blocks=True, lstrip_blocks=False, keep_trailing_newline=True)
+
+
+def render_intended(env, data):
+    """Render one device the way Golden Config does; refuse keys Golden Config would drop."""
+    clash = sorted(NORNIR_RESERVED & set(data))
+    if clash:
+        raise ValueError(f"query returns top-level key(s) {clash}, which Golden Config never passes to "
+                         "the template; alias them in graphql_queries/sotagg.graphql (e.g. hostname: name)")
+    return env.get_template(TEMPLATE).render(**data)
 
 
 def postprocess(config, device):
@@ -101,10 +125,10 @@ def main():
 
     for path in fixtures:
         data = json.loads(path.read_text())
-        device = data["name"]
+        device = path.stem
         errors = []
         try:
-            config = env.get_template(TEMPLATE).render(**data)
+            config = render_intended(env, data)
         except Exception as err:  # noqa: BLE001 - report any render failure per device
             print(f"  FAIL  {device}: render error: {err}")
             failed += 1

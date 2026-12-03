@@ -197,6 +197,7 @@
       ]
     }
   },
+  "hostname": "br2-rtr-01",
   "interfaces": [
     {
       "connected_interface": {
@@ -677,7 +678,6 @@
       }
     ]
   },
-  "name": "br2-rtr-01",
   "platform": {
     "name": "arista_eos",
     "network_driver": "arista_eos"

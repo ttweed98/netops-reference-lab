@@ -1,0 +1,232 @@
+"""Golden Config settings for the lab, and the intended-config proof (design doc §4.1, §4.5).
+
+Applies the one Golden Config Setting. Changes only what differs and never deletes,
+the same rule as the seed and git_repos.py:
+
+  Scope      the setting's dynamic group: devices on platform arista_eos (the routers)
+  Query      SoTAgg = "sotagg.graphql", synced from the lab repo's graphql_queries/
+  Templates  lab repo, templates/{{obj.platform.network_driver}}.j2
+  Intended   netops-lab-intended, {{obj.location.name|slugify}}/{{obj.name}}.cfg
+  Backups    netops-lab-backups, same path form (used from Phase 6)
+
+A fresh Golden Config install creates one setting ("Default Settings") whose dynamic
+group has an empty filter, which matches EVERY device. This script adopts that
+setting and narrows its scope; it stops if it finds more than one setting.
+Deploy and plan stay off in nautobot_config.py; Nautobot never changes the network.
+
+With --run it also runs Golden Config's "Generate Intended Configurations" job for
+the in-scope routers, then compares each stored intended config with the CI golden
+file tests/expected/<router>.cfg. Both hold secret REFERENCES, never values.
+Golden Config writes the rendered text without Jinja's final newline, so a file that
+differs only by that last newline is reported as such, not as a failure.
+
+Usage (from the repo's top folder):
+    uv run python nautobot/setup/golden_config.py          # apply the settings
+    uv run python nautobot/setup/golden_config.py --run    # apply, generate, compare
+"""
+
+import difflib
+import sys
+import time
+from pathlib import Path
+
+import pynautobot
+import requests
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+URL = "http://localhost:8080"
+EXPECTED = ROOT / "tests" / "expected"
+DOWNLOADS = Path("/mnt/c/Users/tonyt/Downloads")
+
+PLATFORM = "arista_eos"
+QUERY_NAME = "sotagg.graphql"              # Nautobot names a Git-synced query after its file
+QUERY_START = "query ($device_id: ID!)"    # Golden Config refuses a query that starts otherwise
+PATH_TEMPLATE = "{{obj.location.name|slugify}}/{{obj.name}}.cfg"
+SETTINGS = {
+    "jinja_repository": "netops-reference-lab",
+    "jinja_path_template": "templates/{{obj.platform.network_driver}}.j2",
+    "intended_repository": "netops-lab-intended",
+    "intended_path_template": PATH_TEMPLATE,
+    "backup_repository": "netops-lab-backups",
+    "backup_path_template": PATH_TEMPLATE,
+}
+SCOPE_FILTER = {"platform": [PLATFORM]}
+
+counts = {"updated": 0, "unchanged": 0, "created": 0}
+
+
+def token():
+    for line in (ROOT / "nautobot" / ".env").read_text().splitlines():
+        if line.startswith("NAUTOBOT_SUPERUSER_API_TOKEN="):
+            return line.split("=", 1)[1].strip()
+    sys.exit("golden_config: NAUTOBOT_SUPERUSER_API_TOKEN not found in nautobot/.env")
+
+
+def ref_id(value):
+    if value is None:
+        return None
+    return value["id"] if isinstance(value, dict) else getattr(value, "id", value)
+
+
+def apply_changes(obj, wanted, label, compare):
+    current = {k: compare.get(k, lambda v: v)(getattr(obj, k, None)) for k in wanted}
+    diff = {k: v for k, v in wanted.items() if current[k] != v}
+    if diff:
+        obj.update(diff)
+        counts["updated"] += 1
+        print(f"  updated    {label}: {', '.join(sorted(diff))}")
+    else:
+        counts["unchanged"] += 1
+        print(f"  unchanged  {label}")
+
+
+def apply_settings(nb, session):
+    print("SoTAgg query")
+    query = nb.extras.graphql_queries.get(name=QUERY_NAME)
+    if query is None:
+        sys.exit(f"  No GraphQL query named {QUERY_NAME}. Run nautobot/setup/git_repos.py to sync the lab repo.")
+    if not query.query.lstrip().startswith(QUERY_START):
+        sys.exit(f"  {QUERY_NAME} does not start with `{QUERY_START}`; Golden Config would refuse it.\n"
+                 "  Commit the corrected graphql_queries/sotagg.graphql, push, and rerun git_repos.py.")
+    print(f"  ok         {QUERY_NAME} starts with `{QUERY_START}`")
+
+    repos = {}
+    for name in {v for k, v in SETTINGS.items() if k.endswith("_repository")}:
+        repo = nb.extras.git_repositories.get(name=name)
+        if repo is None:
+            sys.exit(f"  Git repository {name} not found. Run nautobot/setup/git_repos.py first.")
+        repos[name] = repo.id
+
+    print("Golden Config Setting")
+    settings = list(nb.plugins.golden_config.golden_config_settings.all())
+    if len(settings) > 1:
+        sys.exit("  More than one Golden Config Setting exists: " + ", ".join(s.name for s in settings)
+                 + "\n  Stopping; decide which one stays before changing anything.")
+    if not settings:
+        group = nb.extras.dynamic_groups.create(name="golden-config-arista-eos", content_type="dcim.device",
+                                                group_type="dynamic-filter", filter=SCOPE_FILTER)
+        counts["created"] += 1
+        print(f"  created    dynamic group {group.name}")
+        setting = nb.plugins.golden_config.golden_config_settings.create(
+            name="Default Settings", slug="default", dynamic_group=group.id)
+        counts["created"] += 1
+        print(f"  created    setting {setting.name}")
+    setting = settings[0] if settings else setting
+
+    # Read and patch the group as plain JSON: pynautobot turns a nested dict such as
+    # `filter` into a Record, which never compares equal to a dict.
+    group_url = f"{URL}/api/extras/dynamic-groups/{ref_id(setting.dynamic_group)}/"
+    group = session.get(group_url, timeout=30).json()
+    scope = {"filter": SCOPE_FILTER, "description": "Golden Config scope: every router (platform arista_eos)"}
+    diff = {k: v for k, v in scope.items() if group.get(k) != v}
+    if diff:
+        r = session.patch(group_url, json=diff, timeout=30)
+        if r.status_code >= 400:
+            sys.exit(f"  Scope refused: HTTP {r.status_code}: {r.text[:500]}")
+        counts["updated"] += 1
+        print(f"  updated    scope (dynamic group {group['name']}): {', '.join(sorted(diff))}"
+              f" (was filter {group.get('filter')})")
+    else:
+        counts["unchanged"] += 1
+        print(f"  unchanged  scope (dynamic group {group['name']})")
+
+    wanted = {k: (repos[v] if k.endswith("_repository") else v) for k, v in SETTINGS.items()}
+    wanted["sot_agg_query"] = query.id
+    compare = {k: ref_id for k in wanted if k.endswith("_repository")}
+    compare["sot_agg_query"] = ref_id
+    apply_changes(setting, wanted, f"setting {setting.name}", compare)
+
+    members = session.get(f"{group_url}members/", params={"limit": 100},
+                          timeout=30).json().get("results", [])
+    names = sorted((m.get("display") or m.get("name") or "?") for m in members)
+    print(f"\n  In scope: {len(names)} device(s): {', '.join(names)}")
+    print(f"\nDone: {counts['created']} created, {counts['updated']} updated, {counts['unchanged']} unchanged.")
+    return names
+
+
+def run_intended(nb, session):
+    print("\nGenerate Intended Configurations")
+    jobs = session.get(f"{URL}/api/extras/jobs/", timeout=30,
+                       params={"module_name": "nautobot_golden_config.jobs", "job_class_name": "IntendedJob"}).json()
+    if not jobs.get("results"):
+        sys.exit("  Golden Config's IntendedJob was not found.")
+    job = jobs["results"][0]
+    if not job.get("enabled"):
+        session.patch(f"{URL}/api/extras/jobs/{job['id']}/", json={"enabled": True}, timeout=30).raise_for_status()
+        print("  enabled    job Generate Intended Configurations (Nautobot installs jobs disabled)")
+    platform = nb.dcim.platforms.get(name=PLATFORM)
+    r = session.post(f"{URL}/api/extras/jobs/{job['id']}/run/", timeout=30, json={"data": {
+        "platform": [str(platform.id)],
+        "fail_job_on_task_failure": True,
+        "commit_message": "Intended configs from templates and Nautobot intent",
+    }})
+    if r.status_code >= 400:
+        sys.exit(f"  Job refused: HTTP {r.status_code}: {r.text[:500]}")
+    body = r.json()
+    result = body.get("job_result") or body
+    result_id = result["id"] if isinstance(result, dict) else result
+    status = "PENDING"
+    for _ in range(150):  # up to 5 minutes
+        status = session.get(f"{URL}/api/extras/job-results/{result_id}/", timeout=10).json()["status"]
+        status = status["value"] if isinstance(status, dict) else status
+        if status in ("SUCCESS", "FAILURE", "REVOKED"):
+            break
+        time.sleep(2)
+    print(f"  job        {status}")
+    logs = session.get(f"{URL}/api/extras/job-logs/", params={"job_result": result_id, "limit": 500},
+                       timeout=10).json().get("results", [])
+    for entry in logs:
+        level = entry.get("log_level")
+        level = level["value"] if isinstance(level, dict) else level
+        if level in ("warning", "error", "critical", "failure"):
+            print(f"             {level}: {entry.get('message', '')[:300]}")
+    return status == "SUCCESS"
+
+
+def compare(session, names):
+    print("\nStored intended config vs tests/expected/ (both hold secret references)")
+    report, failed = [], 0
+    for name in names:
+        expected_file = EXPECTED / f"{name}.cfg"
+        rows = session.get(f"{URL}/api/plugins/golden-config/golden-config/", params={"device": name},
+                           timeout=30).json().get("results", [])
+        stored = rows[0].get("intended_config") if rows else None
+        if stored is None or not expected_file.exists():
+            failed += 1
+            print(f"  MISSING    {name}: {'no intended config stored' if stored is None else 'no golden file'}")
+            continue
+        expected = expected_file.read_text()
+        if stored == expected:
+            print(f"  identical  {name}")
+        elif stored + "\n" == expected:
+            print(f"  identical  {name} (without the final newline, as Golden Config writes it)")
+        else:
+            failed += 1
+            diff = list(difflib.unified_diff(expected.splitlines(), stored.splitlines(),
+                                             f"tests/expected/{name}.cfg", f"Golden Config {name}", lineterm=""))
+            changed = sum(1 for l in diff if l[:1] in "+-" and l[:3] not in ("+++", "---"))
+            print(f"  DIFFERS    {name}: {changed} line(s)")
+            report += diff + [""]
+    if report:
+        out = DOWNLOADS / "golden-config-intended-diff.txt"
+        out.write_text("\n".join(report) + "\n")
+        print(f"\n  Differences written to {out}")
+    print(f"\n{len(names) - failed} of {len(names)} identical.")
+    return failed == 0
+
+
+def main():
+    tok = token()
+    nb = pynautobot.api(URL, token=tok)
+    session = requests.Session()
+    session.headers.update({"Authorization": f"Token {tok}", "Accept": "application/json"})
+    names = apply_settings(nb, session)
+    if "--run" not in sys.argv:
+        return 0
+    if not run_intended(nb, session):
+        return 1
+    return 0 if compare(session, names) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -325,6 +325,7 @@
       ]
     }
   },
+  "hostname": "dc-core-01",
   "interfaces": [
     {
       "connected_interface": {
@@ -635,7 +636,6 @@
       }
     ]
   },
-  "name": "dc-core-01",
   "platform": {
     "name": "arista_eos",
     "network_driver": "arista_eos"

@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-from render_configs import TEMPLATE, first_pass_env, postprocess  # noqa: E402
+from render_configs import first_pass_env, postprocess, render_intended  # noqa: E402
 
 DOWNLOADS = Path("/mnt/c/Users/tonyt/Downloads")
 
@@ -76,7 +76,7 @@ def main():
     container = f"clab-netops-ref-{device}"
     fixture = ROOT / "tests" / "fixtures" / f"{device}.json"
     data = json.loads(fixture.read_text())
-    intended = first_pass_env().get_template(TEMPLATE).render(**data)
+    intended = render_intended(first_pass_env(), data)
     candidate, problems = postprocess(intended, device)
     if problems:
         sys.exit("Postprocessing dry run failed: " + "; ".join(problems))

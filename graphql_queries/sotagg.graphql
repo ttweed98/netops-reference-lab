@@ -6,7 +6,9 @@ query ($device_id: ID!) {
   # Golden Config requires the stored query to START with exactly
   # `query ($device_id: ID!)`, so these notes sit inside it, not above it.
   device(id: $device_id) {
-    name
+    # `hostname`, not `name`: nornir-nautobot passes this result to the template as
+    # task.run(**host), and Nornir's Task keeps `name` for itself (the subtask name).
+    hostname: name
     platform { name network_driver }
     role { name }
     status { name }
