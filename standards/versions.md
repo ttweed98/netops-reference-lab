@@ -30,3 +30,4 @@ Last reviewed: 2026-12-02
 | gnmic | - | 6 | Target | |
 | Prometheus | - | 6 | Target | |
 | Grafana | - | 6 | Target | |
+HashiCorp Vault | 2.2.2 | hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6

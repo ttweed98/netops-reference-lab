@@ -12,6 +12,7 @@ images/
 .env
 *.env
 secrets/
+services/vault/tls/
 
 # Containerlab runtime output (recreated on every deploy)
 clab-*/

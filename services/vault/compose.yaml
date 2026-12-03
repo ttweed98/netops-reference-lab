@@ -1,0 +1,56 @@
+# HashiCorp Vault for the NetOps Reference Lab: the secrets store (design doc §4.2).
+# Its own Compose project because it starts before Nautobot and the services:
+#   lab -> Vault (unseal) -> Nautobot -> services
+# Run from this folder: docker compose up -d
+#
+# Before the first start: sh make-certs.sh   (creates tls/, which is git-ignored)
+
+name: netops-vault
+
+services:
+  vault:
+    image: hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6
+    # Start as root so the TLS copy and the image entrypoint's ownership fixes
+    # work; the entrypoint then drops to the vault user (su-exec) to run Vault.
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /vault/tls &&
+        cp /tls-src/ca.pem /tls-src/vault.pem /tls-src/vault.key /vault/tls/ &&
+        chown -R vault:vault /vault/tls &&
+        chmod 600 /vault/tls/vault.key &&
+        exec docker-entrypoint.sh server
+    environment:
+      VAULT_ADDR: https://127.0.0.1:8200
+      VAULT_CACERT: /vault/tls/ca.pem
+      # disable_mlock = true in vault.hcl (HashiCorp's advice for integrated
+      # storage), so the image doesn't need to grant the binary IPC_LOCK.
+      SKIP_SETCAP: "true"
+    volumes:
+      - ./config/vault.hcl:/vault/config/vault.hcl:ro
+      - ./policies:/vault/policies:ro
+      - ./bootstrap.sh:/vault/bootstrap.sh:ro
+      - ./tls:/tls-src:ro
+      - vault-data:/vault/file
+      - vault-logs:/vault/logs
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.51
+    # Healthy only when unsealed: `vault status` exits 2 while sealed.
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  vault-data:
+  vault-logs:
+
+networks:
+  mgmt:
+    name: netops-mgmt
+    external: true
