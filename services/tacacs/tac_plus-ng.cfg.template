@@ -1,0 +1,85 @@
+# tac_plus-ng configuration for the NetOps Reference Lab (standard E).
+#
+# This is a template. At container start, entrypoint.sh replaces each ${...}
+# with a value derived from services/.env: the shared key as-is, and the user
+# passwords as SHA-512 crypt hashes. The rendered file lives only inside the
+# running container; no secret is ever written to the repository.
+#
+# Sources: NSA Network Infrastructure Security Guidance sections 4.1, 4.2, 5.4
+# (centralized AAA, two servers, local account for emergencies only).
+
+id = spawnd {
+	background = no
+	listen { port = 49 }
+	spawn {
+		instances min = 1
+		instances max = 8
+	}
+}
+
+id = tac_plus-ng {
+	# Everything goes to the container log (docker compose logs). The worker
+	# processes inherit stderr, not stdout, so the log is written there.
+	log stderr { destination = ">/dev/stderr" }
+	authentication log = stderr
+	authorization log = stderr
+	accounting log = stderr
+	connection log = stderr
+
+	# Only devices on the out-of-band management network may ask, and only
+	# with the shared key. Everything else is refused.
+	device lab-mgmt {
+		address = 10.255.0.0/16
+		key = "${TACACS_KEY}"
+	}
+
+	# Full access: people and the change executor (Nornir).
+	profile admin {
+		script {
+			if (service == shell) {
+				if (cmd == "") {
+					set priv-lvl = 15
+					permit
+				}
+				permit
+			}
+		}
+	}
+
+	# Read only: the collectors (backups, show commands). Logs in at level 15
+	# so it can read the running config, but command authorization permits
+	# only show and terminal commands. Enforced once the devices send command
+	# authorization to TACACS+ (Phase 4 templates).
+	profile read-only {
+		script {
+			if (service == shell) {
+				if (cmd == "") {
+					set priv-lvl = 15
+					permit
+				}
+				if (cmd =~ /^show /) permit
+				if (cmd =~ /^terminal /) permit
+				message = "read-only account: only show commands are allowed"
+				deny
+			}
+		}
+	}
+
+	user netops {
+		password login = crypt "${NETOPS_HASH}"
+		password pap = login
+		profile = admin
+	}
+
+	user svc-executor {
+		password login = crypt "${EXECUTOR_HASH}"
+		password pap = login
+		profile = admin
+	}
+
+	user svc-collector {
+		password login = crypt "${COLLECTOR_HASH}"
+		password pap = login
+		profile = read-only
+	}
+}

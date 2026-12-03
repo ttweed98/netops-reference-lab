@@ -1,0 +1,50 @@
+# Lab services: 2x TACACS+ (standard E) and 2x NTP (standard G).
+# Start the lab first: these join containerlab's netops-mgmt network.
+# Run from this folder: docker compose up -d --build
+
+name: netops-services
+
+x-tacacs: &tacacs
+  build: ./tacacs
+  image: netops-tacacs:08019e2
+  environment:
+    TACACS_KEY: ${TACACS_KEY}
+    TACACS_NETOPS_PASSWORD: ${TACACS_NETOPS_PASSWORD}
+    TACACS_EXECUTOR_PASSWORD: ${TACACS_EXECUTOR_PASSWORD}
+    TACACS_COLLECTOR_PASSWORD: ${TACACS_COLLECTOR_PASSWORD}
+
+x-ntp: &ntp
+  build: ./ntp
+  image: netops-ntp:4.9
+  environment:
+    NTP_KEY: ${NTP_KEY}
+
+services:
+  tacacs-01:
+    <<: *tacacs
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.21
+
+  tacacs-02:
+    <<: *tacacs
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.22
+
+  ntp-01:
+    <<: *ntp
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.31
+
+  ntp-02:
+    <<: *ntp
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.32
+
+networks:
+  mgmt:
+    name: netops-mgmt
+    external: true

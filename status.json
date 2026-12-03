@@ -1,17 +1,23 @@
 {
   "schema": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "phases": [
     { "n": 0, "name": "Repo, design and standards", "status": "done" },
     { "n": 1, "name": "Topology in containerlab", "status": "done" },
     { "n": 2, "name": "Nautobot as source of truth", "status": "done" },
-    { "n": 3, "name": "TACACS+ and NTP services", "status": "active" },
-    { "n": 4, "name": "Config generation and deploy", "status": "next" },
+    { "n": 3, "name": "TACACS+ and NTP services", "status": "done" },
+    { "n": 4, "name": "Config generation and deploy", "status": "active" },
     { "n": 5, "name": "Backups to Git", "status": "next" },
     { "n": 6, "name": "Telemetry and dashboard", "status": "next" },
     { "n": 7, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
+    {
+      "date": "2026-12-03",
+      "phase": 3,
+      "title": "AAA and time, built from source and proven",
+      "body": "Two TACACS+ servers run tac_plus-ng built from its upstream source at a pinned commit. Two NTP servers run chrony 4.9, also built from source, because the packaged build could only authenticate with MD5, which RFC 8573 rules out. Three accounts keep reading the network apart from changing it: people and the change executor get full access, while the collector may run show commands and nothing else. Passwords are hashed when a server starts and never stored in the repository. Test scripts prove every login and every refusal, authenticated time from both NTP servers, and that service continues with one of each stopped."
+    },
     {
       "date": "2026-12-02",
       "phase": 2,
