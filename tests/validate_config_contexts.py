@@ -98,6 +98,8 @@ def main():
             "SSH without FIPS restrictions": lambda d: d["login"]["ssh"].__setitem__("fips_restrictions", False),
             "an 8-character password minimum": lambda d: d["management"]["security"].__setitem__("password_min_length", 8),
             "one syslog server instead of two": lambda d: d["logging"]["servers"].pop(),
+            "plain UDP syslog": lambda d: d["logging"]["transport"].__setitem__("protocol", "udp"),
+            "BSD (RFC 3164) syslog format": lambda d: d["logging"].__setitem__("format", "rfc3164"),
         },
         ("lab-bgp.yml", "lab-bgp"): {
             "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),

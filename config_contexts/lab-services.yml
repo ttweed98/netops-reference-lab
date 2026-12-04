@@ -42,7 +42,13 @@ ntp:                       # standard G; NSA §6.3, §6.4
   secrets_group: lab-ntp
 
 logging:                   # NSA §6; DISA ARST-ND-000790, ARST-ND-000850 (docs/04-stig-audit.md)
-  servers: [10.255.100.71, 10.255.100.72]   # two syslog receivers on netops-mgmt (design in progress)
+  servers: [10.255.100.71, 10.255.100.72]   # syslog-01/02 on netops-mgmt (docs/05-syslog-design.md)
+  transport:               # RFC 5425 syslog over TLS, mutual: the router presents mgmt.crt
+    protocol: tls
+    port: 6514
+    ssl_profile: LAB-SYSLOG
+    trust_certificate: lab-root.crt   # the lab root CA, installed by the executor with mgmt.crt
+  format: rfc5424
   buffer_size: 32000       # messages kept on the router; the EOS default is 32
   buffer_severity: informational
   timestamp: high-resolution

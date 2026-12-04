@@ -95,9 +95,21 @@ data_schema:
     logging:
       type: object
       additionalProperties: false
-      required: [servers, buffer_size, buffer_severity, timestamp]
+      required: [servers, transport, format, buffer_size, buffer_severity, timestamp]
       properties:
         servers: {$ref: "#/definitions/two_servers"}     # NSA §6: two remote syslog servers
+        transport:
+          type: object
+          additionalProperties: false
+          required: [protocol, port, ssl_profile, trust_certificate]
+          properties:
+            # TLS only (docs/05-syslog-design.md). Plain UDP/TCP would be deviation DV-9,
+            # which needs a recorded decision before this schema allows it.
+            protocol: {const: tls}
+            port: {type: integer, minimum: 1, maximum: 65535}
+            ssl_profile: {type: string, pattern: "^[A-Z][A-Z0-9_-]*$"}
+            trust_certificate: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.crt$"}
+        format: {enum: [rfc5424]}
         buffer_size: {type: integer, minimum: 1000, maximum: 1000000}
         buffer_severity: {enum: [emergencies, alerts, critical, errors, warnings, notifications, informational, debugging]}
         timestamp: {enum: [traditional, high-resolution]}
