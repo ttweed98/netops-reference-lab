@@ -32,7 +32,10 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent.parent
 URL = "http://localhost:8080"
 REF = re.compile(r'\{\{ "(?P<group>[^"]+)" \| get_secret_by_secret_group_name\("(?P<type>[^"]+)"\) \}\}')
-EXPECTED_LENGTH = {"password": 32, "key": 32, "secret": 106}  # BGP MD5, TACACS+/NTP key, SHA-512 crypt
+EXPECTED_LENGTH = {"password": 32, "key": 32, "secret": 106}  # BGP MD5, TACACS+ key, SHA-512 crypt
+# By Secrets Group where it differs: the NTP key is 20 (ntpd reads ASCII keys only up to 20,
+# found 2026-12-04; services/ntp/entrypoint.sh enforces it)
+GROUP_LENGTH = {"lab-ntp": 20}
 ESCAPED = set("&<>\"'")
 
 
@@ -77,8 +80,9 @@ def check_device(session, row):
             problems.append(f"line {n}: {m['group']} did not resolve to one token")
         elif ESCAPED & set(value):
             problems.append(f"line {n}: {m['group']} holds a character autoescape changes (& < > \" ')")
-        elif len(value) != EXPECTED_LENGTH.get(stype, len(value)):
-            problems.append(f"line {n}: {m['group']} is {len(value)} characters, expected {EXPECTED_LENGTH[stype]}")
+        elif len(value) != GROUP_LENGTH.get(m["group"], EXPECTED_LENGTH.get(stype, len(value))):
+            want = GROUP_LENGTH.get(m["group"], EXPECTED_LENGTH.get(stype))
+            problems.append(f"line {n}: {m['group']} is {len(value)} characters, expected {want}")
         elif stype == "secret" and not value.startswith("$6$"):
             problems.append(f"line {n}: {m['group']} is not a SHA-512 crypt hash")
     if "{{" in pushed or "get_secret_by_secret_group_name" in pushed:
