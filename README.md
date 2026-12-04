@@ -67,6 +67,11 @@ Each control is traced to its source in
   ports shut and parked (NSA Network Infrastructure Security Guidance).
 - **AAA** through two TACACS+ servers, with the local account for emergencies only,
   and **time** from two authenticated NTP servers (NSA guidance).
+- **Logging** to two syslog receivers over mutual TLS (RFC 5425, NSA guidance,
+  DISA STIG), with certificates from the lab's own CA in Vault.
+- **A line-by-line STIG audit** of the rendered config against the DISA Arista EOS
+  STIGs, with every gap fixed or recorded as a deviation
+  ([docs/04-stig-audit.md](docs/04-stig-audit.md)).
 - **Addressing:** `/31` point-to-point links (RFC 3021) and private ASNs (RFC 6996).
 
 Every tool and image is pinned to an exact version, with image digests, in
@@ -81,10 +86,10 @@ nautobot/           Nautobot in Docker Compose
   seed/             the intent: sites.yaml, and seed.py that loads it
 standards/          pinned versions
 status.json         build status shown on the project page
-services/           TACACS+ and NTP (Phase 3)
+services/           TACACS+ and NTP (Phase 3), Vault, syslog receivers (Phase 4)
 templates/          configuration templates (Phase 4)
-backups/            configuration backups in Git (Phase 5)
-observability/      gNMI telemetry, Prometheus, Grafana (Phase 6)
+backups/            configuration backups in Git (Phase 6)
+observability/      gNMI telemetry, Prometheus, Grafana (Phase 7)
 ```
 
 ## Run it

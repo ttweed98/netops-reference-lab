@@ -85,6 +85,8 @@ NSA §6 asks for remote syslog to two servers and NTP from two sources, with aut
 - **Keep it in v2** and record it as a known gap in the README.
 - **Bring minimal NTP into v1** (two NTP containers on `10.255.100.x`). Correct timestamps matter for the backups, the telemetry and the demo. Syslog/Loki stays in v2.
 
+**Superseded 2026-12-04 for syslog:** the STIG audit (`docs/04-stig-audit.md`, ARST-ND-000850, CAT I) brought syslog into v1: two rsyslog receivers with mutual TLS, designed in `docs/05-syslog-design.md`. Loki stays a v2 decision.
+
 ### H. Inter-VLAN filtering — DECIDED: v2
 NSA §2.2 recommends ACLs to restrict traffic between VLANs (for example, SECURITY cameras shouldn't reach DATA). That's a policy layer on top of the topology, so it fits v2.
 

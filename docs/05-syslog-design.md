@@ -54,7 +54,7 @@ management security
 
 ## 6. Storage and retention
 
-- One file per router per day on each receiver: `/var/log/remote/<hostname>/<YYYY-MM-DD>.log`, on a named Docker volume per receiver.
+- One file per router per day on each receiver: `/var/log/remote/<source-ip>/<YYYY-MM-DD>.log`, on a named Docker volume per receiver. Files are named by the connection's **source address**, not by the hostname inside the message: the address is what TLS and the network vouch for, while a sender can write any hostname. The addressing plan keeps it readable (`10.255.<site>.1`). (Changed from hostname during the build, 2026-12-04.)
 - **Kept 90 days, then deleted** by a daily cleanup job in the container. NIST SP 800-92 leaves retention to organizational policy. 90 days matches the PCI DSS benchmark of the most recent three months immediately available, and is long enough to cover the lab's whole build-and-demo period.
 - Files are readable only by the rsyslog process and root inside the container.
 
@@ -68,13 +68,13 @@ management security
 
 ## 8. Fallback
 
-If cEOS accepts the TLS lines but cannot hold a TLS session in practice (the container uses the Linux network stack, as with TCP-AO), the routers send RFC 5424 over plain TCP instead, recorded as **DV-9** with compensating controls: an out-of-band management network, and receivers that accept only `10.255.0.0/16`. The receivers keep TLS for any client that can use it.
+If cEOS accepts the TLS lines but cannot hold a TLS session in practice (the container uses the Linux network stack, as with TCP-AO), the routers send RFC 5424 over plain TCP instead, recorded as **DV-9** with compensating controls: an out-of-band management network, and a plain-TCP listener added on the receivers that accepts only `10.255.0.0/16`. The receivers keep TLS for any client that can use it. The config-context schema allows `tls` only, so the fallback needs a recorded DV-9 decision and a schema change; it can't creep in unnoticed.
 
 ## 9. Later phases
 
 - **Phase 7:** the log files feed the evidence view (Grafana), next to telemetry and compliance. A log shipper or Loki remains a v2 decision.
 - **Phase 5:** `logging format hostname fqdn` once DNS exists; the RADIUS and DHCP servers log here too.
-- Receiver certificates renew on the same 30-day cycle as router certificates (keep the key, new certificate, as decided for routers).
+- Receiver certificates: each receiver keeps its key and gets a new 30-day certificate from Vault **at every start**. The healthcheck turns unhealthy when fewer than 7 days remain, so today a restart renews it; a scheduled restart (or renewal job) comes with the Phase 6 scheduling work.
 
 ## Sources
 

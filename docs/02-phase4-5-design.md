@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03
+**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner and timeouts (§4.7), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -17,13 +17,14 @@
 | MNO | D. Flores et al., *Modern Network Observability* (Packt, 2024) — ch. 6, 7, 10, 12 |
 | NIST-DNS | NIST SP 800-81r3, *Secure DNS Deployment Guide* (March 2026), https://doi.org/10.6028/NIST.SP.800-81r3 |
 | NSA | NSA, *Network Infrastructure Security Guidance* (PP-22-0266) |
-| STIG | DISA Network Device Management STIG, CISC-ND-000490 (one local account of last resort) |
-| GC | Nautobot Golden Config docs, https://docs.nautobot.com/projects/golden-config/ |
+| STIG | DISA Network Device Management STIG, CISC-ND-000490 (one local account of last resort); DISA Arista MLS EOS 4.X NDM, Router and L2S STIGs, audited line by line in [`docs/04-stig-audit.md`](04-stig-audit.md) |
+| GC | Nautobot Golden Config docs, https://docs.nautobot.com/projects/golden-config/ (intended configuration, feature compliance, config plans); Network to Code, *A Journey in Golden Config* (blog) |
 | NB | Nautobot core docs: Secrets, Config Contexts, Config Context Schemas |
 | KEA | ISC Kea Administrator Reference Manual: DDNS (D2), High Availability hook |
 | RFC | RFC 2136 (dynamic update), RFC 2182 (secondary servers), RFC 4703 (DHCID conflict resolution), RFC 8945 (TSIG), RFC 7454 (BGP operations and security) |
 | NAPALM | NAPALM support matrix (EOS: commit confirm, config replace, compare config) |
 | CLAB | containerlab cEOS kind documentation |
+| SYSLOG | The syslog sources (RFC 5424, 5425, 9662; NIST SP 800-92, 800-52r2; PCI DSS 10.5.1; rsyslog) are listed in [`docs/05-syslog-design.md`](05-syslog-design.md) |
 | BGP | The BGP sources (RFC 7454, RFC 8212, DISA Arista EOS Router STIG, NSA BGP guide, ipSpace, Narbik Kocharians, NTC BGP Models) are listed in `docs/03-bgp-design.md` §10 |
 
 ---
@@ -57,7 +58,7 @@ NAF defines six building blocks. The network itself is outside them.
 | **Presentation** | Nautobot UI, Grafana, devnetauto.com/lab | MUST provide robust authentication and authorization |
 | *(cross-cutting)* | Git + GitHub Actions | All components SHOULD use version control and CI/CD |
 
-Supporting services (Vault, TACACS+, NTP, DNS, DHCP) are infrastructure the blocks depend on, not NAF blocks.
+Supporting services (Vault, TACACS+, NTP, syslog, DNS, DHCP, RADIUS) are infrastructure the blocks depend on, not NAF blocks.
 
 The read path and the write path stay separate: Collector tasks use read-only credentials and never change the network; only the Executor writes (SIF, *Collector vs Executor*). Intent is what the network should be, operational state is what it is, and drift is the gap between them (SIF, *Source of Truth*).
 
@@ -112,8 +113,8 @@ Nautobot stores only *references* to secrets, never the values (NB, Secrets). Th
 | Audit | Audit device on: every secret read is logged (ADELL ch. 13: a secrets store logs reads, a database doesn't) |
 | AppRoles | `nautobot` (render-time secrets), `executor` (`svc-executor` + bootstrap credential), `collector` (`svc-collector` only). Each reads only its own paths (ADELL ch. 6: read-only credentials for gathering, write credentials scoped to the change) |
 | Unseal | Manual after every NUC restart; 3 key shares, 2 needed. Unseal keys kept offline (STIG "sealed envelope" principle). Root token revoked after bootstrap; regenerated only with the admin login + 2 unseal keys (Vault 2.0+ requires a token for `sys/generate-root`) |
-| PKI (option A) | Intermediate CA in Vault `pki_int` (key generated inside Vault), signed by the **offline** lab root. Role `router-mgmt`: sign only, `*.mgmt.netops.internal` + IP SANs, server auth, 30 days. Only the executor may sign. Router keys and CSRs are generated on the router; eAPI and gNMI use SSL profile `LAB-MGMT` (TLS 1.2/1.3) |
-| Bring-up order | lab → Vault (unseal) → Nautobot → services |
+| PKI (option A) | Intermediate CA in Vault `pki_int` (key generated inside Vault), signed by the **offline** lab root. Role `router-mgmt`: sign only, `*.mgmt.netops.internal` + IP SANs, server **and client** auth (client auth added 2026-12-04 for mutual TLS to the syslog receivers), 30 days. Only the executor may sign with it. Role `syslog-server`: the two receiver names only, server auth, 30 days, signable only by the `syslog` AppRole from `.71`/`.72` (`docs/05` §3). Router keys and CSRs are generated on the router (§4.13); eAPI and gNMI use SSL profile `LAB-MGMT`, syslog uses `LAB-SYSLOG` (both TLS 1.2/1.3) |
+| Bring-up order | lab → Vault (unseal) → Nautobot → services. The syslog receivers request their certificates from Vault at every start, so Vault must be unsealed before `services` comes up |
 
 **Secrets held in Vault:** TACACS+ key, NTP key, BGP MD5 keys (one per peer AS, `docs/03-bgp-design.md` §5), the local account (cleartext for login, SHA-512 hash for config), `svc-executor` and `svc-collector` passwords, Nautobot API tokens, the GitHub token for the intended/backup repos, and TSIG keys (Phase 5).
 
@@ -144,15 +145,18 @@ The Celery worker runs Git syncs and every Golden Config job, so it joins `netop
 | Template (`templates/arista_eos/`) | Standard | Notes |
 |---|---|---|
 | `arista_eos.j2` (main) | — | Calls the feature macros in EOS's canonical section order (captured by `tests/ceos/canonical_order.sh`) |
-| `base` | — | Hostname, cEOS platform lines captured from a br1 baseline |
-| `mgmt` | A | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT with SSL profile `LAB-MGMT`, NETCONF off, management ACL, control-plane ACL built from Arista's default. **LLDP off on Management0** |
-| `aaa` | E, F | 2× TACACS+, `group tacacs+ local`, command authorization (keeps `svc-collector` read-only), one local account (§4.8), lockout after 3 failed logins |
-| `login` | F | SSH v2 only in VRF MGMT, banner, idle timeout ≤ 5 min |
+| `base` | — | cEOS platform lines captured from a br1 baseline; hostname (its own macro, because EOS writes the logging block between the two) |
+| `logging` | NSA §6, STIG | Local buffer, two syslog receivers over mutual TLS (RFC 5425) in VRF MGMT, RFC 5424 format, high-resolution timestamps (`docs/05`) |
+| `mgmt` | A, STIG | VRF MGMT, Management0, default route, eAPI and gNMI in VRF MGMT with SSL profile `LAB-MGMT`, SSL profile `LAB-SYSLOG` (router certificate as client, lab root as trust anchor), NETCONF off, management ACL, control-plane ACL built from Arista's default (fragment drop first, logged deny last), password minimum 15, entropy source. **LLDP off on Management0** |
+| `aaa` | E, F, STIG | 2× TACACS+, `group tacacs+ local`, command authorization (keeps `svc-collector` read-only), one local account (§4.8), lockout after 3 failed logins, every login logged, exec/system/command accounting to TACACS+ and syslog |
+| `login` | F, STIG | SSH v2 only in VRF MGMT, banner, idle timeout ≤ 5 min, FIPS restrictions, ECDH key exchange and SHA-2 MACs only, at most 5 sessions |
 | `ntp` | G | Both servers, SHA1 key 1 |
 | `dns` | Phase 5 | DNS client: name servers (VRF MGMT), domain name. Renders nothing until Phase 5 |
-| `interfaces` | B | VLANs in use only, native 999, parking 998, trunks carry only VLANs in use, unused ports disabled, routed links, SVIs. `ip helper-address` (DHCP relay) joins in Phase 5 |
+| `interfaces` | B, STIG | VLANs in use only, native 999, parking 998, trunks carry only VLANs in use, unused ports disabled, routed links, SVIs. Ports cabled to a host or server get portfast edge, BPDU guard and root guard. `ip helper-address` (DHCP relay) joins in Phase 5 |
 | `routing` | C, D | Per `docs/03-bgp-design.md`: eBGP/iBGP, next-hop-self, MD5 per peer AS, GTSM, maximum-routes from intent, prefix filters, RFC 8212 missing-policy, BFD, core-to-core /32 |
 | `_secrets`, `_bgp` | — | Helpers: secret reference text; neighbors in EOS's sort order |
+
+**STIG audit (2026-12-04).** The rendered config was checked line by line against the DISA Arista EOS NDM, Router and L2S STIGs; 13 gaps were fixed in these templates and deviations DV-5 to DV-8 recorded ([`docs/04-stig-audit.md`](04-stig-audit.md)).
 
 No `snmp` template: SNMP is off by default on EOS (`no snmp-server` is not shown), so standard F needs no line. UTC is also the default and is not rendered.
 
@@ -191,10 +195,10 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 | 6 | Executor | Commit with **commit confirm** (NAPALM supports it on EOS) `[NAF Executor: SHOULD be transactional]` |
 | 7 | Orchestration | Wait for convergence (bounded timeout) before judging (ADELL ch. 6, ch. 16) |
 | 8 | Collector | Verify three levels: config reads back as intended; operational state (BGP up, interfaces); service (TACACS+ login works, NTP synced, hosts reach gateway) |
-| 9 | Executor / Orchestration | All pass: confirm the commit. Any fail: let commit confirm roll back, or restore the snapshot `[NAF Orchestration: SHOULD support rollback]` |
+| 9 | Orchestration decides, Executor acts | All pass: the orchestrator tells the executor to confirm the commit. Any fail: the orchestrator decides to roll back, and the executor carries it out (let commit confirm expire, or restore the snapshot). The executor never decides on its own `[NAF Orchestration: SHOULD support rollback]` |
 | 10 | Orchestration | Write the run record (§4.10) `[NAF Orchestration: SHOULD provide traceability]` |
 
-**Timeouts and completion.** A returned command is not proof of a finished change. Each step has an explicit completion check and a timeout sized from measured run times, and the device state is verified afterwards (BYERS, *what constitutes done*; ADELL ch. 6: timeouts at connection, task and job level).
+**Timeouts and completion.** A returned command is not proof of a finished change. Each step has an explicit completion check and a timeout sized from measured run times, and the device state is verified afterwards. **No timeout value, including the commit-confirm timer, is set before good runs on br1 have been measured**; the first runs record their step durations in the run record for that purpose (BYERS, *what constitutes done*; ADELL ch. 6: timeouts at connection, task and job level).
 
 **Transport.** The executor and collector use the NAPALM EOS driver over eAPI for config sessions, diffs and commit confirm, and Netmiko for any SSH-only step. Both libraries, and Nornir itself, come from BYERS's foundational work; executor and collector code follows their documented patterns (context-managed sessions, explicit expect strings).
 
@@ -210,6 +214,9 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 | **One local account** | Every device, rendered by config generation, password in Vault | Bootstrap (before AAA exists) and last resort when both TACACS+ servers are down. STIG: only one local account, the account of last resort; NSA §4.1 |
 
 - **containerlab's `admin/admin` is removed.** Startup configs are rendered at deploy time with the local account from Vault. They're git-ignored because they contain a password hash.
+- **Bootstrap config (built 2026-12-04).** `topology/ceos-bootstrap.cfg` (committed, no secrets) is containerlab's own cEOS default with `admin` replaced by the local account `breakglass`, plus `aaa authorization exec default local`, VRF MGMT, Management0, the MGMT default route, eAPI and SSH. Without `aaa authorization exec`, EOS starts every session unprivileged, eAPI included, even for a privilege-15 account. `topology/bootstrap.py render` reads the password from Vault (executor AppRole), hashes it and writes the git-ignored `topology/startup/ceos-bootstrap.cfg` (mode 600); `check` loads it into an aborted session per router; `verify --set-staged` logs in as `breakglass` over eAPI at privilege 15 with no `enable` and sets the routers to **Staged**. Every router, br5 included, boots from the one file.
+- **Runbook.** A fresh build runs `bootstrap.py render` before `containerlab deploy`. `containerlab redeploy` without `--cleanup` keeps each router's saved config. `deploy --reconfigure` resets every router to the bootstrap, so `verify --set-staged` runs after it.
+- **Routers stay Staged until their first push is verified**, then move to Active. Before that push the router presents EOS's self-signed certificate, so the bootstrap eAPI session cannot verify TLS; this is allowed for Staged routers only (DV-8, `docs/04`) and closes when §4.13 installs the lab certificate.
 - **Credential selection by Nautobot device status:** *Planned* or *Staged* → local account; *Active* → `svc-executor`. No try-then-fallback, because failed logins count toward the three-attempt limit (standard F).
 
 ### 4.9 Safety layers
@@ -224,15 +231,17 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 
 Each run writes one JSON record: run ID, requester, approver, device, intent hash, template commit, diff, pre and post snapshots, check results, outcome. Stored append-only in `netops-lab-backups` (private, because snapshots hold secrets). ADELL ch. 13: tie every record to one run ID. MNO ch. 7: in Phase 7 the run ID is exported as a `config_version` info metric, so the dashboard shows which config is live.
 
-### 4.11 To verify on cEOS 4.34.0F before templating
+### 4.11 Verified on cEOS 4.34.0F, and still to prove
 
-- NTP SHA1 authentication-key syntax
-- TACACS+ key syntax and command-authorization behavior
-- Whether eAPI sends `enable` first, which the collector's show/terminal-only rule would refuse
-- Platform default lines cEOS adds to the running config (baseline from br1)
-- gNMI port and VRF
-- BGP features: GTSM, maximum-routes, BFD, per-neighbor auth (the full BGP list is in `docs/03-bgp-design.md` §9)
-- Commit confirm through NAPALM on a config session
+**Proven (read-only aborted sessions, running config hash-checked):** NTP SHA1 key syntax; TACACS+ key syntax; platform default lines (br1 baseline); gNMI port and VRF; the BGP features in `docs/03` §9; every STIG line (`tests/ceos/audit_check.sh`) and the TLS syslog lines (`tests/ceos/syslog_check.sh`); the full rendered config of all six routers (`tests/ceos/candidate_check.py`: EOS's version identical, 0 differences). With `aaa authorization exec default local`, eAPI runs at privilege 15 without `enable` (bootstrap, 2026-12-04).
+
+**To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
+- eAPI under TACACS+ command authorization with no `enable` (after the first push)
+- NAPALM commit confirm on a config session, **including the push that moves eAPI to `LAB-MGMT`**: the confirm must arrive over a new connection that verifies the new certificate
+- eAPI returns the CSR text; the certificate can be installed over eAPI, or else over SSH with Netmiko (§4.13)
+- How EOS 4.34 takes the intermediate: a `chain certificate` line in the SSL profile, or leaf and intermediate in one file (a template change if a line)
+- Live syslog over TLS to both receivers (`docs/05` §7 tests 3 and 5; DV-9 if TLS won't hold)
+- TCP-AO on one BGP session (`docs/03` D7); eAPI shut in the default VRF (§4.12)
 
 ### 4.12 Phase 4 done when
 
@@ -240,8 +249,41 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 - CI green on `main`
 - Every router configured from intent, with no hand-typed config
 - BGP up everywhere; devices log in through TACACS+ and sync to NTP
+- Syslog over mutual TLS arriving at both receivers, in RFC 5424 format
+- Every router holds a lab certificate that the executor verifies (§4.13)
 - `containerlab admin/admin` gone
 - One run record per change
+- Every router Active in Nautobot after a verified push
+
+### 4.13 Router certificate install
+
+Done by the executor once per router, before that router's first push, because the pushed config puts eAPI and gNMI on `LAB-MGMT` and syslog on `LAB-SYSLOG`, which need the files to exist. NIST SP 800-57 (RSA 2048 = 112-bit strength); NIST SP 800-52r2 (TLS).
+
+| Step | What happens |
+|---|---|
+| 1 | **Skip if done:** `mgmt.crt` exists, matches `mgmt.key`, names this router, and has more than 10 days left |
+| 2 | **Key on the router:** `security pki key generate rsa 2048 mgmt.key`. The key never leaves the device |
+| 3 | **CSR on the router:** CN and DNS SAN `<hostname>.mgmt.netops.internal`, IP SAN = management IP. The Vault role refuses a bare hostname |
+| 4 | **Check before signing:** CN, DNS SAN and IP SAN must equal what Nautobot holds for this router; any difference stops the run |
+| 5 | **Sign:** executor AppRole on `pki_int/sign/router-mgmt` (30 days, server and client auth); returns the certificate and the intermediate |
+| 6 | **Install:** `mgmt.crt` with the intermediate as its chain, and the lab root as `lab-root.crt`, the trust anchor `LAB-SYSLOG` uses for the receivers |
+| 7 | **Verify on the router:** subject, SANs, validity dates, and that certificate and key match |
+| 8 | **After the push:** reconnect to eAPI and verify TLS against the lab root and the router's name and IP. From here on every eAPI and gNMI session verifies the certificate (closes DV-8 for this router) |
+| 9 | **Run record:** serial number, fingerprint, expiry |
+
+- **Before step 8 (Staged routers only):** the session can't verify EOS's self-signed certificate (DV-8).
+- **Renewal keeps the key** and gets a new certificate; a new key only on compromise or once a year. Renewal becomes a scheduled orchestrator run (Phase 6/7).
+- Steps 2, 3 and 6 over eAPI are proven on br1 first (§4.11).
+
+### 4.14 Per-feature compliance and config plans (design pass before the executor)
+
+The approach is Network to Code's, from the Golden Config docs and *A Journey in Golden Config* (GC). It keeps configuration drift visible per feature and lets one feature be pushed on its own.
+
+- **One full intended config per device**, built from the per-feature templates (already so). Golden Config allows one Jinja2 template per device; the docs recommend a simple main template that includes one template per feature.
+- **The split happens at compliance:** one compliance feature and rule per template feature, each with its own "Config to Match" root lines, with no overlap between rules. Backup and intended configs are cut into the same pieces and compared piece by piece; results show per feature. Built in Phase 7, designed now.
+- **Single-feature pushes come from config plans** (intended, missing, remediation or manual per feature). The orchestrator reads an **approved** plan through the API and the executor merges it in an EOS config session with commit confirm; the plan's Change Control ID carries the run ID. Plans can't be edited after generation. Golden Config's own deploy stays off.
+- **Merge versus replace:** a merge can add lines but can't remove what intent dropped. Removals need a remediation plan or a full replace. **The first push of each router is a full replace**; later changes can be one feature.
+- Open in the design pass: the rule list and root lines, how the orchestrator consumes plans, and how Golden Config 3.1.0 itself applies a plan (read from its source, since the deploy docs page was unreachable).
 
 ---
 
@@ -288,7 +330,7 @@ The management plane and the data plane never route to each other, so each has i
 | Data | **`dc-ns-01`** (new, dc-core-01 Ethernet8) | `dc-srv-01` (dc-core-01 Ethernet7), **`dc-srv-02`** (new, dc-core-02 Ethernet7) | Kea on `dc-srv-01` + `dc-srv-02`, HA |
 
 - **New nodes:** `dc-ns-01` (mgmt `10.255.0.12`) and `dc-srv-02` (mgmt `10.255.0.11`).
-- **Segment for dc-srv-02:** VLAN 30 lives on dc-core-01 only, so dc-srv-02 sits on a second server VLAN on dc-core-02. Proposed: **VLAN 31 SERVERS2** (`10.0.31.0/24`), a spare in the SERVERS block, which keeps the "3rd octet = VLAN ID" rule. *(Decision needed, §6.)*
+- **Segment for dc-srv-02:** VLAN 30 lives on dc-core-01 only, so dc-srv-02 sits on a second server VLAN on dc-core-02. Proposed: **VLAN 31 SERVERS2** (`10.0.31.0/24`), a spare in the SERVERS block, which keeps the "3rd octet = VLAN ID" rule. Settled 2026-12-03 (§6).
 - `sites.yaml`, `lab.clab.yml` and `01-topology.md` change accordingly; the seed adds the new devices, cables and VLAN.
 
 **Zones:** `netops.internal` (data plane), `mgmt.netops.internal` (management plane), and reverse zones per site `/16` (`N.10.in-addr.arpa`) plus `255.10.in-addr.arpa`. `.internal` is reserved by ICANN for private use.

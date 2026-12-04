@@ -17,6 +17,10 @@ This lab is built from public work by people and organizations who share what th
 
 **Narbik Kocharians** — for his BGP teaching: the BGP chapter of *CCIE Enterprise Infrastructure Foundation* (Cisco Press) and his BGP best-path video series. They are the method reference for this lab's prefix-list and route-map filtering and for its path-selection test between the two DC cores.
 
+## Organizations
+
+**Network to Code** — for Nautobot and its apps, and for the Golden Config documentation on [feature compliance](https://docs.nautobot.com/projects/golden-config/en/latest/user/app_feature_compliance/) and [config plans](https://docs.nautobot.com/projects/golden-config/en/latest/user/app_feature_config_plans/), and the blog post *A Journey in Golden Config*: one full intended config built from per-feature templates, compliance per feature, and single-feature changes through config plans (`docs/02-phase4-5-design.md` §4.14).
+
 ## Frameworks and standards
 
 - Network Automation Forum, [NAF Framework](https://reference.networkautomation.forum/Framework/Framework/): the building blocks this lab is organized around
@@ -24,8 +28,10 @@ This lab is built from public work by people and organizations who share what th
 - NSA, *Network Infrastructure Security Guidance* (PP-22-0266)
 - NSA, [*A Guide to Border Gateway Protocol (BGP) Best Practices*](https://media.defense.gov/2019/Jul/16/2002158110/-1/-1/0/CTR-GUIDE-TO-BORDER-GATEWAY-PROTOCOL-BEST-PRACTICES.PDF) (U/OO/202911-18)
 - DISA Network Device Management STIG
-- DISA Arista MLS EOS 4.x Router STIG, V2R2
-- IETF RFCs 1997, 2136, 2182, 4271, 4703, 5082, 5880, 6996, 7454, 8212, 8573, 8945
+- DISA Arista MLS EOS 4.x NDM STIG, V2R2; Router STIG, V2R2; L2S STIG, V2R3 (audit in `docs/04-stig-audit.md`)
+- NIST SP 800-92, *Guide to Computer Security Log Management*; NIST SP 800-52r2 (TLS); NIST SP 800-57 (key sizes)
+- PCI DSS v4.0, requirement 10.5.1 (the log-retention benchmark in `docs/05-syslog-design.md`)
+- IETF RFCs 1997, 2136, 2182, 2827, 4271, 4703, 5082, 5424, 5425, 5880, 6996, 7454, 8212, 8573, 8945, 9662
 
 ## Books
 
@@ -34,4 +40,4 @@ This lab is built from public work by people and organizations who share what th
 
 ## Projects
 
-Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; gnmic; Prometheus; Grafana.
+Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; rsyslog; gnmic; Prometheus; Grafana.
