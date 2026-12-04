@@ -35,6 +35,11 @@ dev = [
     "jsonschema==4.26.0",
     "netutils==1.19.2",  # same as the Nautobot image: compliance rules are checked with Golden Config's parser
     "pre-commit==4.7.0",
+    "pytest==9.2.0",  # executor and orchestrator unit tests (offline, no device)
     "tacacs-plus==2.6",
     "yamllint==1.38.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]          # the executor and orchestrator packages live at the repo's top folder
+testpaths = ["tests/executor"]
