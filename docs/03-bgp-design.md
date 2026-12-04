@@ -110,7 +110,7 @@ Notes:
 
 | Test | Expected |
 |---|---|
-| All sessions | Established: 10 eBGP + 1 iBGP |
+| All sessions | Established: **8 eBGP + 1 iBGP** in Phase 4 (br1–br4 to both cores, the 9 peerings seeded in BGP Models); **10 eBGP + 1 iBGP** once br5 joins in the demo (Phase 8) |
 | Branch RIB | Exactly one BGP route, 0.0.0.0/0, from both cores |
 | Core RIB | Exactly one /16 per branch, carrying community 65000:&lt;site&gt; |
 | Leak test: a branch advertises another site's /24 | Rejected at the core; nothing reaches other branches |
