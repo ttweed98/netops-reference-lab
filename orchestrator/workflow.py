@@ -18,7 +18,10 @@ Safety:
   - the record is saved whatever happens; the run refuses to start if it can't be saved.
 """
 
+import time
+
 from executor.accounts import Phase
+from executor.commit import CONFIRM_MARGIN
 from executor.precheck import GREEN, GREY, RED
 from orchestrator import approval
 from orchestrator.lock import Locked, device_lock
@@ -43,7 +46,7 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
         write(f"REFUSED: {rec.data['reason']}")
         return rec
 
-    state = {"session": None, "committed": False, "client": None}
+    state = {"session": None, "committed": False, "client": None, "deadline": None, "deadline_utc": None}
     lock_kw = {"root": lock_root} if lock_root else {}
     try:
         with device_lock(device, rec.run_id, **lock_kw):
@@ -69,7 +72,11 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
     client = state["client"] = client_factory(device)
     rec.set(nautobot_status_before=client.status)
 
-    # 2. intent
+    # 2. intent: the stored intended config must be the one the current templates render
+    matches, detail = intent.golden_check(device)
+    rec.step(2, "intended equals golden file", GREEN if matches else RED, detail)
+    if not matches:
+        raise Stop("refused", "Golden Config's intended config is not what the templates render now")
     h1 = intent.intended_hash(device)
     rec.set(intent_hash=h1, template_commit=intent.template_commit(), timer_s=timer)
     rec.step(2, "intent", GREEN, f"intended config sha256 {h1[:16]}")
@@ -114,9 +121,17 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
     rec.step(6, "commit", c["status"], evidence={k: v for k, v in c.items() if k != "deadline_monotonic"})
     if c["status"] != GREEN:
         raise Stop("failed", "commit not completed by the executor")
-    deadline = c["deadline_monotonic"]
+    deadline = state["deadline"] = c["deadline_monotonic"]
+    state["deadline_utc"] = c.get("deadline_utc")
 
-    # 7-8. converge and verify
+    # 7. eAPI restarts when its SSL profile changes: wait until it answers the account for
+    # the AAA that is now live (svc-executor), leaving time to confirm
+    w = client.wait_ready(Phase.PENDING, max(0.0, deadline - time.monotonic() - 2 * CONFIRM_MARGIN))
+    rec.step(7, "eAPI ready", w["status"], evidence=w)
+    if w["status"] != GREEN:
+        raise Stop("rolled back", "eAPI did not answer svc-executor after the commit")
+
+    # 8. verify
     v = verify(client, rec, deadline)
     rec.step(8, "verify", v["status"], evidence=v)
 
@@ -144,20 +159,31 @@ def _clean_up(rec, state):
     if client is None or not session:
         return
     if state["committed"]:
-        rb = _safe(client.rollback, session)   # aborts our pending commit; sends nothing if none is pending
+        # Keep trying while eAPI restarts, until past EOS's own deadline: by then either our
+        # rollback or EOS's timer has put the previous config back, and the proof can be read.
+        left = (state["deadline"] - time.monotonic()) if state["deadline"] else 0
+        rb = _safe(client.rollback, session, max(30.0, left + 60))
         rec.step(9, "rollback", rb.get("status", GREY), evidence=rb)
     ab = _safe(client.abort, session)          # an uncommitted session left open, if any
     rec.step(9 if state["committed"] else 5, "abort open session", ab.get("status", GREY), evidence=ab)
     if state["committed"]:
         after = _safe(client.snapshot, Phase.ROLLED_BACK)
+        same = "sha256" in after and after["sha256"] == rec.data.get("snapshot_before", {}).get("sha256")
         if "sha256" in after:
             rec.set(snapshot_after=after)
-            same = after["sha256"] == rec.data.get("snapshot_before", {}).get("sha256")
-            rec.step(9, "back to previous config", GREEN if same else RED,
-                     "running config identical to the snapshot" if same else "running config differs")
+        rec.step(9, "back to previous config", GREEN if same else (RED if "sha256" in after else GREY),
+                 "running config identical to the snapshot" if same else
+                 ("running config differs from the snapshot" if "sha256" in after else "could not read it"))
+        if rb.get("status") != GREEN or not same:
+            # Never report a rollback that wasn't proven. EOS's timer is the backstop.
+            rec.data["outcome_intended"] = rec.data["outcome"]
+            rec.data["outcome"] = "rollback unconfirmed"
+            rec.data["reason"] = (f"{rec.data.get('reason', '')}; the rollback could not be proven. EOS rolls a "
+                                  f"pending commit back by itself at {state['deadline_utc']}: run "
+                                  "'python -m executor precheck' after that, before anything else")
 
 
-def _safe(fn, *args) -> dict:
+def _safe(fn, *args) -> dict:  # noqa: E302
     try:
         return fn(*args)
     except Exception as err:

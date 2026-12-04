@@ -37,6 +37,8 @@ class EOS:
 
     def eapi(self, ip, account, commands, status, fmt="json"):
         self.login(account.username)
+        if commands == ["show version"]:
+            return [{"version": "4.34.0F"}]
         assert commands == ["show configuration sessions detail"], commands
         out = {"sessions": {k: {"state": v} for k, v in self.sessions.items()}}
         if self.timer:
@@ -179,3 +181,42 @@ def test_active_router_uses_svc_executor_throughout(eos):
 
 def test_commit_module_uses_the_same_driver_as_the_candidate():
     assert commit.open_driver is candidate.open_driver
+
+
+def test_rollback_waits_through_refused_connections_after_the_commit(eos, monkeypatch):
+    # Rehearsal R20261204T161817Z: eAPI refused connections while it restarted on the new SSL profile
+    run(commit.commit_timed, session=S, revert_in=300)
+    monkeypatch.setattr(commit, "POLL_S", 0)
+    real, refusals = eos.eapi, {"left": 3}
+
+    def flaky(*a, **k):
+        if refusals["left"]:
+            refusals["left"] -= 1
+            raise eapi.EapiUnreachable("ConnectionRefusedError")
+        return real(*a, **k)
+    monkeypatch.setattr(eapi, "run", flaky)
+    ev = run(commit.rollback, session=S, wait_s=30)
+    assert states(ev) == {"rolled back": "green", "back": "green"} and ("abort", S) in eos.log
+
+
+def test_rollback_without_waiting_reports_grey_not_green(eos, monkeypatch):
+    run(commit.commit_timed, session=S, revert_in=300)
+
+    def down(*a, **k):
+        raise eapi.EapiUnreachable("ConnectionRefusedError")
+    monkeypatch.setattr(eapi, "run", down)
+    ev = run(commit.rollback, session=S, wait_s=0)
+    assert ev["status"] == "grey" and eos.timer == S   # nothing sent; EOS's timer remains the backstop
+
+
+def test_wait_ready_green_once_svc_executor_answers(eos):
+    from executor.accounts import Phase
+    run(commit.commit_timed, session=S, revert_in=300)
+    ev = run(commit.wait_ready, phase=Phase.PENDING, wait_s=5)
+    assert ev["status"] == "green" and ev["account"] == "svc-executor"
+
+
+def test_wait_ready_red_when_the_live_aaa_is_not_the_expected_one(eos):
+    from executor.accounts import Phase
+    ev = run(commit.wait_ready, phase=Phase.PENDING, wait_s=5)   # nothing committed: still local AAA
+    assert ev["status"] == "red"

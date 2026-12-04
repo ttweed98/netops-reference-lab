@@ -31,7 +31,10 @@ class ExecutorClient:
         return self.router.status
 
     def _run(self, task, **kw) -> dict:
-        multi = self.nr.run(task=task, accounts=self.accounts, **kw)[self.device]
+        # on_failed=True: a red or grey result is evidence, not a reason to skip the next step.
+        # Without it Nornir silently skipped the cleanup after a grey rollback (rehearsal
+        # R20261204T161817Z, 2026-12-04).
+        multi = self.nr.run(task=task, accounts=self.accounts, on_failed=True, **kw)[self.device]
         if multi.exception is not None:
             return {"status": "grey", "checks": [{"check": "task", "status": "grey",
                                                   "detail": f"{type(multi.exception).__name__}: {multi.exception}"}]}
@@ -61,5 +64,8 @@ class ExecutorClient:
     def confirm(self, session: str, deadline: float) -> dict:
         return self._run(ex_commit.confirm, session=session, deadline_monotonic=deadline)
 
-    def rollback(self, session: str) -> dict:
-        return self._run(ex_commit.rollback, session=session)
+    def rollback(self, session: str, wait_s: float = 0) -> dict:
+        return self._run(ex_commit.rollback, session=session, wait_s=wait_s)
+
+    def wait_ready(self, phase: Phase, wait_s: float) -> dict:
+        return self._run(ex_commit.wait_ready, phase=phase, wait_s=wait_s)

@@ -32,6 +32,43 @@ from executor.candidate import open_driver
 from executor.precheck import GREEN, GREY, RED, check, overall
 
 CONFIRM_MARGIN = 15  # seconds; no confirm is started this close to the deadline (provisional, §4.7)
+POLL_S = 2.0         # seconds between attempts while eAPI restarts
+
+# EOS restarts its eAPI server when the SSL profile changes, and the first push moves eAPI
+# onto LAB-MGMT (and a rollback moves it back). For a few seconds after the commit or the
+# rollback, connections are refused (seen on br1, 2026-12-04, rehearsal R20261204T161817Z).
+# So reads right after either one retry while the router is unreachable, for a bounded time.
+
+
+def until_reachable(fn, wait_s: float):
+    """Call fn() until it does not raise EapiUnreachable, or wait_s seconds pass.
+    Returns (result, seconds waited). Other errors, such as a refused login, pass through."""
+    t0 = time.monotonic()
+    while True:
+        try:
+            return fn(), round(time.monotonic() - t0, 1)
+        except eapi.EapiUnreachable:
+            if time.monotonic() - t0 >= wait_s:
+                raise
+            time.sleep(POLL_S)
+
+
+def wait_ready(task: Task, accounts: dict[str, Account], phase: Phase, wait_s: float) -> Result:
+    """Step 7 begins here: wait until eAPI answers and accepts the account for this phase."""
+    status, ip = task.host.data["status"], task.host.hostname
+    account = accounts[account_for(status, phase)]
+    ev = {"device": task.host.name, "account": account.username, "step": "wait for eAPI",
+          "phase": phase.value, "checks": []}
+    try:
+        _, waited = until_reachable(lambda: eapi.run(ip, account, ["show version"], status), wait_s)
+        ev["checks"].append(check("ready", GREEN, f"eAPI answers {account.username} after {waited} s"))
+    except eapi.EapiUnreachable as err:
+        ev["checks"].append(check("ready", GREY, f"no answer within {wait_s:.0f} s: {err}"))
+    except eapi.EapiAuthError as err:
+        ev["checks"].append(check("ready", RED, f"{err}: the live AAA is not the one this phase expects"))
+    except eapi.EapiError as err:
+        ev["checks"].append(check("ready", RED, str(err)))
+    return finish(task, ev)
 
 
 def utc(epoch: float) -> str:
@@ -121,14 +158,17 @@ def confirm(task: Task, accounts: dict[str, Account], session: str, deadline_mon
     return finish(task, ev)
 
 
-def rollback(task: Task, accounts: dict[str, Account], session: str) -> Result:
-    """Step 9, the orchestrator decided to undo the change. Abort our pending commit."""
+def rollback(task: Task, accounts: dict[str, Account], session: str, wait_s: float = 0) -> Result:
+    """Step 9, the orchestrator decided to undo the change. Abort our pending commit.
+    wait_s: how long to keep retrying while eAPI restarts (after the commit, and again after
+    the rollback). The orchestrator passes enough to cover EOS's own timer as well."""
     status, ip = task.host.data["status"], task.host.hostname
     account = accounts[account_for(status, Phase.PENDING)]
     ev = evidence(task, account, "rollback", session)
     driver = None
     try:
-        state, timer = session_state(ip, account, status, session)
+        (state, timer), waited = until_reachable(lambda: session_state(ip, account, status, session), wait_s)
+        ev["timings"]["waited for eAPI (s)"] = waited
         if timer:
             t = time.monotonic()
             driver = open_driver(ip, account, status)
@@ -156,7 +196,8 @@ def rollback(task: Task, accounts: dict[str, Account], session: str) -> Result:
     after = accounts[account_for(status, Phase.ROLLED_BACK)]
     ev["account_after"] = after.username
     try:
-        state, timer = session_state(ip, after, status, session)
+        (state, timer), waited = until_reachable(lambda: session_state(ip, after, status, session), wait_s)
+        ev["timings"]["waited for eAPI after (s)"] = waited
         ev["checks"].append(check("back", RED if timer else GREEN,
                                   f"{after.username} logs in; {session}: {state}"
                                   + (", timer still running" if timer else "")))

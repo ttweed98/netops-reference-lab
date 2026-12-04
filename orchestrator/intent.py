@@ -1,5 +1,10 @@
 """Intent the orchestrator checks and changes (design doc §4.7 steps 2 and 9, §4.2).
 
+  golden_check    Golden Config's stored intended config must equal the CI golden file
+                  (tests/expected/<router>.cfg) of the lab repo checked out here. Otherwise
+                  the stored config was rendered from older templates (found 2026-12-04:
+                  the intended job had not been rerun after sessions 8 and 9) and the run
+                  stops: rerun nautobot/setup/git_repos.py, then golden_config.py --run.
   intended_hash   SHA-256 of the intended config Golden Config stored for the router.
                   Taken before the diff and again after approval: if intent changed in
                   between, what was approved is not what would be pushed, so the run stops.
@@ -8,6 +13,7 @@
                   change on devices for this, and nothing else beyond read (§4.2).
 """
 
+import difflib
 import hashlib
 import subprocess
 from pathlib import Path
@@ -25,7 +31,7 @@ def session() -> requests.Session:
     return s
 
 
-def intended_hash(device: str) -> str:
+def intended_config(device: str) -> str:
     rows = session().get(f"{NAUTOBOT}/api/plugins/golden-config/golden-config/",
                          params={"limit": 200, "depth": 1}, timeout=30).json()["results"]
     for row in rows:
@@ -33,8 +39,26 @@ def intended_hash(device: str) -> str:
             text = row.get("intended_config") or ""
             if not text.strip():
                 raise ValueError(f"{device}: Golden Config holds no intended config")
-            return hashlib.sha256(text.encode()).hexdigest()
+            return text
     raise ValueError(f"{device}: no Golden Config record")
+
+
+def intended_hash(device: str) -> str:
+    return hashlib.sha256(intended_config(device).encode()).hexdigest()
+
+
+def golden_check(device: str) -> tuple[bool, str]:
+    """(matches, detail). Golden Config never writes the final newline, so that is ignored."""
+    golden = ROOT / "tests" / "expected" / f"{device}.cfg"
+    if not golden.exists():
+        return False, f"no golden file {golden.relative_to(ROOT)}"
+    ours = golden.read_text().rstrip("\n").splitlines()
+    stored = intended_config(device).rstrip("\n").splitlines()
+    if ours == stored:
+        return True, f"equals {golden.relative_to(ROOT)} ({len(ours)} lines)"
+    diff = [l for l in difflib.unified_diff(stored, ours, lineterm="") if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+    return False, (f"Golden Config's intended config differs from {golden.relative_to(ROOT)} in {len(diff)} line(s), "
+                   f"e.g. {diff[:3]}: rerun nautobot/setup/git_repos.py, then nautobot/setup/golden_config.py --run")
 
 
 def template_commit() -> str:

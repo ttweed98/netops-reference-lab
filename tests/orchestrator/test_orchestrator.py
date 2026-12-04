@@ -24,7 +24,9 @@ class FakeClient:
                   "load": {"status": GREEN, "session": "napalm_1", "diff": "+ip routing\n-no ip routing",
                            "summary": {"added": 1, "removed": 1, "sections": ["ip routing", "management ssh"]}},
                   "commit": {"status": GREEN, "deadline_monotonic": time.monotonic() + 300},
-                  "confirm": G, "rollback": G, "abort": G}
+                  "confirm": G, "rollback": G, "abort": G, "wait_ready": G}
+        self.rollback_wait = None
+        self.after_sha = "same"
         self.r.update(over)
 
     def _do(self, name, *a):
@@ -40,18 +42,23 @@ class FakeClient:
     def load(self, config): return self._do("load", config)
     def commit(self, s, t): return self._do("commit", s, t)
     def confirm(self, s, d): return self._do("confirm", s, d)
-    def rollback(self, s): return self._do("rollback", s)
+    def rollback(self, s, wait_s=0):
+        self.rollback_wait = wait_s
+        return self._do("rollback", s)
+    def wait_ready(self, phase, wait_s): return self._do("wait_ready")
     def abort(self, s): return self._do("abort", s)
     def refresh(self): self.calls.append("refresh"); self.status = "Active"
 
     def snapshot(self, phase=None):
         self.calls.append("snapshot")
-        return {"config": "x", "sha256": "same", "lines": 1}
+        return {"config": "x", "sha256": "same" if len([c for c in self.calls if c == "snapshot"]) == 1 else self.after_sha,
+                "lines": 1}
 
 
 class Intent:
-    def __init__(self, hashes=("h1", "h1")):
-        self.hashes, self.status = list(hashes), None
+    def __init__(self, hashes=("h1", "h1"), golden=(True, "equals tests/expected/br1-rtr-01.cfg")):
+        self.hashes, self.status, self.golden = list(hashes), None, golden
+    def golden_check(self, device): return self.golden
     def intended_hash(self, device): return self.hashes.pop(0) if len(self.hashes) > 1 else self.hashes[0]
     def template_commit(self): return "abc123"
     def set_status(self, device, name): self.status = name; return name
@@ -98,7 +105,8 @@ def capture_run_id(monkeypatch):
 def test_approved_and_verified_change_is_confirmed_and_router_goes_active(tmp_path):
     rec, client, intent, store, out = run(tmp_path)
     assert rec.data["outcome"] == "confirmed", rec.data.get("reason")
-    assert client.calls == ["precheck", "certificate", "snapshot", "load", "commit", "confirm", "refresh", "snapshot"]
+    assert client.calls == ["precheck", "certificate", "snapshot", "load", "commit", "wait_ready", "confirm",
+                            "refresh", "snapshot"]
     assert intent.status == "Active" and rec.data["approval"]["approved"]
     assert store.saved and store.saved[0]["run_id"] == rec.run_id
     assert not list(tmp_path.glob("*.lock"))   # lock released
@@ -205,3 +213,52 @@ def test_lock_is_exclusive(tmp_path):
             with lock.device_lock("br1-rtr-01", "R2", root=tmp_path):
                 pass
     assert not (tmp_path / "br1-rtr-01.lock").exists()
+
+
+def test_stale_intended_config_is_refused_before_anything_touches_the_router(tmp_path):
+    rec, client, *_ = run(tmp_path, intent=Intent(golden=(False, "differs in 52 line(s)")))
+    assert rec.data["outcome"] == "refused" and client.calls == []
+
+
+def test_eapi_not_back_after_the_commit_rolls_back(tmp_path):
+    rec, client, *_ = run(tmp_path, wait_ready={"status": GREY, "checks": []})
+    assert rec.data["outcome"] == "rolled back" and "confirm" not in client.calls and "rollback" in client.calls
+
+
+def test_rollback_is_given_time_past_eos_deadline(tmp_path):
+    rec, client, *_ = run(tmp_path, rehearse=True)   # deadline is 300 s away in the fake commit
+    assert client.rollback_wait > 300
+
+
+def test_unproven_rollback_is_reported_as_unconfirmed_never_as_rehearsed(tmp_path):
+    rec, client, *_ = run(tmp_path, rehearse=True, rollback={"status": GREY, "checks": []})
+    assert rec.data["outcome"] == "rollback unconfirmed" and rec.data["outcome_intended"] == "rehearsed"
+    assert "EOS rolls a pending commit back by itself" in rec.data["reason"]
+
+
+def test_rollback_with_a_different_running_config_is_unconfirmed(tmp_path):
+    client = FakeClient("br1-rtr-01")
+    client.after_sha = "different"
+    rec = workflow.run_change("br1-rtr-01", lambda d: client, Intent(), Store(), ok_verify, rehearse=True,
+                              read=lambda p: typed_for(rec_box, "RUNID"), write=lambda *a: None, lock_root=tmp_path)
+    assert rec.data["outcome"] == "rollback unconfirmed"
+
+
+def test_a_failed_step_does_not_make_nornir_skip_the_next_one():
+    # Rehearsal R20261204T161817Z: after a grey rollback, Nornir skipped the cleanup ("0 hosts selected")
+    from nornir.core.task import Result
+    from executor.inventory import Router, nornir_for
+    from orchestrator.executor_client import ExecutorClient
+
+    client = ExecutorClient.__new__(ExecutorClient)   # no Vault or Nautobot needed
+    client.device, client.accounts = "br1-rtr-01", {}
+    client.nr = nornir_for([Router("br1-rtr-01", "10.255.1.1", "Staged", {})])
+
+    def bad(task, accounts):
+        return Result(host=task.host, result={"status": GREY, "checks": []}, failed=True)
+
+    def good(task, accounts):
+        return Result(host=task.host, result={"status": GREEN, "checks": []})
+
+    assert client._run(bad)["status"] == GREY
+    assert client._run(good)["status"] == GREEN
