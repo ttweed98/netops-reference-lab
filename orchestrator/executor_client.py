@@ -11,6 +11,7 @@ from executor.candidate import abort_open, load_and_diff
 from executor.certificate import install_certificate
 from executor.eapi import LAB_ROOT_CA
 from executor.precheck import precheck
+from executor.reads import collect, send_log
 from executor.snapshot import running_config
 from executor.vault import sign_router_csr
 
@@ -69,3 +70,9 @@ class ExecutorClient:
 
     def wait_ready(self, phase: Phase, wait_s: float, lab_tls: bool = False) -> dict:
         return self._run(ex_commit.wait_ready, phase=phase, wait_s=wait_s, lab_tls=lab_tls)
+
+    def collect(self, phase: Phase, commands: list[str], fmt: str = "json") -> dict:
+        return self._run(collect, phase=phase, commands=commands, fmt=fmt)
+
+    def send_log(self, phase: Phase, message: str) -> dict:
+        return self._run(send_log, phase=phase, message=message)

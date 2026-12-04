@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -191,10 +191,10 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 | 2 | Intent | Re-render intended config; confirm the intent hasn't changed since render (ADELL ch. 6) |
 | 3 | Collector | Pre-checks: reachability, BGP state, AAA reachable; snapshot running config |
 | 4 | Executor | Load the postprocessed config into an EOS config session; return the diff, nothing committed `[NAF Executor: SHOULD dry-run]` |
-| 5 | Orchestration | Show the diff; risky changes (mgmt, AAA, routing policy) flagged at the top; wait for approval |
+| 5 | Orchestration | Show the diff (secrets redacted); risky changes (management, AAA and accounts, access lists, routing policy) flagged at the top; a person approves by **typing the run ID** (decided 2026-12-04: Phase 4 full replaces have no Golden Config plan); then the intent hash is checked again |
 | 6 | Executor | Commit with **commit confirm** (NAPALM supports it on EOS) `[NAF Executor: SHOULD be transactional]` |
 | 7 | Orchestration | Wait for convergence (bounded timeout) before judging (ADELL ch. 6, ch. 16) |
-| 8 | Collector | Verify three levels: config reads back as intended; operational state (BGP up, interfaces); service (TACACS+ login works, NTP synced, hosts reach gateway) |
+| 8 | Collector | Verify three levels: config reads back as intended; operational state (BGP up, interfaces); service (TACACS+ login works, NTP synced, syslog test message at both receivers, hosts reach gateway). As built in `orchestrator/verify.py`: repeated until every blocking check is green or the window closes; BGP by the expected-down rule; hosts reach gateway is **not applicable until Phase 5** (hosts get addresses from DHCP) and does not block. Phase 4 has no Collector package yet: these reads run as executor read tasks with the account for the live AAA, because a Staged router accepts only the local account |
 | 9 | Orchestration decides, Executor acts | All pass: the orchestrator tells the executor to confirm the commit. Any fail: the orchestrator decides to roll back, and the executor carries it out (let commit confirm expire, or restore the snapshot). The executor never decides on its own `[NAF Orchestration: SHOULD support rollback]` |
 | 10 | Orchestration | Write the run record (§4.10) `[NAF Orchestration: SHOULD provide traceability]` |
 
@@ -240,7 +240,7 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 
 ### 4.10 Evidence: the run record
 
-Each run writes one JSON record: run ID, requester, approver, device, intent hash, template commit, diff, pre and post snapshots, check results, outcome. Stored append-only in `netops-lab-backups` (private, because snapshots hold secrets). ADELL ch. 13: tie every record to one run ID. MNO ch. 7: in Phase 7 the run ID is exported as a `config_version` info metric, so the dashboard shows which config is live.
+Each run writes one JSON record: run ID, requester, approver, device, intent hash, template commit, diff, pre and post snapshots, check results, outcome. Stored append-only in `netops-lab-backups` (private, because snapshots hold secrets), under `runs/<year>/<month>/<run ID>.json`, committed and pushed with the operator's Git identity (decided 2026-12-04). A run refuses to start if its record can't be saved. Outcomes: `confirmed`, `rolled back`, `rehearsed`, `cancelled`, `no change`, `refused`, `failed`, and **`rollback unconfirmed`** whenever a rollback can't be proven (the reason names EOS's timer deadline). ADELL ch. 13: tie every record to one run ID. MNO ch. 7: in Phase 7 the run ID is exported as a `config_version` info metric, so the dashboard shows which config is live.
 
 ### 4.11 Verified on cEOS 4.34.0F, and still to prove
 
@@ -268,6 +268,12 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 - After the rollback, `breakglass` works again and `svc-executor` is refused: the account follows the AAA that is live (§4.8).
 - The read-only check tools (`docker exec … Cli`) keep working while TACACS+ command authorization is committed.
 - Running and startup config hashes unchanged afterwards. Two refused logins in the router's log; the bootstrap has no lockout.
+
+**Rehearsals on br1, 2026-12-04 (`python -m orchestrator push br1-rtr-01 --rehearse`: every step, a real commit of the full config, always rolled back):**
+- **EOS restarts eAPI a moment after the SSL profile changes** (after the commit, and again after a rollback): connections are refused, then `/command-api` answers HTTP 404 for a moment. The first rehearsal's rollback came at 0 s and was refused; EOS's timer rolled br1 back on schedule (hash unchanged). The executor now treats HTTP 404/502/503 as "not serving yet" and retries; step 7 waits until eAPI serves the **lab certificate, TLS verified against the lab root for the router's IP** (§4.13 step 8, closes DV-8); the cleanup waits for eAPI before reading after a rollback.
+- **Stale intended configs:** the first rehearsal pushed Golden Config's session 7 intended config (the intended job had not been rerun after sessions 8 and 9). Step 2 now refuses a run when the stored intended config differs from `tests/expected/<router>.cfg`.
+- **Nornir skips a host after a failed task by default:** the executor client runs every task with `on_failed=True`.
+- Third rehearsal fully green (R20261204T164141Z): timed commit 0.48 s; eAPI serving the lab certificate 2.0 s after the commit; rollback 0.6 s; running config identical to the snapshot; whole run about 5 s without the approval.
 
 **eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
 

@@ -68,6 +68,24 @@ def template_commit() -> str:
     return head.stdout.strip() + ("+uncommitted" if dirty else "")
 
 
+def sotagg(device: str) -> dict:
+    """The router's intent as Golden Config renders it: the SoTAgg GraphQL query."""
+    s = session()
+    dev = s.get(f"{NAUTOBOT}/api/dcim/devices/", params={"name": device}, timeout=30).json()["results"][0]
+    query = (ROOT / "graphql_queries" / "sotagg.graphql").read_text()
+    body = s.post(f"{NAUTOBOT}/api/graphql/", json={"query": query, "variables": {"device_id": dev["id"]}},
+                  timeout=60).json()
+    if body.get("errors"):
+        raise ValueError(f"{device}: SoTAgg query failed: {body['errors'][0].get('message')}")
+    return body["data"]["device"]
+
+
+def device_status(device: str) -> str:
+    s = session()
+    dev = s.get(f"{NAUTOBOT}/api/dcim/devices/", params={"name": device, "depth": 1}, timeout=30).json()["results"]
+    return dev[0]["status"]["name"] if dev else "absent"
+
+
 def set_status(device: str, status_name: str) -> str:
     s = session()
     dev = s.get(f"{NAUTOBOT}/api/dcim/devices/", params={"name": device}, timeout=30).json()["results"][0]

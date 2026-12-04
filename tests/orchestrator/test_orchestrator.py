@@ -133,12 +133,6 @@ def test_failed_verification_rolls_back(tmp_path):
     assert any(s["name"] == "back to previous config" and s["status"] == GREEN for s in rec.data["steps"])
 
 
-def test_o1_verification_stub_always_rolls_back(tmp_path):
-    from orchestrator.verify import verify
-    rec, client, *_ = run(tmp_path, verify=verify)
-    assert rec.data["outcome"] == "rolled back" and "confirm" not in client.calls
-
-
 def test_rehearsal_always_rolls_back_even_when_verification_passes(tmp_path):
     rec, client, intent, *_ = run(tmp_path, rehearse=True)
     assert rec.data["outcome"] == "rehearsed" and rec.data["mode"] == "rehearse"
