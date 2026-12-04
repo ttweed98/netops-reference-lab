@@ -93,6 +93,11 @@ def main():
             "DNS on with one server": lambda d: (d["dns"].__setitem__("enabled", True), d["dns"]["servers"].pop()),
             "TLS 1.1 allowed": lambda d: d["management"]["tls"]["versions"].append("1.1"),
             "a 1-minute lockout": lambda d: d["login"].__setitem__("lockout_minutes", 1),
+            "an SSH MAC using SHA-1": lambda d: d["login"]["ssh"]["macs"].append("hmac-sha1"),
+            "SHA-1 SSH key exchange": lambda d: d["login"]["ssh"]["key_exchange"].append("diffie-hellman-group14-sha1"),
+            "SSH without FIPS restrictions": lambda d: d["login"]["ssh"].__setitem__("fips_restrictions", False),
+            "an 8-character password minimum": lambda d: d["management"]["security"].__setitem__("password_min_length", 8),
+            "one syslog server instead of two": lambda d: d["logging"]["servers"].pop(),
         },
         ("lab-bgp.yml", "lab-bgp"): {
             "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),

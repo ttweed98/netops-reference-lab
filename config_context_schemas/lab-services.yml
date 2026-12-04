@@ -8,7 +8,7 @@ data_schema:
   $schema: "http://json-schema.org/draft-07/schema#"
   type: object
   additionalProperties: false
-  required: [management, aaa, ntp, dns, login]
+  required: [management, aaa, ntp, logging, dns, login, layer2]
   definitions:
     ipv4:
       type: string
@@ -30,7 +30,7 @@ data_schema:
     management:
       type: object
       additionalProperties: false
-      required: [vrf, default_gateway, allowed_sources, lldp, tls]
+      required: [vrf, default_gateway, allowed_sources, lldp, tls, security]
       properties:
         vrf: {type: string, pattern: "^[A-Z][A-Z0-9_-]*$"}
         default_gateway: {$ref: "#/definitions/ipv4"}
@@ -55,6 +55,13 @@ data_schema:
               uniqueItems: true
             certificate: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.crt$"}
             key: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.key$"}
+        security:
+          type: object
+          additionalProperties: false
+          required: [password_min_length, entropy_source]
+          properties:
+            password_min_length: {type: integer, minimum: 15, maximum: 64}   # DISA ARST-ND-000380
+            entropy_source: {enum: [haveged, hardware]}                      # DISA ARST-ND-000470
     aaa:
       type: object
       additionalProperties: false
@@ -85,6 +92,15 @@ data_schema:
         key_id: {type: integer, minimum: 1, maximum: 65535}
         key_algorithm: {enum: [sha1]}
         secrets_group: {$ref: "#/definitions/secrets_group"}
+    logging:
+      type: object
+      additionalProperties: false
+      required: [servers, buffer_size, buffer_severity, timestamp]
+      properties:
+        servers: {$ref: "#/definitions/two_servers"}     # NSA §6: two remote syslog servers
+        buffer_size: {type: integer, minimum: 1000, maximum: 1000000}
+        buffer_severity: {enum: [emergencies, alerts, critical, errors, warnings, notifications, informational, debugging]}
+        timestamp: {enum: [traditional, high-resolution]}
     dns:
       type: object
       additionalProperties: false
@@ -102,9 +118,43 @@ data_schema:
     login:
       type: object
       additionalProperties: false
-      required: [exec_timeout_minutes, max_failed_attempts, lockout_minutes, banner]
+      required: [exec_timeout_minutes, max_failed_attempts, lockout_minutes, ssh, banner]
       properties:
         exec_timeout_minutes: {type: integer, minimum: 1, maximum: 5}   # standard F: <= 5 min
         max_failed_attempts: {type: integer, minimum: 1, maximum: 3}    # standard F: <= 3
         lockout_minutes: {type: integer, minimum: 15, maximum: 1440}   # AC-7: a lockout too short to slow guessing is refused
+        ssh:
+          type: object
+          additionalProperties: false
+          required: [connection_limit, fips_restrictions, key_exchange, macs, hostkeys]
+          properties:
+            connection_limit: {type: integer, minimum: 1, maximum: 10}   # DISA ARST-ND-000010
+            fips_restrictions: {const: true}                              # DISA ARST-ND-000470
+            key_exchange:
+              # FIPS-approved only: no SHA-1 group exchange, no curve25519 (disabled in FIPS mode)
+              type: array
+              items: {enum: [ecdh-sha2-nistp521, ecdh-sha2-nistp384, ecdh-sha2-nistp256]}
+              minItems: 1
+              uniqueItems: true
+            macs:
+              # DISA ARST-ND-000690: FIPS-validated HMAC, SHA-2 only
+              type: array
+              items: {enum: [hmac-sha2-512-etm@openssh.com, hmac-sha2-256-etm@openssh.com, hmac-sha2-512, hmac-sha2-256]}
+              minItems: 1
+              uniqueItems: true
+            hostkeys:
+              type: array
+              items: {enum: [ecdsa-nistp521, ecdsa-nistp384, ecdsa-nistp256, rsa]}
+              minItems: 1
+              uniqueItems: true
         banner: {type: string, minLength: 1}
+    layer2:
+      type: object
+      additionalProperties: false
+      required: [edge_peer_roles]
+      properties:
+        edge_peer_roles:
+          type: array
+          items: {type: string, pattern: "^[a-z][a-z0-9-]*$"}
+          minItems: 1
+          uniqueItems: true

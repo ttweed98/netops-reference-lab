@@ -34,7 +34,7 @@ query ($device_id: ID!) {
       parent_interface { name }
       connected_interface {
         name
-        device { name }
+        device { name role { name } }
         ip_addresses { host }
       }
     }
