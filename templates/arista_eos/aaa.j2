@@ -6,6 +6,8 @@
     - One local account of last resort (DISA NDM STIG CISC-ND-000490). containerlab's
       built-in admin is removed.
     - Lockout after failed logins (NIST SP 800-53 AC-7; standard F).
+    - Every login logged, success and failure; exec, system and command accounting
+      to TACACS+ and to syslog (DISA ARST-ND-000150, docs/04-stig-audit.md).
     Values come from config context lab-services; secrets are Vault references. -#}
 {% from 'templates/arista_eos/_secrets.j2' import secret %}
 {% set _cc = config_context.aaa %}
@@ -38,11 +40,14 @@ aaa group server tacacs+ {{ _group }}
 {% endfor %}
 !
 aaa authentication login default group {{ _group }} local
+aaa authentication policy on-success log
+aaa authentication policy on-failure log
 aaa authentication policy lockout failure {{ config_context.login.max_failed_attempts }} duration {{ config_context.login.lockout_minutes * 60 }}
 aaa authorization exec default group {{ _group }} local
 aaa authorization commands all default group {{ _group }} local
-aaa accounting exec default start-stop group {{ _group }}
-aaa accounting commands all default start-stop group {{ _group }}
+aaa accounting exec default start-stop group {{ _group }} logging
+aaa accounting system default start-stop group {{ _group }} logging
+aaa accounting commands all default start-stop group {{ _group }} logging
 !
 {% endmacro %}
 

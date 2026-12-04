@@ -291,11 +291,45 @@
         "10.255.100.62"
       ]
     },
+    "layer2": {
+      "edge_peer_roles": [
+        "host",
+        "server"
+      ]
+    },
+    "logging": {
+      "buffer_severity": "informational",
+      "buffer_size": 32000,
+      "servers": [
+        "10.255.100.71",
+        "10.255.100.72"
+      ],
+      "timestamp": "high-resolution"
+    },
     "login": {
       "banner": "AUTHORIZED USE ONLY\nThis device is part of the NetOps Reference Lab. All access and activity\nare logged and monitored. Disconnect now if you are not authorized.\n",
       "exec_timeout_minutes": 5,
       "lockout_minutes": 15,
-      "max_failed_attempts": 3
+      "max_failed_attempts": 3,
+      "ssh": {
+        "connection_limit": 5,
+        "fips_restrictions": true,
+        "hostkeys": [
+          "ecdsa-nistp521",
+          "rsa"
+        ],
+        "key_exchange": [
+          "ecdh-sha2-nistp521",
+          "ecdh-sha2-nistp384",
+          "ecdh-sha2-nistp256"
+        ],
+        "macs": [
+          "hmac-sha2-512-etm@openssh.com",
+          "hmac-sha2-256-etm@openssh.com",
+          "hmac-sha2-512",
+          "hmac-sha2-256"
+        ]
+      }
     },
     "management": {
       "allowed_sources": [
@@ -304,6 +338,10 @@
       ],
       "default_gateway": "10.255.255.254",
       "lldp": false,
+      "security": {
+        "entropy_source": "haveged",
+        "password_min_length": 15
+      },
       "tls": {
         "certificate": "mgmt.crt",
         "key": "mgmt.key",
@@ -330,7 +368,10 @@
     {
       "connected_interface": {
         "device": {
-          "name": "br1-rtr-01"
+          "name": "br1-rtr-01",
+          "role": {
+            "name": "branch-router"
+          }
         },
         "ip_addresses": [
           {
@@ -363,7 +404,10 @@
     {
       "connected_interface": {
         "device": {
-          "name": "br2-rtr-01"
+          "name": "br2-rtr-01",
+          "role": {
+            "name": "branch-router"
+          }
         },
         "ip_addresses": [
           {
@@ -396,7 +440,10 @@
     {
       "connected_interface": {
         "device": {
-          "name": "br3-rtr-01"
+          "name": "br3-rtr-01",
+          "role": {
+            "name": "branch-router"
+          }
         },
         "ip_addresses": [
           {
@@ -429,7 +476,10 @@
     {
       "connected_interface": {
         "device": {
-          "name": "br4-rtr-01"
+          "name": "br4-rtr-01",
+          "role": {
+            "name": "branch-router"
+          }
         },
         "ip_addresses": [
           {
@@ -479,7 +529,10 @@
     {
       "connected_interface": {
         "device": {
-          "name": "dc-core-01"
+          "name": "dc-core-01",
+          "role": {
+            "name": "dc-core"
+          }
         },
         "ip_addresses": [
           {

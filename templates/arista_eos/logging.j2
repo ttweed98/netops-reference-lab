@@ -1,0 +1,23 @@
+{#- Logging: NSA Network Infrastructure Security Guidance §6 (two remote syslog
+    servers) and the DISA Arista EOS NDM STIG (docs/04-stig-audit.md):
+    - ARST-ND-000790: capture auditable events locally (buffer at informational).
+    - ARST-ND-000850: send log data to a central log server. Two receivers on
+      netops-mgmt, reached in VRF MGMT from Management0.
+    - High-resolution timestamps, so events line up across devices in Phase 7.
+    "logging trap informational" is the EOS default, so no line is rendered for it.
+    Values come from config context lab-services. -#}
+{% set _lg = config_context.logging %}
+{% set _vrf = config_context.management.vrf %}
+{% set _mgmt_if = (interfaces | selectattr("mgmt_only") | first).name %}
+
+{% macro global() %}
+logging buffered {{ _lg.buffer_size }} {{ _lg.buffer_severity }}
+{% for s in _lg.servers %}
+logging vrf {{ _vrf }} host {{ s }}
+{% endfor %}
+{% if _lg.timestamp != "traditional" %}
+logging format timestamp {{ _lg.timestamp }}
+{% endif %}
+logging vrf {{ _vrf }} source-interface {{ _mgmt_if }}
+!
+{% endmacro %}

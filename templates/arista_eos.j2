@@ -20,6 +20,7 @@
 {% import 'templates/arista_eos/aaa.j2' as aaa with context %}
 {% import 'templates/arista_eos/mgmt.j2' as mgmt with context %}
 {% import 'templates/arista_eos/login.j2' as login with context %}
+{% import 'templates/arista_eos/logging.j2' as logging with context %}
 {% import 'templates/arista_eos/dns.j2' as dns with context %}
 {% import 'templates/arista_eos/ntp.j2' as ntp with context %}
 {% import 'templates/arista_eos/interfaces.j2' as ports with context %}
@@ -28,6 +29,8 @@
 {{ aaa.accounts() -}}
 {{ mgmt.eapi() -}}
 {{ base.platform() -}}
+{{ logging.global() -}}
+{{ base.host_name() -}}
 {{ dns.client() -}}
 !
 {{ base.spanning_tree() -}}

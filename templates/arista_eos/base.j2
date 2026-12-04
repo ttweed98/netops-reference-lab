@@ -14,6 +14,9 @@ transceiver qsfp default-mode 4x10G
 !
 service routing protocols model multi-agent
 !
+{% endmacro %}
+
+{% macro host_name() %}
 hostname {{ hostname }}
 {% endmacro %}
 

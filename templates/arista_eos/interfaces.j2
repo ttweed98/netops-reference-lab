@@ -7,11 +7,15 @@
       the EOS default, so only the VLAN is rendered.
     - Routed links: "no switchport" plus the /31 (RFC 3021).
     - Management0: VRF MGMT and its address; LLDP off when config context says so.
+    - Host edge ports (a switch port cabled to a device whose role is in
+      layer2.edge_peer_roles): portfast, BPDU guard and root guard (DISA ARST-L2-000050).
+      v1 has no layer 2 between network devices, so no other port gets them.
     BFD timers are 300/300/3, the EOS default, so no interface BFD line is rendered
     (docs/03-bgp-design.md §5). Line order inside each interface follows EOS
     (tests/ceos/canonical_order.sh). Interfaces come in Nautobot's natural order,
     which matches EOS (Ethernet1..N, Loopback, Management, Vlan by number). -#}
 {% set _lldp = config_context.management.lldp %}
+{% set _edge_roles = config_context.layer2.edge_peer_roles %}
 
 {% macro vlans() %}
 {% set ns = namespace(vids=[]) %}
@@ -54,6 +58,11 @@ interface {{ i.name }}
    switchport access vlan {{ i.untagged_vlan.vid }}
 {% elif i.name.startswith("Ethernet") %}
    no switchport
+{% endif %}
+{% if i.mode and i.connected_interface and i.connected_interface.device.role.name in _edge_roles %}
+   spanning-tree portfast edge
+   spanning-tree bpduguard enable
+   spanning-tree guard root
 {% endif %}
 {% if i.vrf %}
    vrf {{ i.vrf.name }}

@@ -6,7 +6,11 @@
       only is the EOS default, so no line is rendered for it. SNMP is off by default on
       cEOS (the syntax check showed "no snmp-server" leaves no line), so nothing is
       rendered for SNMP either.
+    - SSH crypto limited to FIPS-approved key exchange, SHA-2 MACs and FIPS mode, at most
+      5 sessions (DISA ARST-ND-000010, -000470, -000690, -000700). EOS 4.34's default
+      ciphers are already AES-GCM/AES-CTR only, so no cipher line is rendered.
     The failed-login lockout lives with AAA (aaa.j2). -#}
+{% set _ssh = config_context.login.ssh %}
 {% set _l = config_context.login %}
 {% set _vrf = config_context.management.vrf %}
 
@@ -27,6 +31,13 @@ management console
 management ssh
    ip access-group MGMT-ACCESS vrf {{ _vrf }} in
    idle-timeout {{ _l.exec_timeout_minutes }}
+   key-exchange {{ _ssh.key_exchange | join(" ") }}
+   mac {{ _ssh.macs | join(" ") }}
+   hostkey server {{ _ssh.hostkeys | join(" ") }}
+   connection limit {{ _ssh.connection_limit }}
+{% if _ssh.fips_restrictions %}
+   fips restrictions
+{% endif %}
    shutdown
    !
    vrf {{ _vrf }}
