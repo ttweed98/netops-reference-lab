@@ -12,6 +12,8 @@ Modules:
     precheck   read-only pre-check before any change (§4.7 step 3)
     certificate  router certificate install (§4.13)
     candidate  load the intended config into a config session and diff it (§4.7 step 4)
+    commit     timed commit, confirm, rollback (§4.7 steps 6 and 9). No command line:
+               only the orchestrator calls these, after approval and verification
 
 Run from the repo's top folder (see executor/__main__.py):
     uv run python -m executor precheck [router ...]
