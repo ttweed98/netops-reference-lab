@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -217,7 +217,16 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 - **Bootstrap config (built 2026-12-04).** `topology/ceos-bootstrap.cfg` (committed, no secrets) is containerlab's own cEOS default with `admin` replaced by the local account `breakglass`, plus `aaa authorization exec default local`, VRF MGMT, Management0, the MGMT default route, eAPI and SSH. Without `aaa authorization exec`, EOS starts every session unprivileged, eAPI included, even for a privilege-15 account. `topology/bootstrap.py render` reads the password from Vault (executor AppRole), hashes it and writes the git-ignored `topology/startup/ceos-bootstrap.cfg` (mode 600); `check` loads it into an aborted session per router; `verify --set-staged` logs in as `breakglass` over eAPI at privilege 15 with no `enable` and sets the routers to **Staged**. Every router, br5 included, boots from the one file.
 - **Runbook.** A fresh build runs `bootstrap.py render` before `containerlab deploy`. `containerlab redeploy` without `--cleanup` keeps each router's saved config. `deploy --reconfigure` resets every router to the bootstrap, so `verify --set-staged` runs after it.
 - **Routers stay Staged until their first push is verified**, then move to Active. Before that push the router presents EOS's self-signed certificate, so the bootstrap eAPI session cannot verify TLS; this is allowed for Staged routers only (DV-8, `docs/04`) and closes when §4.13 installs the lab certificate.
-- **Credential selection by Nautobot device status:** *Planned* or *Staged* → local account; *Active* → `svc-executor`. No try-then-fallback, because failed logins count toward the three-attempt limit (standard F).
+- **Credential selection: the account follows the AAA that is live on the router.** The first push commits the AAA block, after which EOS asks TACACS+ first and tries the local account only when no TACACS+ server answers; `breakglass` is not a TACACS+ account, and eAPI authenticates every request. So:
+
+| Router state | Account |
+|---|---|
+| *Planned* or *Staged*, before the timed commit (pre-checks, load, diff, timed commit) | Local account (`breakglass`) |
+| From the timed commit until the confirm (verification, confirm) | `svc-executor` |
+| After a rollback (session aborted, or the timer ran out) | Local account again |
+| After the confirm, and every later run on an *Active* router | `svc-executor` |
+
+  Proven on br1, 2026-12-04 (`tests/ceos/tacacs_switch_check.py`, §4.11). The orchestrator switches at these fixed steps; there is no try-then-fallback, because failed logins count toward the three-attempt limit (standard F).
 
 ### 4.9 Safety layers
 
@@ -246,13 +255,21 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 **Rules the executor follows, from that run and NAPALM's source:**
 - **Never `close()` a driver while its commit is pending:** NAPALM's EOS `close()` runs `discard_config()`, which aborts the session and so rolls the change back. To hand over to a new connection, record the session name, clear it on the old driver, then close; the new driver sets the name and confirms.
 - **Keep the confirm deadline on the executor's own clock.** NAPALM reports whether a commit is pending correctly, but its "seconds left" is wrong on EOS 4.32 and later (it subtracts uptime from an absolute expiry time).
+- **Log in with the account that matches the live AAA** (§4.8): `breakglass` up to the timed commit, `svc-executor` from the commit to the confirm, `breakglass` again after a rollback.
 - **`rollback()` has two meanings:** with a commit pending it aborts that session; with none pending it runs `configure replace flash:rollback-0` (the startup config saved just before the last timed commit). The executor calls it only while its own commit is pending; after a confirm, a rollback is a new change.
 - **Startup config is saved only at the confirm** (`write memory`), so a router that reboots mid-change comes back on the old config.
+
+**The account switch at the commit, proven live on br1, 2026-12-04 (`tests/ceos/tacacs_switch_check.py`):** br1's own AAA lines (TACACS+ key, hosts, server group, login, exec and command authorization), taken from Golden Config's postprocessed config, committed as `breakglass` with a 180 s timer:
+- `breakglass` over eAPI is refused (HTTP 401) as soon as the commit lands, so the confirm can't come from it.
+- `svc-executor` over eAPI runs at privilege 15 with no `enable`, under TACACS+ exec and command authorization.
+- `svc-executor` through NAPALM finds the pending commit by its recorded name and rolls it back (0.48 s). A rollback runs the same kind of commands as a confirm (`configure session <name> …`, then `write memory`).
+- After the rollback, `breakglass` works again and `svc-executor` is refused: the account follows the AAA that is live (§4.8).
+- The read-only check tools (`docker exec … Cli`) keep working while TACACS+ command authorization is committed.
+- Running and startup config hashes unchanged afterwards. Two refused logins in the router's log; the bootstrap has no lockout.
 
 **eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
 
 **To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
-- eAPI under TACACS+ command authorization with no `enable` (after the first push)
 - The push that moves eAPI to `LAB-MGMT` mid-commit: confirming from a new connection is proven (above); that the new connection verifies the new certificate is proven at br1's first push, under commit confirm
 - Live syslog over TLS to both receivers (`docs/05` §7 tests 3 and 5; DV-9 if TLS won't hold)
 - TCP-AO on one BGP session (`docs/03` D7)
