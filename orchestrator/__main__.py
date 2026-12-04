@@ -3,7 +3,7 @@
     uv run python -m orchestrator push <router> [--rehearse] [--timer SECONDS]
 
     --rehearse   every step, real commit, then always roll back
-    --timer      commit-confirm timer; default 300 s, provisional until br1 is measured
+    --timer      commit-confirm timer; default 120 s, set from br1's measured runs
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).

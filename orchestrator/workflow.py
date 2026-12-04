@@ -27,7 +27,7 @@ from orchestrator import approval
 from orchestrator.lock import Locked, device_lock
 from orchestrator.runrecord import RunRecord
 
-TIMER_S = 300   # provisional 5-minute commit-confirm timer for br1's first push (design doc §4.7)
+TIMER_S = 120   # commit-confirm timer from br1's measured runs (commit to verified ~11 s; design doc §4.7)
 
 
 class Stop(Exception):

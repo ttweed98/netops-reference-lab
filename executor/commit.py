@@ -31,7 +31,8 @@ from executor.accounts import Account, Phase, account_for
 from executor.candidate import open_driver
 from executor.precheck import GREEN, GREY, RED, check, overall
 
-CONFIRM_MARGIN = 15  # seconds; no confirm is started this close to the deadline (provisional, §4.7)
+CONFIRM_MARGIN = 15  # seconds; no confirm is started this close to the deadline (kept after br1's
+                     # measured runs: confirm 0.2 s, eAPI back 2.0 s after the commit; §4.7)
 POLL_S = 2.0         # seconds between attempts while eAPI restarts
 
 # EOS restarts its eAPI server when the SSL profile changes, and the first push moves eAPI
