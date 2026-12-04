@@ -45,7 +45,9 @@ class FakeClient:
     def rollback(self, s, wait_s=0):
         self.rollback_wait = wait_s
         return self._do("rollback", s)
-    def wait_ready(self, phase, wait_s): return self._do("wait_ready")
+    def wait_ready(self, phase, wait_s, lab_tls=False):
+        self.waits = getattr(self, "waits", []) + [(phase.value, lab_tls)]
+        return self._do("wait_ready")
     def abort(self, s): return self._do("abort", s)
     def refresh(self): self.calls.append("refresh"); self.status = "Active"
 
@@ -158,7 +160,7 @@ def test_failed_confirm_rolls_back(tmp_path):
 
 def test_failed_commit_is_cleaned_up(tmp_path):
     rec, client, *_ = run(tmp_path, commit={"status": RED, "checks": []})
-    assert rec.data["outcome"] == "failed" and client.calls[-3:] == ["rollback", "abort", "snapshot"]
+    assert rec.data["outcome"] == "failed" and client.calls[-4:] == ["rollback", "wait_ready", "abort", "snapshot"]
 
 
 def test_red_precheck_touches_nothing(tmp_path):
@@ -262,3 +264,10 @@ def test_a_failed_step_does_not_make_nornir_skip_the_next_one():
 
     assert client._run(bad)["status"] == GREY
     assert client._run(good)["status"] == GREEN
+
+
+def test_after_the_commit_wait_for_the_lab_certificate_and_after_a_rollback_wait_again(tmp_path):
+    rec, client, *_ = run(tmp_path, rehearse=True)
+    assert client.waits == [("pending", True), ("rolled-back", False)]
+    names = [s["name"] for s in rec.data["steps"]]
+    assert names.index("eAPI ready after rollback") < names.index("abort open session")

@@ -35,7 +35,8 @@ class EOS:
         self.sessions[self.timer] = "completed"
         self.timer, self.aaa = None, self.before
 
-    def eapi(self, ip, account, commands, status, fmt="json"):
+    def eapi(self, ip, account, commands, status, fmt="json", verify=None):
+        self.verify_seen = verify
         self.login(account.username)
         if commands == ["show version"]:
             return [{"version": "4.34.0F"}]
@@ -220,3 +221,27 @@ def test_wait_ready_red_when_the_live_aaa_is_not_the_expected_one(eos):
     from executor.accounts import Phase
     ev = run(commit.wait_ready, phase=Phase.PENDING, wait_s=5)   # nothing committed: still local AAA
     assert ev["status"] == "red"
+
+
+def test_http_404_while_eapi_restarts_is_retried(eos, monkeypatch):
+    # Rehearsal R20261204T163403Z: right after the rollback eAPI answered HTTP 404 for a moment
+    run(commit.commit_timed, session=S, revert_in=300)
+    monkeypatch.setattr(commit, "POLL_S", 0)
+    real, n = eos.eapi, {"left": 2}
+
+    def restarting(*a, **k):
+        if a[2] == ["show configuration sessions detail"] and k.get("verify") is None and n["left"] and eos.aaa == "local":
+            n["left"] -= 1
+            raise eapi.EapiUnreachable("eAPI not serving yet (HTTP 404)")
+        return real(*a, **k)
+    monkeypatch.setattr(eapi, "run", restarting)
+    ev = run(commit.rollback, session=S, wait_s=30)
+    assert states(ev) == {"rolled back": "green", "back": "green"} and n["left"] == 0
+
+
+def test_wait_ready_with_lab_tls_checks_against_the_lab_root(eos):
+    from executor.accounts import Phase
+    run(commit.commit_timed, session=S, revert_in=300)
+    ev = run(commit.wait_ready, phase=Phase.PENDING, wait_s=5, lab_tls=True)
+    assert ev["status"] == "green" and eos.verify_seen == str(eapi.LAB_ROOT_CA)
+    assert "TLS verified against the lab root" in ev["checks"][0]["detail"]

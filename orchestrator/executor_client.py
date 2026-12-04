@@ -67,5 +67,5 @@ class ExecutorClient:
     def rollback(self, session: str, wait_s: float = 0) -> dict:
         return self._run(ex_commit.rollback, session=session, wait_s=wait_s)
 
-    def wait_ready(self, phase: Phase, wait_s: float) -> dict:
-        return self._run(ex_commit.wait_ready, phase=phase, wait_s=wait_s)
+    def wait_ready(self, phase: Phase, wait_s: float, lab_tls: bool = False) -> dict:
+        return self._run(ex_commit.wait_ready, phase=phase, wait_s=wait_s, lab_tls=lab_tls)

@@ -102,3 +102,21 @@ def test_failed_result_unless_green(monkeypatch):
 @pytest.mark.parametrize("status, expected", [("Staged", False), ("Planned", False), ("Active", str(eapi.LAB_ROOT_CA))])
 def test_tls_verified_except_before_the_first_push(status, expected):
     assert eapi.tls_verify(status) == expected  # DV-8
+
+
+@pytest.mark.parametrize("code", [404, 502, 503])
+def test_eapi_restarting_is_unreachable_not_an_error(monkeypatch, code):
+    class R:
+        status_code = code
+    monkeypatch.setattr(eapi.requests, "post", lambda *a, **k: R())
+    with pytest.raises(eapi.EapiUnreachable):
+        eapi.run("10.255.1.1", ACCOUNTS[LOCAL], ["show version"], "Staged")
+
+
+def test_other_http_errors_stay_errors(monkeypatch):
+    class R:
+        status_code = 500
+    monkeypatch.setattr(eapi.requests, "post", lambda *a, **k: R())
+    with pytest.raises(eapi.EapiError) as e:
+        eapi.run("10.255.1.1", ACCOUNTS[LOCAL], ["show version"], "Staged")
+    assert not isinstance(e.value, eapi.EapiUnreachable)

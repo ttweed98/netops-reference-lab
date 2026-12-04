@@ -124,9 +124,10 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
     deadline = state["deadline"] = c["deadline_monotonic"]
     state["deadline_utc"] = c.get("deadline_utc")
 
-    # 7. eAPI restarts when its SSL profile changes: wait until it answers the account for
-    # the AAA that is now live (svc-executor), leaving time to confirm
-    w = client.wait_ready(Phase.PENDING, max(0.0, deadline - time.monotonic() - 2 * CONFIRM_MARGIN))
+    # 7. eAPI restarts when its SSL profile changes, a moment after the commit. Wait until it
+    # serves the lab certificate (TLS verified against the lab root: §4.13 step 8, closes DV-8)
+    # and accepts the account for the AAA now live (svc-executor), leaving time to confirm.
+    w = client.wait_ready(Phase.PENDING, max(0.0, deadline - time.monotonic() - 2 * CONFIRM_MARGIN), lab_tls=True)
     rec.step(7, "eAPI ready", w["status"], evidence=w)
     if w["status"] != GREEN:
         raise Stop("rolled back", "eAPI did not answer svc-executor after the commit")
@@ -164,6 +165,9 @@ def _clean_up(rec, state):
         left = (state["deadline"] - time.monotonic()) if state["deadline"] else 0
         rb = _safe(client.rollback, session, max(30.0, left + 60))
         rec.step(9, "rollback", rb.get("status", GREY), evidence=rb)
+    if state["committed"]:   # eAPI restarts again after a rollback: wait before reading anything
+        rd = _safe(client.wait_ready, Phase.ROLLED_BACK, 120.0)
+        rec.step(9, "eAPI ready after rollback", rd.get("status", GREY), evidence=rd)
     ab = _safe(client.abort, session)          # an uncommitted session left open, if any
     rec.step(9 if state["committed"] else 5, "abort open session", ab.get("status", GREY), evidence=ab)
     if state["committed"]:

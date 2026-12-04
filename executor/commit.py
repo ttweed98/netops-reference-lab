@@ -53,15 +53,23 @@ def until_reachable(fn, wait_s: float):
             time.sleep(POLL_S)
 
 
-def wait_ready(task: Task, accounts: dict[str, Account], phase: Phase, wait_s: float) -> Result:
-    """Step 7 begins here: wait until eAPI answers and accepts the account for this phase."""
+def wait_ready(task: Task, accounts: dict[str, Account], phase: Phase, wait_s: float,
+               lab_tls: bool = False) -> Result:
+    """Wait until eAPI answers and accepts the account for this phase.
+
+    lab_tls=True also requires the TLS session to verify against the lab root, for this
+    router's management IP: eAPI is then serving the lab certificate on LAB-MGMT, so its
+    restart after the commit is finished. That is design doc §4.13 step 8, which closes
+    DV-8 for the router. A TLS failure counts as "not ready yet" and is retried."""
     status, ip = task.host.data["status"], task.host.hostname
     account = accounts[account_for(status, phase)]
     ev = {"device": task.host.name, "account": account.username, "step": "wait for eAPI",
-          "phase": phase.value, "checks": []}
+          "phase": phase.value, "lab_tls": lab_tls, "checks": []}
+    verify = str(eapi.LAB_ROOT_CA) if lab_tls else None
     try:
-        _, waited = until_reachable(lambda: eapi.run(ip, account, ["show version"], status), wait_s)
-        ev["checks"].append(check("ready", GREEN, f"eAPI answers {account.username} after {waited} s"))
+        _, waited = until_reachable(lambda: eapi.run(ip, account, ["show version"], status, verify=verify), wait_s)
+        ev["checks"].append(check("ready", GREEN, f"eAPI answers {account.username} after {waited} s"
+                                  + (f"; TLS verified against the lab root for {ip}" if lab_tls else "")))
     except eapi.EapiUnreachable as err:
         ev["checks"].append(check("ready", GREY, f"no answer within {wait_s:.0f} s: {err}"))
     except eapi.EapiAuthError as err:
