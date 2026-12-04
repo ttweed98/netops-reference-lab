@@ -11,7 +11,9 @@ Modules:
     eapi       a small eAPI client (NAPALM is used for configuration changes)
     precheck   read-only pre-check before any change (§4.7 step 3)
     certificate  router certificate install (§4.13)
-    candidate  load the intended config into a config session and diff it (§4.7 step 4)
+    candidate  load the intended config into a config session and diff it (§4.7 step 4);
+               abort a session left open when approval is refused
+    snapshot   running-config snapshot before and after a change (§4.7 step 3)
     commit     timed commit, confirm, rollback (§4.7 steps 6 and 9). No command line:
                only the orchestrator calls these, after approval and verification
 

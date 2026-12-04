@@ -1,0 +1,164 @@
+"""The ten-step change workflow for one router (design doc §4.7). The orchestrator decides;
+the executor acts.
+
+  1  run ID; lock the router                 6  timed commit (executor)
+  2  intent hash and template commit          7  convergence wait  } verify.py
+  3  pre-check, certificate, snapshot          8  verify            }
+  4  load the full replace, diff (executor)   9  confirm, or roll back (orchestrator decides)
+  5  show the diff; approval by run ID;       10 run record, committed and pushed
+     intent hash checked again
+
+Safety:
+  - anything wrong before step 6 stops the run with nothing committed (an open session
+    is aborted);
+  - from step 6 on, anything wrong ends in a rollback, including an unexpected error in
+    this code; if this process dies, EOS rolls the change back when the timer runs out;
+  - rehearse=True runs every step and always rolls back (used before O2 exists, and to
+    practise a push);
+  - the record is saved whatever happens; the run refuses to start if it can't be saved.
+"""
+
+from executor.accounts import Phase
+from executor.precheck import GREEN, GREY, RED
+from orchestrator import approval
+from orchestrator.lock import Locked, device_lock
+from orchestrator.runrecord import RunRecord
+
+TIMER_S = 300   # provisional 5-minute commit-confirm timer for br1's first push (design doc §4.7)
+
+
+class Stop(Exception):
+    def __init__(self, outcome: str, reason: str):
+        super().__init__(reason)
+        self.outcome, self.reason = outcome, reason
+
+
+def run_change(device: str, client_factory, intent, store, verify, rehearse: bool = False,
+               timer: int = TIMER_S, read=input, write=print, lock_root=None) -> RunRecord:
+    rec = RunRecord(device, "rehearse" if rehearse else "push")
+    write(f"Run {rec.run_id} ({rec.data['mode']}) on {device}")
+    problem = store.ready()
+    if problem:
+        rec.finish("refused", f"run records can't be saved: {problem}")
+        write(f"REFUSED: {rec.data['reason']}")
+        return rec
+
+    state = {"session": None, "committed": False, "client": None}
+    lock_kw = {"root": lock_root} if lock_root else {}
+    try:
+        with device_lock(device, rec.run_id, **lock_kw):
+            try:
+                _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write)
+            except Stop as stop:
+                rec.finish(stop.outcome, stop.reason)
+            except Exception as err:   # a bug or an outage in our own code: never leave a commit behind
+                rec.finish("failed", f"{type(err).__name__}: {err}")
+            finally:
+                _clean_up(rec, state)  # still holding the lock
+    except Locked as err:
+        rec.finish("refused", str(err))
+    saved = store.save(rec)
+    rec.data["saved"] = saved
+    write(f"Outcome: {rec.data['outcome']} ({rec.data.get('reason', '')})")
+    write(f"Run record: {saved.get('file')} pushed={saved.get('pushed')} {saved.get('error', '')}")
+    return rec
+
+
+def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write):
+    rec.step(1, "run ID and lock", GREEN, rec.run_id)
+    client = state["client"] = client_factory(device)
+    rec.set(nautobot_status_before=client.status)
+
+    # 2. intent
+    h1 = intent.intended_hash(device)
+    rec.set(intent_hash=h1, template_commit=intent.template_commit(), timer_s=timer)
+    rec.step(2, "intent", GREEN, f"intended config sha256 {h1[:16]}")
+
+    # 3. pre-checks, certificate, snapshot
+    pre = client.precheck()
+    rec.step(3, "pre-check", pre["status"], evidence=pre)
+    if pre["status"] != GREEN:
+        raise Stop("refused", "pre-check not green")
+    cert = client.certificate()
+    rec.step(3, "certificate", cert["status"], evidence=cert)
+    if cert["status"] != GREEN:
+        raise Stop("refused", "router certificate not in place (design doc §4.13)")
+    snap = client.snapshot()
+    rec.set(snapshot_before=snap)
+    rec.step(3, "snapshot", GREEN, f"{snap['lines']} lines, sha256 {snap['sha256'][:16]}")
+
+    # 4. load and diff, session kept open
+    loaded = client.load(client.postprocessed_config())
+    rec.step(4, "load and diff", loaded["status"], evidence={k: v for k, v in loaded.items() if k != "diff"})
+    rec.set(diff=loaded.get("diff", ""), diff_summary=loaded.get("summary"))
+    if loaded["status"] != GREEN or not loaded.get("session"):
+        raise Stop("refused", "candidate did not load cleanly")
+    session = state["session"] = loaded["session"]
+    if not loaded.get("diff"):
+        raise Stop("no change", "the running config already matches intent")
+
+    # 5. approval, then intent re-checked
+    approval.present(rec.run_id, device, loaded["summary"], loaded["diff"], write)
+    decision = approval.ask(rec.run_id, read)
+    rec.set(approval=decision)
+    rec.step(5, "approval", GREEN if decision["approved"] else RED, f"by {decision['approver']}")
+    if not decision["approved"]:
+        raise Stop("cancelled", "not approved")
+    if intent.intended_hash(device) != h1:
+        raise Stop("refused", "intent changed after the diff was approved")
+
+    # 6. timed commit
+    write(f"Committing with a {timer} s timer ...")
+    state["committed"] = True   # from here, anything wrong ends in a rollback
+    c = client.commit(session, timer)
+    rec.step(6, "commit", c["status"], evidence={k: v for k, v in c.items() if k != "deadline_monotonic"})
+    if c["status"] != GREEN:
+        raise Stop("failed", "commit not completed by the executor")
+    deadline = c["deadline_monotonic"]
+
+    # 7-8. converge and verify
+    v = verify(client, rec, deadline)
+    rec.step(8, "verify", v["status"], evidence=v)
+
+    # 9. decide
+    if rehearse:
+        raise Stop("rehearsed", "rehearsal: always rolled back")
+    if not v["ok"]:
+        raise Stop("rolled back", "verification did not pass")
+    conf = client.confirm(session, deadline)
+    rec.step(9, "confirm", conf["status"], evidence=conf)
+    if conf["status"] != GREEN:
+        raise Stop("failed", "confirm did not complete")
+    state["committed"] = False
+    state["session"] = None
+    if client.status in ("Planned", "Staged"):
+        rec.set(nautobot_status_after=intent.set_status(device, "Active"))
+        client.refresh()
+    rec.set(snapshot_after=client.snapshot(Phase.CONFIRMED))
+    rec.finish("confirmed", "verified and confirmed")
+
+
+def _clean_up(rec, state):
+    """Undo whatever is left on the router. Runs inside the lock."""
+    client, session = state["client"], state["session"]
+    if client is None or not session:
+        return
+    if state["committed"]:
+        rb = _safe(client.rollback, session)   # aborts our pending commit; sends nothing if none is pending
+        rec.step(9, "rollback", rb.get("status", GREY), evidence=rb)
+    ab = _safe(client.abort, session)          # an uncommitted session left open, if any
+    rec.step(9 if state["committed"] else 5, "abort open session", ab.get("status", GREY), evidence=ab)
+    if state["committed"]:
+        after = _safe(client.snapshot, Phase.ROLLED_BACK)
+        if "sha256" in after:
+            rec.set(snapshot_after=after)
+            same = after["sha256"] == rec.data.get("snapshot_before", {}).get("sha256")
+            rec.step(9, "back to previous config", GREEN if same else RED,
+                     "running config identical to the snapshot" if same else "running config differs")
+
+
+def _safe(fn, *args) -> dict:
+    try:
+        return fn(*args)
+    except Exception as err:
+        return {"status": GREY, "checks": [{"check": "task", "status": GREY, "detail": f"{type(err).__name__}: {err}"}]}

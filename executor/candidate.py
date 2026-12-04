@@ -185,3 +185,34 @@ def load_and_diff(task: Task, accounts: dict[str, Account], config: str, keep: b
     timings["total (s)"] = round(time.monotonic() - t0, 2)
     ev["status"] = overall(checks)
     return Result(host=task.host, result=ev, failed=ev["status"] != GREEN)
+
+
+def abort_open(task: Task, accounts: dict[str, Account], session: str) -> Result:
+    """Abort a session left open by load_and_diff(keep=True), e.g. when approval is refused.
+    Refuses a session whose commit timer is running: that is a rollback (commit.rollback)."""
+    status, ip = task.host.data["status"], task.host.hostname
+    account = accounts[account_for(status, Phase.BEFORE_COMMIT)]
+    ev = {"device": task.host.name, "account": account.username, "step": "abort", "session": session,
+          "source": "napalm-eos", "checks": []}
+    driver = None
+    try:
+        s = eapi.run(ip, account, ["show configuration sessions detail"], status)[0]
+        state = str((s.get("sessions") or {}).get(session, {}).get("state", "absent"))
+        if s.get("commitTimerSessionName") == session or "pending" not in state.lower():
+            ev["checks"].append(check("aborted", RED if s.get("commitTimerSessionName") == session else GREEN,
+                                      f"{session} is {state}; nothing to abort"))
+        else:
+            driver = open_driver(ip, account, status)
+            driver.config_session = session
+            driver.discard_config()   # "configure session <name> abort"
+            ev["checks"].append(check("aborted", GREEN, f"{session} aborted; nothing was committed"))
+    except eapi.EapiUnreachable as err:
+        ev["checks"].append(check("reachable", GREY, str(err)))
+    except Exception as err:
+        ev["checks"].append(check("aborted", RED, f"{type(err).__name__}: {err}"))
+    finally:
+        if driver is not None:
+            driver.config_session = None
+            driver.close()
+    ev["status"] = overall(ev["checks"])
+    return Result(host=task.host, result=ev, failed=ev["status"] != GREEN)
