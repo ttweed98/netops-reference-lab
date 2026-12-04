@@ -3,9 +3,11 @@
 Checks:
   - the executor AppRole can sign a router CSR (CN and SANs under mgmt.netops.internal + IP)
   - the certificate chains to the lab root CA through the Vault intermediate
-  - it is server-auth only and valid for at most 30 days
+  - it carries server auth (eAPI, gNMI) and client auth (mutual TLS to the syslog
+    receivers, docs/05-syslog-design.md), and is valid for at most 30 days
   - a CSR for a name outside mgmt.netops.internal is refused
   - the collector AppRole may not sign at all
+  - the executor may not use the syslog receivers' role
 The test key and CSR are generated here and discarded; nothing is written to Vault.
 
 Usage (from the repo's top folder):
@@ -75,7 +77,8 @@ def main():
 
         text = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True, text=True).stdout
         report("SANs: DNS name and management IP", f"DNS:{cn}" in text and "IP Address:10.255.9.9" in text)
-        report("server auth only", "TLS Web Server Authentication" in text and "Client Authentication" not in text)
+        report("server and client auth (mutual TLS)",
+               "TLS Web Server Authentication" in text and "TLS Web Client Authentication" in text)
         end = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-enddate"], capture_output=True, text=True).stdout
         days = (datetime.strptime(end.strip().split("=", 1)[1], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
                 - datetime.now(timezone.utc)).days
@@ -97,6 +100,15 @@ def main():
             report("collector may not sign", False, "signed")
         except Forbidden:
             report("collector may not sign", True)
+
+        try:
+            ex.secrets.pki.sign_certificate(
+                name="syslog-server", csr=make_csr(tmp, "syslog-01.mgmt.netops.internal", "10.255.100.71"),
+                common_name="syslog-01.mgmt.netops.internal", mount_point="pki_int",
+            )
+            report("executor may not sign as a syslog receiver", False, "signed")
+        except Forbidden:
+            report("executor may not sign as a syslog receiver", True)
 
     print(f"\n{'All checks passed.' if not failed else f'{failed} check(s) FAILED.'}")
     return 1 if failed else 0

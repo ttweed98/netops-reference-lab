@@ -13,8 +13,9 @@ vault write pki_int/config/urls \
     crl_distribution_points="https://10.255.100.51:8200/v1/pki_int/crl" >/dev/null
 
 # Router management certificates: sign-only (keys are generated on the router),
-# names under mgmt.netops.internal plus the management IP, server auth only,
-# 30 days at most.
+# names under mgmt.netops.internal plus the management IP, 30 days at most.
+# Created server-auth only; services/vault/setup-syslog-pki.sh then adds client
+# auth for mutual TLS to the syslog receivers. On a fresh build run both.
 vault write pki_int/roles/router-mgmt \
     allowed_domains="mgmt.netops.internal" allow_subdomains=true allow_bare_domains=false \
     allow_glob_domains=false allow_wildcard_certificates=false allow_localhost=false \
