@@ -87,6 +87,22 @@ def routers(names: list[str] | None = None) -> list[Router]:
     return found
 
 
+def postprocessed_config(name: str) -> str:
+    """The config to push: Golden Config's intended config with every secret resolved from
+    Vault (design doc §4.2). Held in memory only; never written to disk or a log."""
+    s = requests.Session()
+    s.headers.update({"Authorization": f"Token {nautobot_token()}", "Accept": "application/json"})
+    found = s.get(f"{NAUTOBOT}/api/dcim/devices/", params={"name": name}, timeout=30).json()["results"]
+    if len(found) != 1:
+        raise ValueError(f"{name}: expected one device in Nautobot, found {len(found)}")
+    r = s.get(f"{NAUTOBOT}/api/plugins/golden-config/config-postprocessing/{found[0]['id']}/", timeout=60)
+    r.raise_for_status()
+    config = r.json().get("config") or ""
+    if not config.strip() or "get_secret_by_secret_group_name" in config:
+        raise ValueError(f"{name}: postprocessed config is empty or still holds a secret reference")
+    return config
+
+
 def nornir_for(routers: list[Router], workers: int = 10) -> Nornir:
     """A Nornir object with one host per router. No credentials in the inventory:
     each task picks its account from the router's status and the change phase (§4.8)."""

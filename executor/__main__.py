@@ -10,6 +10,12 @@
         Install the lab certificate (§4.13). Changes the router's certificate and key
         stores, never its configuration. Router names are required.
 
+    uv run python -m executor diff [router ...]
+        Dry run of §4.7 step 4: load the postprocessed intended config into an EOS
+        config session as a full replace, check EOS's version equals it, show the diff,
+        abort. The running config never changes. All routers if none named. The
+        evidence keeps the diff with every secret redacted.
+
 Each prints one line per router and writes the evidence records to
 /mnt/c/Users/tonyt/Downloads/<command>-<UTC time>.json. The exit code is 0 only if
 every router is green.
@@ -22,6 +28,7 @@ from pathlib import Path
 
 from executor import eapi, inventory, vault
 from executor.accounts import read_accounts
+from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
 from executor.precheck import precheck
 
@@ -45,6 +52,10 @@ def report(command: str, results) -> int:
                 print(f"       {c['check']}: {c['detail']}")
         for a in rec.get("actions", []):
             print(f"       - {a}")
+        if rec.get("summary"):
+            print(f"       sections changed: {', '.join(rec['summary']['sections']) or 'none'}")
+        if rec.get("timings"):
+            print(f"       timings: {rec['timings']}")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = DOWNLOADS / f"{command}-{stamp}.json"
     out.write_text(json.dumps(records, indent=2) + "\n")
@@ -53,13 +64,22 @@ def report(command: str, results) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("precheck", "certificate"):
+    if not argv or argv[0] not in ("precheck", "certificate", "diff"):
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
     if command == "precheck":
         nr = inventory.nornir_for(inventory.routers(args or None))
         return report(command, nr.run(task=precheck, accounts=read_accounts()))
+    if command == "diff":
+        routers = inventory.routers(args or None)
+        configs = {r.name: inventory.postprocessed_config(r.name) for r in routers}  # memory only
+        accounts = read_accounts()
+
+        def dry_run(task):
+            return load_and_diff(task, accounts, configs[task.host.name], keep=False)
+
+        return report(command, inventory.nornir_for(routers).run(task=dry_run))
 
     check_only = "--check" in args
     names = [a for a in args if a != "--check"]
