@@ -44,7 +44,7 @@ data_schema:
         tls:
           type: object
           additionalProperties: false
-          required: [profile, versions, certificate, key]
+          required: [profile, versions, certificate, key, chain]
           properties:
             profile: {type: string, pattern: "^[A-Z][A-Z0-9_-]*$"}
             versions:
@@ -55,6 +55,7 @@ data_schema:
               uniqueItems: true
             certificate: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.crt$"}
             key: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.key$"}
+            chain: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.crt$"}   # intermediate, one certificate per file
         security:
           type: object
           additionalProperties: false

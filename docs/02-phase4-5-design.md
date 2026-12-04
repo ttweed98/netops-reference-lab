@@ -235,13 +235,15 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 
 **Proven (read-only aborted sessions, running config hash-checked):** NTP SHA1 key syntax; TACACS+ key syntax; platform default lines (br1 baseline); gNMI port and VRF; the BGP features in `docs/03` §9; every STIG line (`tests/ceos/audit_check.sh`) and the TLS syslog lines (`tests/ceos/syslog_check.sh`); the full rendered config of all six routers (`tests/ceos/candidate_check.py`: EOS's version identical, 0 differences). With `aaa authorization exec default local`, eAPI runs at privilege 15 without `enable` (bootstrap, 2026-12-04).
 
+**Proven live on br1, 2026-12-04 (`tests/ceos/cert_check.py`; test files and profiles removed, running config hash and certificate stores unchanged):** over eAPI, as the executor logs in on a Staged router, EOS generates the key, returns the CSR text, installs a certificate with `copy terminal:` (no SSH step needed) and shows a certificate whose modulus matches the key made on the router. EOS takes the intermediate as **its own file plus a `chain certificate` line** in the SSL profile (state `valid`); a file holding leaf and intermediate together is `invalid` ("multiple PEM encoded certificates"). EOS adds a note that the device hostname (`br1-rtr-01`) doesn't match the certificate name (`br1-rtr-01.mgmt.netops.internal`); the profile is still valid, and the note clears in Phase 5 when routers get a DNS domain.
+
+**eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
+
 **To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
 - eAPI under TACACS+ command authorization with no `enable` (after the first push)
 - NAPALM commit confirm on a config session, **including the push that moves eAPI to `LAB-MGMT`**: the confirm must arrive over a new connection that verifies the new certificate
-- eAPI returns the CSR text; the certificate can be installed over eAPI, or else over SSH with Netmiko (§4.13)
-- How EOS 4.34 takes the intermediate: a `chain certificate` line in the SSL profile, or leaf and intermediate in one file (a template change if a line)
 - Live syslog over TLS to both receivers (`docs/05` §7 tests 3 and 5; DV-9 if TLS won't hold)
-- TCP-AO on one BGP session (`docs/03` D7); eAPI shut in the default VRF (§4.12)
+- TCP-AO on one BGP session (`docs/03` D7)
 
 ### 4.12 Phase 4 done when
 
@@ -266,14 +268,14 @@ Done by the executor once per router, before that router's first push, because t
 | 3 | **CSR on the router:** CN and DNS SAN `<hostname>.mgmt.netops.internal`, IP SAN = management IP. The Vault role refuses a bare hostname |
 | 4 | **Check before signing:** CN, DNS SAN and IP SAN must equal what Nautobot holds for this router; any difference stops the run |
 | 5 | **Sign:** executor AppRole on `pki_int/sign/router-mgmt` (30 days, server and client auth); returns the certificate and the intermediate |
-| 6 | **Install:** `mgmt.crt` with the intermediate as its chain, and the lab root as `lab-root.crt`, the trust anchor `LAB-SYSLOG` uses for the receivers |
+| 6 | **Install** over eAPI (`copy terminal:` with input): `mgmt.crt`, the intermediate as its own file `lab-int.crt` (named by `chain certificate` in both SSL profiles; EOS rejects two certificates in one file), and the lab root as `lab-root.crt`, the trust anchor `LAB-SYSLOG` uses for the receivers |
 | 7 | **Verify on the router:** subject, SANs, validity dates, and that certificate and key match |
 | 8 | **After the push:** reconnect to eAPI and verify TLS against the lab root and the router's name and IP. From here on every eAPI and gNMI session verifies the certificate (closes DV-8 for this router) |
 | 9 | **Run record:** serial number, fingerprint, expiry |
 
 - **Before step 8 (Staged routers only):** the session can't verify EOS's self-signed certificate (DV-8).
 - **Renewal keeps the key** and gets a new certificate; a new key only on compromise or once a year. Renewal becomes a scheduled orchestrator run (Phase 6/7).
-- Steps 2, 3 and 6 over eAPI are proven on br1 first (§4.11).
+- Steps 2, 3, 6 and 7 are proven over eAPI on br1 (§4.11, `tests/ceos/cert_check.py`).
 
 ### 4.14 Per-feature compliance and config plans (design pass before the executor)
 
