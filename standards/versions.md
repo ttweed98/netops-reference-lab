@@ -34,6 +34,7 @@ Last reviewed: 2026-12-03
 | NTP server (chrony) | 4.9 (`mlichvar/chrony` tag 4.9, 8df4f1263e206585e6c4e61352d042c2dd12916a) | 3 | Pinned | Built from source with SHA support (Alpine's package is MD5-only); image netops-ntp:4.9 |
 | HashiCorp Vault | 2.2.2 | 4 | Pinned | hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 |
 | Nautobot (lab image) | `netops-nautobot:3.2.10-lab2` | 4 | Pinned | Built locally from the Nautobot image above plus the apps below; `lab1` kept as rollback |
+| Syslog receiver (rsyslog) | 8.2610.0-r1 (Alpine v3.24 packages `rsyslog`, `rsyslog-openssl`) | 4 | Pinned | On alpine:3.24.4; image netops-syslog:8.2610.0; TLS (RFC 5425) with the OpenSSL driver (docs/05-syslog-design.md) |
 | Kea, BIND 9 | - | 5 | Target | |
 | gnmic | - | 7 | Target | |
 | Prometheus | - | 7 | Target | |

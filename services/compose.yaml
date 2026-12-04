@@ -1,4 +1,6 @@
-# Lab services: 2x TACACS+ (standard E) and 2x NTP (standard G).
+# Lab services: 2x TACACS+ (standard E), 2x NTP (standard G) and 2x syslog
+# (docs/05-syslog-design.md). Vault must be up and unsealed first: the syslog
+# receivers get their certificates from it at start.
 # Start the lab first: these join containerlab's netops-mgmt network.
 # Run from this folder: docker compose up -d --build
 
@@ -18,6 +20,14 @@ x-ntp: &ntp
   image: netops-ntp:4.9
   environment:
     NTP_KEY: ${NTP_KEY}
+
+x-syslog: &syslog
+  build: ./syslog
+  image: netops-syslog:8.2610.0
+  environment: &syslog-env
+    SYSLOG_ROLE_ID: ${SYSLOG_ROLE_ID}
+    SYSLOG_SECRET_ID: ${SYSLOG_SECRET_ID}
+    SYSLOG_RETENTION_DAYS: "90"
 
 services:
   tacacs-01:
@@ -43,6 +53,40 @@ services:
     networks:
       mgmt:
         ipv4_address: 10.255.100.32
+
+  syslog-01:
+    <<: *syslog
+    environment:
+      <<: *syslog-env
+      SYSLOG_NAME: syslog-01
+      SYSLOG_IP: 10.255.100.71
+    volumes:
+      - ./vault/tls/ca.pem:/etc/syslog-tls/lab-root.pem:ro
+      - syslog-01-tls:/var/lib/syslog-tls
+      - syslog-01-logs:/var/log/remote
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.71
+
+  syslog-02:
+    <<: *syslog
+    environment:
+      <<: *syslog-env
+      SYSLOG_NAME: syslog-02
+      SYSLOG_IP: 10.255.100.72
+    volumes:
+      - ./vault/tls/ca.pem:/etc/syslog-tls/lab-root.pem:ro
+      - syslog-02-tls:/var/lib/syslog-tls
+      - syslog-02-logs:/var/log/remote
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.72
+
+volumes:
+  syslog-01-tls:
+  syslog-01-logs:
+  syslog-02-tls:
+  syslog-02-logs:
 
 networks:
   mgmt:
