@@ -54,6 +54,7 @@ management api gnmi
 management security
    entropy source {{ _sec.entropy_source }}
    password minimum length {{ _sec.password_min_length }}
+   !
    ssl profile {{ _tls.profile }}
       tls versions {{ _tls.versions | join(" ") }}
       certificate {{ _tls.certificate }} key {{ _tls.key }}
