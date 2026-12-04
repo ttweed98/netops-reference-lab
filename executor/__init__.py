@@ -7,9 +7,13 @@ on its own whether to confirm or roll back (§4.7 step 9).
 Modules:
     inventory  routers from Nautobot (intent) as a Nornir inventory
     accounts   which account to log in with, and reading it from Vault (§4.8)
-    eapi       a small eAPI client for read commands (NAPALM is used for changes)
+    vault      the executor's Vault access: its accounts, and signing router CSRs
+    eapi       a small eAPI client (NAPALM is used for configuration changes)
     precheck   read-only pre-check before any change (§4.7 step 3)
+    certificate  router certificate install (§4.13)
 
-Run from the repo's top folder:
+Run from the repo's top folder (see executor/__main__.py):
     uv run python -m executor precheck [router ...]
+    uv run python -m executor certificate --check [router ...]
+    uv run python -m executor certificate router [router ...]
 """

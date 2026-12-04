@@ -14,12 +14,8 @@ failed logins count toward the three-attempt lockout (standard F).
 
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
 
-import hvac
-
-ROOT = Path(__file__).resolve().parent.parent
-CLIENT_ENV = ROOT / "vault-clients.env"  # written by services/vault/issue-host-approles.sh (git-ignored)
+from executor import vault
 
 LOCAL = "local"
 EXECUTOR = "svc-executor"
@@ -52,25 +48,10 @@ class Account:
     password: str = field(repr=False)
 
 
-def _client_env() -> dict:
-    env = {}
-    for line in CLIENT_ENV.read_text().splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip()
-    return env
-
-
 def read_accounts() -> dict[str, Account]:
-    """Both executor accounts, read once with the executor AppRole, then logged out."""
-    env = _client_env()
-    client = hvac.Client(url=env["VAULT_ADDR"], verify=str(ROOT / env["VAULT_CACERT"]), timeout=10)
-    client.auth.approle.login(role_id=env["EXECUTOR_ROLE_ID"], secret_id=env["EXECUTOR_SECRET_ID"])
-    try:
-        accounts = {}
-        for key, path in VAULT_PATHS.items():
-            data = client.secrets.kv.v2.read_secret_version(path=path, mount_point="secret")["data"]["data"]
-            accounts[key] = Account(data["username"], data["password"])
-        return accounts
-    finally:
-        client.logout()
+    """Both executor accounts, read with the executor AppRole (executor/vault.py)."""
+    accounts = {}
+    for key, path in VAULT_PATHS.items():
+        data = vault.read_secret(path)
+        accounts[key] = Account(data["username"], data["password"])
+    return accounts

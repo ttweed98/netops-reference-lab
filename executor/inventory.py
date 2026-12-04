@@ -4,9 +4,13 @@ Nautobot is the source of truth (design doc §3): the executor takes each
 router's name, management IP and status from it, never from a local file.
 Routers are the devices whose platform's network driver is arista_eos (handover
 §3: Nornir selects routers by platform).
+
+The certificate file names and the management domain come from the router's
+config context (lab-services: management.tls, logging.transport, dns.domain), so
+the executor installs exactly what the rendered config will refer to.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import requests
@@ -24,6 +28,7 @@ class Router:
     name: str
     ip: str       # management address, without the prefix length
     status: str   # Nautobot status name: Planned, Staged, Active, ...
+    tls: dict = field(default_factory=dict, compare=False)  # certificate file names and domain
 
 
 def nautobot_token() -> str:
@@ -34,8 +39,22 @@ def nautobot_token() -> str:
     raise RuntimeError("NAUTOBOT_SUPERUSER_API_TOKEN not found in nautobot/.env")
 
 
+def tls_from_context(name: str, ctx: dict) -> dict:
+    """The certificate settings the rendered config uses, from the config context."""
+    try:
+        return {
+            "certificate": ctx["management"]["tls"]["certificate"],   # mgmt.crt
+            "key": ctx["management"]["tls"]["key"],                   # mgmt.key
+            "chain": ctx["management"]["tls"]["chain"],               # lab-int.crt
+            "trust": ctx["logging"]["transport"]["trust_certificate"],  # lab-root.crt
+            "domain": ctx["dns"]["domain"],                           # mgmt.netops.internal
+        }
+    except (KeyError, TypeError) as err:
+        raise ValueError(f"{name}: config context lacks certificate setting {err}") from None
+
+
 def routers_from_devices(devices: list[dict]) -> list[Router]:
-    """Pick the routers out of Nautobot device records (API, depth=1)."""
+    """Pick the routers out of Nautobot device records (API, depth=1, include=config_context)."""
     routers = []
     for d in devices:
         if ((d.get("platform") or {}).get("network_driver")) != DRIVER:
@@ -43,7 +62,8 @@ def routers_from_devices(devices: list[dict]) -> list[Router]:
         ip = (d.get("primary_ip4") or {}).get("address")
         if not ip:
             raise ValueError(f"{d['name']}: no primary IPv4 address in Nautobot")
-        routers.append(Router(d["name"], ip.split("/")[0], d["status"]["name"]))
+        routers.append(Router(d["name"], ip.split("/")[0], d["status"]["name"],
+                              tls_from_context(d["name"], d.get("config_context") or {})))
     return sorted(routers, key=lambda r: r.name)
 
 
@@ -51,7 +71,7 @@ def routers(names: list[str] | None = None) -> list[Router]:
     """Routers from Nautobot, optionally limited to these names (each must exist)."""
     s = requests.Session()
     s.headers.update({"Authorization": f"Token {nautobot_token()}", "Accept": "application/json"})
-    devices, url = [], f"{NAUTOBOT}/api/dcim/devices/?depth=1&limit=200"
+    devices, url = [], f"{NAUTOBOT}/api/dcim/devices/?depth=1&limit=200&include=config_context"
     while url:
         page = s.get(url, timeout=30)
         page.raise_for_status()
@@ -71,7 +91,7 @@ def nornir_for(routers: list[Router], workers: int = 10) -> Nornir:
     """A Nornir object with one host per router. No credentials in the inventory:
     each task picks its account from the router's status and the change phase (§4.8)."""
     hosts = Hosts({
-        r.name: Host(name=r.name, hostname=r.ip, platform="eos", data={"status": r.status})
+        r.name: Host(name=r.name, hostname=r.ip, platform="eos", data={"status": r.status, "tls": r.tls})
         for r in routers
     })
     return Nornir(inventory=Inventory(hosts=hosts), runner=ThreadedRunner(num_workers=workers))
