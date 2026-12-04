@@ -16,6 +16,12 @@
     {
       "date": "2026-12-04",
       "phase": 4,
+      "title": "The first router configured from intent, end to end",
+      "body": "br1 now runs the full configuration rendered from Nautobot, pushed by the lab's own executor and orchestrator. The run checked that Golden Config's stored config matches what the templates render, installed a certificate whose key was made on the router and signed by the lab's Vault CA, loaded the config into an EOS session, showed the redacted diff, and waited for a person to approve it by typing the run ID. It then committed with a timer, waited for eAPI to come back on the new certificate and verified it against the lab root, and checked the result: the running config equals what was pushed, the ports are up, TACACS+ logins work, NTP is synchronised, and a test message reached both syslog receivers over mutual TLS. Only then was the change confirmed and the router marked Active. The run record, with every check, is stored in a private repository. Four rehearsals before it, each rolled back on purpose, found and fixed real problems: eAPI restarting under the change, a stale stored config, and an NTP key too long for the routers' NTP daemon."
+    },
+    {
+      "date": "2026-12-04",
+      "phase": 4,
       "title": "Logs leave every router over mutual TLS",
       "body": "Two rsyslog receivers now run beside the TACACS+ and NTP servers. They accept syslog only over TLS (RFC 5425), and only from a device that presents a certificate from the lab's own CA, so a forged log source is refused. Each receiver makes its own key, has Vault sign a 30-day certificate at every start, and turns unhealthy before that certificate runs out. Logs are stored in RFC 5424 form, one file per router per day, and kept 90 days. Tests prove a lab client is accepted, a client with no certificate or another CA's certificate is refused, and logging continues with one receiver stopped. Every router's config now sends to both receivers, and EOS reads those lines back exactly as rendered."
     },
