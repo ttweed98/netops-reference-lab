@@ -237,11 +237,23 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 
 **Proven live on br1, 2026-12-04 (`tests/ceos/cert_check.py`; test files and profiles removed, running config hash and certificate stores unchanged):** over eAPI, as the executor logs in on a Staged router, EOS generates the key, returns the CSR text, installs a certificate with `copy terminal:` (no SSH step needed) and shows a certificate whose modulus matches the key made on the router. EOS takes the intermediate as **its own file plus a `chain certificate` line** in the SSL profile (state `valid`); a file holding leaf and intermediate together is `invalid` ("multiple PEM encoded certificates"). EOS adds a note that the device hostname (`br1-rtr-01`) doesn't match the certificate name (`br1-rtr-01.mgmt.netops.internal`); the profile is still valid, and the note clears in Phase 5 when routers get a DNS domain.
 
+**NAPALM commit confirm, proven live on br1, 2026-12-04 (`tests/ceos/commit_confirm_check.py`, NAPALM 5.2.0 / pyeapi 1.0.4 as in the image; one alias per test; running and startup config hashes unchanged afterwards):**
+- A timed commit (`configure session <name> commit timer`) confirmed on the same connection, and **from a new connection by the recorded session name**.
+- Left unconfirmed, EOS rolled the change back by itself when the timer ran out (60.7 s for a 60 s timer).
+- `rollback()` on a pending commit removed it (0.44 s).
+- Measured on a one-line change: open connection 0.03 s, load candidate 0.06 s, diff 0.1 s, timed commit 0.3 s, confirm 0.1 s. The full-replace first push is measured on br1 before any timeout is set.
+
+**Rules the executor follows, from that run and NAPALM's source:**
+- **Never `close()` a driver while its commit is pending:** NAPALM's EOS `close()` runs `discard_config()`, which aborts the session and so rolls the change back. To hand over to a new connection, record the session name, clear it on the old driver, then close; the new driver sets the name and confirms.
+- **Keep the confirm deadline on the executor's own clock.** NAPALM reports whether a commit is pending correctly, but its "seconds left" is wrong on EOS 4.32 and later (it subtracts uptime from an absolute expiry time).
+- **`rollback()` has two meanings:** with a commit pending it aborts that session; with none pending it runs `configure replace flash:rollback-0` (the startup config saved just before the last timed commit). The executor calls it only while its own commit is pending; after a confirm, a rollback is a new change.
+- **Startup config is saved only at the confirm** (`write memory`), so a router that reboots mid-change comes back on the old config.
+
 **eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
 
 **To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
 - eAPI under TACACS+ command authorization with no `enable` (after the first push)
-- NAPALM commit confirm on a config session, **including the push that moves eAPI to `LAB-MGMT`**: the confirm must arrive over a new connection that verifies the new certificate
+- The push that moves eAPI to `LAB-MGMT` mid-commit: confirming from a new connection is proven (above); that the new connection verifies the new certificate is proven at br1's first push, under commit confirm
 - Live syslog over TLS to both receivers (`docs/05` §7 tests 3 and 5; DV-9 if TLS won't hold)
 - TCP-AO on one BGP session (`docs/03` D7)
 
@@ -295,7 +307,7 @@ The approach is Network to Code's, from the Golden Config docs and *A Journey in
 - **Scope check.** After loading a plan into the EOS session, the executor checks that the session diff touches only that feature's lines, and aborts if anything else would change.
 - **Remediation** is hier-config 3.7.1 (`arista_eos` → `eos` in the image's netutils), generating the `no` lines a merge alone can't.
 
-**NAPALM EOS facts the executor relies on (from source; proven live on br1 before use):** commit confirm is `configure session <name> commit timer`, and nothing is saved to startup until the confirm, so a router that loses power mid-change boots the old config. The confirm is matched by session **name**, so a new connection (after eAPI moves to `LAB-MGMT`) confirms by setting the recorded name. NAPALM won't start while another config session is pending, so the executor's pre-check looks for leftover sessions.
+**NAPALM EOS facts the executor relies on (from source; proven live on br1 before use):** commit confirm is `configure session <name> commit timer`, and nothing is saved to startup until the confirm, so a router that loses power mid-change boots the old config. The confirm is matched by session **name**, so a new connection (after eAPI moves to `LAB-MGMT`) confirms by setting the recorded name; proven on br1 (§4.11), together with the rule never to `close()` a driver while its commit is pending. NAPALM won't start while another config session is pending, so the executor's pre-check looks for leftover sessions.
 
 ---
 
