@@ -223,6 +223,7 @@
       },
       "tls": {
         "certificate": "mgmt.crt",
+        "chain": "lab-int.crt",
         "key": "mgmt.key",
         "profile": "LAB-MGMT",
         "versions": [
