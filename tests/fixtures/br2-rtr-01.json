@@ -172,11 +172,18 @@
     "logging": {
       "buffer_severity": "informational",
       "buffer_size": 32000,
+      "format": "rfc5424",
       "servers": [
         "10.255.100.71",
         "10.255.100.72"
       ],
-      "timestamp": "high-resolution"
+      "timestamp": "high-resolution",
+      "transport": {
+        "port": 6514,
+        "protocol": "tls",
+        "ssl_profile": "LAB-SYSLOG",
+        "trust_certificate": "lab-root.crt"
+      }
     },
     "login": {
       "banner": "AUTHORIZED USE ONLY\nThis device is part of the NetOps Reference Lab. All access and activity\nare logged and monitored. Disconnect now if you are not authorized.\n",

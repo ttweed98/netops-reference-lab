@@ -13,6 +13,8 @@
       on branch routers (Phase 5). EOS writes gNMI's port 6030 as "gnmi".
       It starts by dropping fragments aimed at the router (DISA ARST-RT-000350) and ends
       with an explicit, logged deny (ARST-RT-000230); MGMT-ACCESS ends the same way.
+    - A second SSL profile for syslog over TLS: the same router certificate as a
+      client, trusting only the lab root (docs/05-syslog-design.md).
     - management security: 15-character password minimum (ARST-ND-000380) and a
       software entropy source, since cEOS has no hardware one (ARST-ND-000470).
     Values come from config context lab-services and the BGP Models peers. -#}
@@ -58,6 +60,11 @@ management security
    ssl profile {{ _tls.profile }}
       tls versions {{ _tls.versions | join(" ") }}
       certificate {{ _tls.certificate }} key {{ _tls.key }}
+   !
+   ssl profile {{ config_context.logging.transport.ssl_profile }}
+      tls versions {{ _tls.versions | join(" ") }}
+      certificate {{ _tls.certificate }} key {{ _tls.key }}
+      trust certificate {{ config_context.logging.transport.trust_certificate }}
 !
 {% endmacro %}
 

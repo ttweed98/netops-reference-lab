@@ -3,6 +3,9 @@
     - ARST-ND-000790: capture auditable events locally (buffer at informational).
     - ARST-ND-000850: send log data to a central log server. Two receivers on
       netops-mgmt, reached in VRF MGMT from Management0.
+    - Syslog over TLS (RFC 5425), mutual: TCP 6514, SSL profile LAB-SYSLOG, which
+      presents the router's mgmt.crt and trusts only the lab root CA
+      (docs/05-syslog-design.md; profile in mgmt.j2). RFC 5424 message format.
     - High-resolution timestamps, so events line up across devices in Phase 7.
     "logging trap informational" is the EOS default, so no line is rendered for it.
     Values come from config context lab-services. -#}
@@ -12,12 +15,14 @@
 
 {% macro global() %}
 logging buffered {{ _lg.buffer_size }} {{ _lg.buffer_severity }}
+{% set _t = _lg.transport %}
 {% for s in _lg.servers %}
-logging vrf {{ _vrf }} host {{ s }}
+logging vrf {{ _vrf }} host {{ s }} {{ _t.port }} protocol {{ _t.protocol }} ssl-profile {{ _t.ssl_profile }}
 {% endfor %}
 {% if _lg.timestamp != "traditional" %}
 logging format timestamp {{ _lg.timestamp }}
 {% endif %}
+logging format {{ _lg.format }}
 logging vrf {{ _vrf }} source-interface {{ _mgmt_if }}
 !
 {% endmacro %}
