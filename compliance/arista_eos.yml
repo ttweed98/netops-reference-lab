@@ -1,0 +1,122 @@
+---
+# Golden Config compliance features and rules for platform arista_eos
+# (design doc §4.14; Network to Code's feature-based compliance, credited in
+# ACKNOWLEDGMENTS.md). One feature per template feature in templates/arista_eos/.
+#
+# Golden Config cuts the backup and the intended config into these features by
+# "Config to Match": a top-level line belongs to a feature when it starts with one
+# of the feature's prefixes, and its indented child lines go with it (netutils
+# section_config, pinned in pyproject.toml as in the Nautobot image).
+#
+# Rules: every top-level line of every rendered config must match EXACTLY ONE
+# feature. A line in no feature is never compared (a blind spot); a line in two
+# is counted twice. tests/check_compliance_rules.py enforces both in CI.
+#
+# ordered: compare line order too. The templates render in EOS's canonical order
+#   and backups come from "show running-config", so order is meaningful.
+# remediation: Golden Config generates the remediation (hier-config, the "no"
+#   lines that bring the feature back to intent), used by remediation config plans.
+#
+# Applied to Golden Config (features, rules, remediation setting) by a setup
+# script when compliance is built (Phase 7). Until then this file and its CI
+# check are the source.
+
+platform: arista_eos
+
+features:
+  - name: platform
+    template: base
+    description: cEOS platform lines and the hostname
+    ordered: true
+    remediation: true
+    match:
+      - "hostname"
+      - "no aaa root"
+      - "no service interface"
+      - "service routing"
+      - "transceiver"
+      - "spanning-tree mode"
+      - "system l1"
+      - "router multicast"
+
+  - name: logging
+    template: logging
+    description: Local buffer and the two syslog receivers over mutual TLS (docs/05)
+    ordered: true
+    remediation: true
+    match:
+      - "logging"
+
+  - name: dns
+    template: dns
+    description: DNS client (renders nothing until Phase 5)
+    ordered: true
+    remediation: true
+    match:
+      - "dns"
+      - "ip name-server"
+
+  - name: aaa
+    template: aaa
+    description: TACACS+, authorization, accounting, lockout, the one local account
+    ordered: true
+    remediation: true
+    match:
+      - "aaa"
+      - "tacacs-server"
+      - "ip tacacs"
+      - "username"
+      - "no username"
+
+  - name: mgmt
+    template: mgmt
+    description: VRF MGMT, its default route, eAPI and gNMI, SSL profiles, management and control-plane ACLs
+    ordered: true
+    remediation: true
+    match:
+      - "vrf instance"
+      - "no ip routing vrf"
+      - "ip route vrf MGMT"
+      - "management api"
+      - "management security"
+      - "ip access-list"
+      - "system control-plane"
+
+  - name: login
+    template: login
+    description: Banner, console and SSH settings
+    ordered: true
+    remediation: true
+    match:
+      - "banner"
+      - "management console"
+      - "management ssh"
+
+  - name: ntp
+    template: ntp
+    description: Both NTP servers and the authentication key
+    ordered: true
+    remediation: true
+    match:
+      - "ntp"
+
+  - name: interfaces
+    template: interfaces
+    description: VLANs, physical ports, Loopback0, Management0 and SVIs
+    ordered: true
+    remediation: true
+    match:
+      - "interface"
+      - "vlan"
+
+  - name: routing
+    template: routing
+    description: IP routing, site and core static routes, prefix lists, route maps, BGP
+    ordered: true
+    remediation: true
+    match:
+      - "ip routing"
+      - "ip route 10."
+      - "ip prefix-list"
+      - "route-map"
+      - "router bgp"

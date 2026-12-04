@@ -40,5 +40,8 @@ jobs:
       - name: Every router renders; secrets resolve; must-have lines; golden files match
         run: uv run python tests/render_configs.py
 
+      - name: Compliance rules cover every rendered line exactly once (Golden Config's parser)
+        run: uv run python tests/check_compliance_rules.py
+
       - name: No secrets anywhere in history (gitleaks, pinned and checksum-verified)
         run: sh tests/gitleaks.sh history
