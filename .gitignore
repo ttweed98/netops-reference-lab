@@ -16,6 +16,7 @@ services/vault/tls/
 
 # Containerlab runtime output (recreated on every deploy)
 clab-*/
+topology/startup/
 *.bak
 
 # Python

@@ -9,8 +9,13 @@ topology:
   kinds:
     arista_ceos:
       image: ceos:4.34.0F
+      # Bootstrap config with the one local account instead of admin/admin (design doc
+      # §4.8). Rendered, git-ignored, by: uv run --with hvac==1.0.2 python topology/bootstrap.py render
+      # containerlab writes it to flash only when flash has no startup-config yet (first
+      # deploy or --reconfigure); a plain redeploy keeps each router's saved config.
+      startup-config: startup/ceos-bootstrap.cfg
       env:
-        CLAB_MGMT_VRF: MGMT
+        CLAB_MGMT_VRF: MGMT   # used only by containerlab's default config; kept for reference
     linux:
       image: alpine:3.24.4
   nodes:

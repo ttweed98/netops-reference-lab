@@ -413,9 +413,14 @@ def apply(nb, intent):
 
     print("Devices")
     devices = {}
+    # Routers are created Staged: they boot on the bootstrap config (topology/bootstrap.py),
+    # so the executor logs in with the local account until a verified push makes them
+    # Active (design doc §4.8). Status is set only at creation; the seed never resets it.
+    staged = nb.extras.statuses.get(name="Staged")
     for d in intent["devices"]:
+        first_status = staged.id if d["platform"] == "arista_eos" else active.id
         dev = ensure(nb.dcim.devices, f"device {d['name']}", {"name": d["name"]},
-                     {"name": d["name"], "device_type": device_types[d["device_type"]].id, "status": active.id},
+                     {"name": d["name"], "device_type": device_types[d["device_type"]].id, "status": first_status},
                      {"role": roles[d["role"]].id, "location": locations[d["site"]].id,
                       "platform": platforms[d["platform"]].id})
         devices[d["name"]] = dev
