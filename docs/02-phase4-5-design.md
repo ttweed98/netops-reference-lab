@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -203,6 +203,8 @@ NAF: the orchestrator coordinates and MUST NOT touch the network; only the execu
 **Transport.** The executor and collector use the NAPALM EOS driver over eAPI for config sessions, diffs and commit confirm, and Netmiko for any SSH-only step. Both libraries, and Nornir itself, come from BYERS's foundational work; executor and collector code follows their documented patterns (context-managed sessions, explicit expect strings).
 
 **Waves.** br1 first, then the rest of the branches, then dc-core-01, then dc-core-02. The two cores are never in the same wave (ADELL ch. 6: halves of a redundant pair in different waves).
+
+**BGP checks during the waves (decided 2026-12-04).** A router's BGP sessions can only come up once the router at the other end has been pushed too, and the branches go before the cores. So step 8 checks each session against the peer's state in Nautobot: a session to a peer that is already **Active** must be Established (green, or red if it isn't); a session to a peer that is still **Planned** or **Staged** is **expected down** and shows **grey**, never green. The run record lists each session with its expected state. A later run turns the grey sessions green (or red) once the peer is pushed: the cores' runs check every branch session from the core's side. Unknown is never green (SIF, *Observability Is Not Monitoring*).
 
 ### 4.8 Accounts and credentials
 
