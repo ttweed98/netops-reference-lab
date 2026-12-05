@@ -105,6 +105,40 @@ What works today: the topology and the source of truth.
 - The management network uses `10.255.0.0/16`. It must not overlap any network
   your machine already uses.
 
+### Keep the host clock right
+
+Every container in the lab, the routers included, runs on your machine's clock.
+A container can't set that clock, so the lab's two NTP servers serve it as it is
+(stratum 10) and every device agrees with it (deviation DV-10 in
+[docs/04-stig-audit.md](docs/04-stig-audit.md)). Lab time is therefore only as
+good as the host's. Check it before pushing configuration:
+
+```
+sh services/tests/check_host_clock.sh    # PASS when within 0.128 s of pool.ntp.org
+```
+
+On **Linux**, keep a time client running on the host (systemd-timesyncd or chrony).
+
+On **WSL2**, the clock comes from Windows, and two Windows defaults let it drift
+(found while building this lab, 2026-12-05). In an elevated PowerShell:
+
+```
+Set-Service w32time -StartupType Automatic    # the service is trigger-started and can stop
+Start-Service w32time
+Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Config' -Name MaxAllowedPhaseOffset -Value 0
+w32tm /config /update                         # below 1 s Windows only slews, too slowly to catch up
+w32tm /resync /force
+```
+
+WSL2 follows the Windows clock, but not at once: allow a minute or two, then run
+the check again. Avoid stepping the WSL clock by hand with `sudo date -s "@$(…)"`:
+the time is worked out before `sudo` asks for the password, so the step lands in
+the past. If you must, run `sudo -v` first.
+
+Why it matters: EOS's NTP daemon won't report "synchronised" while its servers
+are more than 128 ms from the clock it runs on, and the orchestrator rolls a
+push back when NTP isn't synchronised.
+
 ### Bring your own cEOS image
 
 Vendor images are never published here. Download **cEOS-lab 4.34.0F** from
