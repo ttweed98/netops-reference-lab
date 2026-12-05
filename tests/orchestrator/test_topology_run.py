@@ -235,3 +235,34 @@ def test_config_drift_classes():
     assert orch.config_drift(CONFIG, CONFIG)[0] == "identical"
     assert orch.config_drift(CONFIG, DRIFTED)[0] == "boot drift"
     assert orch.config_drift(CONFIG, DRIFTED.replace("vrf MGMT", "vrf X"))[0] == "changed"
+
+
+# dc-ns-01, 2026-12-05 (R20261205T173028Z-dc-ns-01-c4d4): containerlab created Ethernet8 on
+# dc-core-01, and EOS listed it as an empty block next to the boot drift.
+NEW_PORT = DRIFTED.replace("interface Management0\n", "interface Ethernet8\n!\ninterface Management0\n")
+
+
+def test_new_port_names_from_the_step_links():
+    links = [["dc-core-01:eth8", "dc-ns-01:eth1"]]
+    assert orch.new_ports("dc-core-01", links) == ["Ethernet8"]
+    assert orch.new_ports("dc-core-02", links) == []
+
+
+def test_empty_block_for_the_new_port_is_boot_drift():
+    kind, removed, added = orch.config_drift(CONFIG, NEW_PORT, ["Ethernet8"])
+    assert kind == "boot drift" and added == ["interface Ethernet8 (new, empty)"]
+
+
+def test_empty_block_for_a_port_not_in_this_step_is_changed():
+    assert orch.config_drift(CONFIG, NEW_PORT)[0] == "changed"
+    assert orch.config_drift(CONFIG, NEW_PORT.replace("Ethernet8", "Ethernet9"), ["Ethernet8"])[0] == "changed"
+
+
+def test_new_port_with_lines_under_it_is_changed():
+    configured = NEW_PORT.replace("interface Ethernet8\n!", "interface Ethernet8\n   shutdown\n!")
+    assert orch.config_drift(CONFIG, configured, ["Ethernet8"])[0] == "changed"
+
+
+def test_port_that_existed_before_is_not_excused():
+    before = CONFIG.replace("interface Management0\n", "interface Ethernet8\n   description x\n!\ninterface Management0\n")
+    assert orch.config_drift(before, NEW_PORT, ["Ethernet8"])[0] == "changed"

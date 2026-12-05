@@ -61,16 +61,40 @@ class Stop(Exception):
         self.outcome, self.reason = outcome, reason
 
 
-def config_drift(before: str, after: str) -> tuple[str, list[str], list[str]]:
-    """('identical' | 'boot drift' | 'changed', removed lines, added lines)."""
+def new_ports(router: str, links: list) -> list[str]:
+    """EOS names of the router's ports that this step cables ("dc-core-01:eth8" -> "Ethernet8")."""
+    return [f"Ethernet{end.split(':eth')[1]}" for link in links for end in link if end.startswith(f"{router}:eth")]
+
+
+def _drop_bare_ports(lines: list[str], ports: list[str]) -> list[str]:
+    """Remove "interface <port>" blocks with nothing under them, for the given ports only.
+    A port containerlab has just created appears like that in EOS's running config: it
+    did not exist before the restart, so its empty block is expected (docs/02 4.15)."""
+    out, i = [], 0
+    while i < len(lines):
+        if lines[i] in {f"interface {p}" for p in ports} and (i + 1 == len(lines) or not lines[i + 1].startswith(" ")):
+            i += 2 if i + 1 < len(lines) and lines[i + 1] == "!" else 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+def config_drift(before: str, after: str, ports: list[str] = ()) -> tuple[str, list[str], list[str]]:
+    """('identical' | 'boot drift' | 'changed', removed lines, added lines).
+    'boot drift' is what a cEOS restart always produces: Management0's two LLDP lines
+    lost (§4.11), plus an empty block for each port this step created (`ports`). Both
+    are expected; a push restores intent. Anything else is 'changed'."""
     keep = lambda t: [l for l in t.splitlines() if not l.startswith("! Command:")]  # noqa: E731
-    diff = list(difflib.ndiff(keep(before), keep(after)))
+    expected_new = [p for p in ports if f"interface {p}" not in keep(before)]
+    diff = list(difflib.ndiff(keep(before), _drop_bare_ports(keep(after), expected_new)))
     removed = sorted(l[2:] for l in diff if l.startswith("- "))
     added = sorted(l[2:] for l in diff if l.startswith("+ "))
     if not removed and not added:
         return "identical", removed, added
     if not added and removed == BOOT_DRIFT:
-        return "boot drift", removed, added
+        return "boot drift", removed, [f"interface {p} (new, empty)" for p in expected_new
+                                       if f"interface {p}" in keep(after)]
     return "changed", removed, added
 
 
@@ -213,7 +237,7 @@ def _steps(rec, step, topo, client_factory, ex, intent, receivers, read, write, 
     worst, drift = (GREEN if up else RED), []
     for router, c in clients.items():
         status, checks, kind = _verify_router(rec, router, c, before[router], receivers, sleep, clock,
-                                              ready_wait_s, window_s, poll_s)
+                                              ready_wait_s, window_s, poll_s, new_ports(router, step["links"]))
         rec.step(9, f"verify {router}", status, evidence={"checks": checks})
         if status != GREEN:
             worst = RED
@@ -224,14 +248,15 @@ def _steps(rec, step, topo, client_factory, ex, intent, receivers, read, write, 
                              "nothing is rolled back automatically")
     rec.set(next_runs=step["later"])
     if drift:
-        rec.finish(APPLIED_PUSH, f"{step['node']} added; now push {', '.join(drift)} (Management0 LLDP lines lost at boot)"
+        rec.finish(APPLIED_PUSH, f"{step['node']} added; now push {', '.join(drift)} (Management0 LLDP lines lost at boot"
+                   + (", new port empty" if any(new_ports(r, step["links"]) for r in drift) else "") + ")"
                    + (f"; then run topology again for {', '.join(step['later'])}" if step["later"] else ""))
     else:
         rec.finish("applied", f"{step['node']} added" + (f"; run topology again for {', '.join(step['later'])}"
                                                          if step["later"] else ""))
 
 
-def _verify_router(rec, router, c, before, receivers, sleep, clock, ready_wait_s, window_s, poll_s):
+def _verify_router(rec, router, c, before, receivers, sleep, clock, ready_wait_s, window_s, poll_s, ports=()):
     ready = c.wait_ready(Phase.CONFIRMED, ready_wait_s, lab_tls=True)
     if ready["status"] != GREEN:
         return RED, ready.get("checks", []), None
@@ -241,7 +266,7 @@ def _verify_router(rec, router, c, before, receivers, sleep, clock, ready_wait_s
         checks, kind = [], None
         snap = c.snapshot(Phase.CONFIRMED)
         if "config" in snap:
-            kind, removed, added = config_drift(before["config"], snap["config"])
+            kind, removed, added = config_drift(before["config"], snap["config"], ports)
             st = GREEN if kind == "identical" else (GREY if kind == "boot drift" else RED)
             checks.append({"check": "running config", "status": st,
                            "detail": kind + (f": removed {removed}, added {added}" if kind != "identical" else "")})
