@@ -24,6 +24,15 @@ one lab-bgp-as<ASN> per BGP peer AS, named the same as its Secret so the
 template can take the group name from each peer endpoint's secret.
 The collector's device group (backups) comes in Phase 6.
 
+DNS intent (docs/02 §5.3, §5.10) goes into the Nautobot DNS Models app. Lab services
+(sites.yaml `services`) are loaded into IPAM first, because an A record points at a
+Nautobot IP address. One named DNS view per plane (`mgmt`, `data`), each tied to its
+prefixes. The management view holds mgmt.netops.internal and 255.10.in-addr.arpa: the
+hidden primary is the SOA MNAME and never in the NS set (NIST SP 800-81r3 §2.3.2); every
+device's management address and every service gets an A record and its PTR. The seed
+creates the PTRs itself (auto-create off), so a rerun corrects them like everything else.
+The SOA serial is BIND's (dynamic updates increment it); Nautobot's field stays 0.
+
 Usage (from the repo's top folder):
     uv run python nautobot/seed/seed.py --plan   # show the derived intent, touch nothing
     uv run python nautobot/seed/seed.py          # load it into Nautobot
@@ -33,6 +42,7 @@ NAUTOBOT_TOKEN, or else NAUTOBOT_SUPERUSER_API_TOKEN in nautobot/.env.
 """
 
 import argparse
+import ipaddress
 import os
 import sys
 from pathlib import Path
@@ -256,6 +266,47 @@ def derive_bgp(sites, branches):
     return bgp
 
 
+def derive_dns(cfg, devices):
+    """DNS intent: service addresses, views, zones and records. Pure data."""
+    dns, services = cfg["dns"], cfg["services"]
+    hosts = sorted([(d["name"], d["mgmt"]) for d in devices] + [(n, f"{a}/16") for n, a in services.items()])
+    names = [n for n, _ in hosts]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        sys.exit(f"sites.yaml: these names are both a device and a service: {', '.join(dupes)}")
+    out = {"services": [{"name": n, "address": f"{a}/16"} for n, a in services.items()],
+           "views": [], "zones": [], "ns": [], "a": [], "ptr": []}
+    t = dns["timers"]
+    for view, v in dns["views"].items():
+        out["views"].append({"name": view, "description": v["description"], "prefixes": v.get("prefixes", [])})
+        if "zone" not in v:
+            continue  # zones for this view come later (data plane: Phase 5 step c)
+        zone, rev = v["zone"], v["reverse"]
+        if v["primary"] in v["secondaries"]:
+            sys.exit(f"sites.yaml dns.views.{view}: the hidden primary must not be in the NS set")
+        for name in [v["primary"], *v["secondaries"]]:
+            if name not in services:
+                sys.exit(f"sites.yaml dns.views.{view}: name server {name} is not in services")
+        common = {"view": view, "ttl": t["ttl"], "soa_mname": f"{v['primary']}.{zone}",
+                  "soa_rname": f"{dns['rname']}@{zone}", "soa_refresh": t["refresh"], "soa_retry": t["retry"],
+                  "soa_expire": t["expire"], "soa_minimum": t["minimum"]}
+        out["zones"] += [{"name": zone, "description": f"{view} plane: names", **common},
+                         {"name": rev, "description": f"{view} plane: reverse lookups", **common}]
+        for z in (zone, rev):
+            out["ns"] += [{"zone": z, "name": "@", "server": f"{ns}.{zone}"} for ns in v["secondaries"]]
+        nets = [ipaddress.ip_network(p) for p in v["prefixes"]]
+        for name, addr in hosts:
+            ip = ipaddress.ip_interface(addr).ip
+            if not any(ip in n for n in nets):
+                continue
+            rel = ip.reverse_pointer.removesuffix(f".{rev}")
+            if rel == ip.reverse_pointer:
+                sys.exit(f"{name} {ip} is in view {view} but not under reverse zone {rev}")
+            out["a"].append({"zone": zone, "name": name, "address": addr})
+            out["ptr"].append({"zone": rev, "name": rel, "ptrdname": f"{name}.{zone}"})
+    return out
+
+
 def print_plan(intent):
     print(f"Sites:      {', '.join(s['name'] for s in intent['sites'])}")
     print(f"VLANs:      {len(intent['vlans'])}")
@@ -295,6 +346,22 @@ def print_plan(intent):
         for e in (a, b):
             src = f" via {e['interface']}" if e.get("interface") else ""
             print(f"    {e['device']:<12} {e['ip']:<14}{src:<15} {e['role']:<18} in {e['import']}  out {e['export']}")
+    dns = intent["dns"]
+    print(f"\nServices (IPAM, Global namespace): {len(dns['services'])}")
+    for svc in dns["services"]:
+        print(f"  {svc['name']:<16} {svc['address']}")
+    print(f"\nDNS (DNS Models app): {len(dns['views'])} views, {len(dns['zones'])} zones, "
+          f"{len(dns['ns'])} NS, {len(dns['a'])} A, {len(dns['ptr'])} PTR")
+    for v in dns["views"]:
+        print(f"  view {v['name']:<6} prefixes {', '.join(v['prefixes']) or '-'}  ({v['description']})")
+    for z in dns["zones"]:
+        ns = ", ".join(n["server"] for n in dns["ns"] if n["zone"] == z["name"])
+        print(f"  zone {z['name']:<24} view {z['view']}  SOA {z['soa_mname']} {z['soa_rname']}  "
+              f"ttl {z['ttl']} refresh {z['soa_refresh']} retry {z['soa_retry']} expire {z['soa_expire']} "
+              f"minimum {z['soa_minimum']}  NS {ns}")
+    for a, ptr in zip(dns["a"], dns["ptr"]):
+        print(f"    {a['name'] + '.' + a['zone']:<40} A {a['address'].split('/')[0]:<15} "
+              f"PTR {ptr['name']}.{ptr['zone']}")
 
 
 # --------------------------------------------------------------------------
@@ -593,13 +660,73 @@ def apply_bgp(nb, bgp):
                {"peer": a.id})
 
 
+def apply_dns(nb, dns):
+    """Service addresses into IPAM, then the DNS Models objects. Adds and corrects; never deletes."""
+    active = nb.extras.statuses.get(name="Active")
+    global_ns = nb.ipam.namespaces.get(name="Global")
+    plugin = nb.plugins.dns
+    print("Service addresses (IPAM)")
+    for svc in dns["services"]:
+        ensure(nb.ipam.ip_addresses, f"ip {svc['address']} ({svc['name']})",
+               {"address": svc["address"], "namespace": "Global"},
+               {"address": svc["address"], "namespace": global_ns.id, "status": active.id},
+               {"description": f"service {svc['name']}"})
+
+    print("DNS views")
+    views = {}
+    for v in dns["views"]:
+        views[v["name"]] = ensure(plugin.dns_views, f"view {v['name']}", {"name": v["name"]},
+                                  {"name": v["name"]}, {"description": v["description"]})
+        for prefix in v["prefixes"]:
+            pfx = nb.ipam.prefixes.get(prefix=prefix, namespace="Global")
+            if pfx is None:
+                sys.exit(f"  ! prefix {prefix} for view {v['name']} is not in Nautobot")
+            ensure(plugin.dns_view_prefix_assignments, f"  {prefix} in view {v['name']}",
+                   {"dns_view": views[v["name"]].id, "prefix": pfx.id},
+                   {"dns_view": views[v["name"]].id, "prefix": pfx.id})
+
+    print("DNS zones")
+    zones = {}
+    for z in dns["zones"]:
+        view = views[z["view"]]
+        zones[z["name"]] = ensure(
+            plugin.dns_zones, f"zone {z['name']} ({z['view']})", {"name": z["name"], "dns_view": view.id},
+            {"name": z["name"], "dns_view": view.id, "filename": f"db.{z['name']}"},
+            {"description": z["description"], "ttl": z["ttl"], "soa_mname": z["soa_mname"],
+             "soa_rname": z["soa_rname"], "soa_refresh": z["soa_refresh"], "soa_retry": z["soa_retry"],
+             "soa_expire": z["soa_expire"], "soa_minimum": z["soa_minimum"], "auto_create_ptr": False})
+
+    print("DNS records")
+    for n in dns["ns"]:
+        zone = zones[n["zone"]]
+        ensure(plugin.ns_records, f"  NS {n['zone']} -> {n['server']}",
+               {"name": n["name"], "zone": zone.id, "server": n["server"]},
+               {"name": n["name"], "zone": zone.id, "server": n["server"]})
+    for a in dns["a"]:
+        ip = nb.ipam.ip_addresses.get(address=a["address"], namespace="Global")
+        if ip is None:
+            sys.exit(f"  ! {a['address']} for {a['name']} is not in IPAM")
+        zone = zones[a["zone"]]
+        ensure(plugin.a_records, f"  A {a['name']}.{a['zone']} {a['address']}",
+               {"name": a["name"], "zone": zone.id},
+               {"name": a["name"], "zone": zone.id}, {"ip_address": ip.id})
+    for p in dns["ptr"]:
+        zone = zones[p["zone"]]
+        ensure(plugin.ptr_records, f"  PTR {p['name']}.{p['zone']} -> {p['ptrdname']}",
+               {"name": p["name"], "zone": zone.id},
+               {"name": p["name"], "zone": zone.id}, {"ptrdname": p["ptrdname"]})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", action="store_true", help="show the derived intent and exit; touch nothing")
     parser.add_argument("--skip-bgp", action="store_true", help="load everything except the BGP Models objects")
+    parser.add_argument("--skip-dns", action="store_true", help="load everything except service IPs and DNS")
     args = parser.parse_args()
 
-    intent = derive(yaml.safe_load(SITES_FILE.read_text()))
+    cfg = yaml.safe_load(SITES_FILE.read_text())
+    intent = derive(cfg)
+    intent["dns"] = derive_dns(cfg, intent["devices"])
     if args.plan:
         print_plan(intent)
         return
@@ -612,6 +739,8 @@ def main():
         apply_secrets(nb)
         if not args.skip_bgp:
             apply_bgp(nb, intent["bgp"])
+        if not args.skip_dns:
+            apply_dns(nb, intent["dns"])
     except pynautobot.RequestError as err:
         sys.exit(f"\nNautobot refused the last step above:\n{err.error}")
     print(f"\nDone: {counts['created']} created, {counts['updated']} updated, {counts['unchanged']} unchanged.")

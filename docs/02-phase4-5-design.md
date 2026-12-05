@@ -526,6 +526,20 @@ The servers carry the DDI services, so they need their data-plane addresses befo
 
 **Key rotation (decided 2026-12-05):** the TACACS+, NTP and BGP keys are rotated, because their live values left the NUC (handover section Q: the first-push preview of `candidate_check.py` wrote them to Downloads until `bc9f762`). A changed key needs the servers and every router at once, so the rotation goes with the router push round of step (g); its order is designed then.
 
+
+### 5.10 DNS intent in Nautobot (decided 2026-12-05)
+
+| Item | Decision |
+|---|---|
+| Service addresses | Declared once, in `nautobot/seed/sites.yaml` `services`; the seed loads them into IPAM (`10.255.0.0/16`, Global). Every server address `lab-services` names (TACACS+, NTP, syslog, DNS) must be declared there: `tests/validate_config_contexts.py` checks it in CI, with a self-test. ADELL ch. 5: one owner per value |
+| Views | One named DNS view per plane: **`mgmt`** (prefix `10.255.0.0/16`) and **`data`** (its zones and prefixes come in step c). The planes never route to each other and each has its own servers, so the plane a zone belongs to is explicit |
+| Management zones | `mgmt.netops.internal` and `255.10.in-addr.arpa`: SOA MNAME `ns-mgmt-pri` (the hidden primary, never in the NS set, NIST SP 800-81r3 §2.3.2), NS `ns-mgmt-01`, `ns-mgmt-02`, RNAME `hostmaster@mgmt.netops.internal` |
+| Records | An A record and its PTR for every device's management address and every service (25 at Phase 5 start). The router certificates already name `<router>.mgmt.netops.internal` (§4.13) |
+| PTRs | Created by the seed (DNS Models' auto-create is off), so a rerun corrects them like every other object |
+| Timers | TTL and negative-cache minimum 3600 s (NIST §3.7.1: 1800–86400), refresh 3600 s, retry 600 s, expire 2 weeks (RFC 1912 §2.2: 2–4 weeks) |
+| SOA serial | BIND's: dynamic updates increment it. Nautobot's field stays 0 and is not compared |
+| Publishing | The executor sends the records to the hidden primary as RFC 2136 updates signed with its own TSIG key (dnspython 2.9.2, a new pin); BIND's `update-policy` limits each key to the names it owns. TSIG keys live in Vault (`secret/lab/dns/…`); the BIND containers fetch theirs at start through their own AppRole, as the syslog receivers fetch certificates |
+
 ---
 
 ## 6. Decisions settled with this document

@@ -8,6 +8,9 @@ config contexts without that check. This script closes the gap in CI:
     data validates with the same call Nautobot makes:
         Draft7Validator(schema, format_checker=Draft7Validator.FORMAT_CHECKER)
   - semantic checks JSON Schema can't express (CIDR prefixes are real prefixes)
+  - every service address lab-services names (TACACS+, NTP, syslog, DNS servers) is
+    declared in nautobot/seed/sites.yaml `services`, which the seed loads into IPAM and
+    DNS: one declaration per address (docs/02 §5.10)
   - a self-test proves each schema REJECTS known-bad data: for lab-services a
     bad address, one server instead of two, an exec timeout over 5, an unknown
     key; for lab-bgp a missing or unknown endpoint role, GTSM over 254, a 100 %
@@ -58,6 +61,21 @@ def semantic(data):
             raise ValueError(f"{role}: keepalive {t['keepalive_s']} s is more than a third of hold {t['hold_s']} s")
 
 
+SERVICE_PATHS = (("aaa", "tacacs", "servers"), ("ntp", "servers"), ("logging", "servers"), ("dns", "servers"))
+
+
+def undeclared_services(context: dict, services: dict) -> list[str]:
+    """Service addresses the context names that sites.yaml `services` does not declare."""
+    declared = set(services.values())
+    out = []
+    for path in SERVICE_PATHS:
+        node = context
+        for key in path:
+            node = (node or {}).get(key)
+        out += [f"{'.'.join(path)} {a}" for a in node or [] if a not in declared]
+    return out
+
+
 def main():
     schemas = {}
     print("Schemas")
@@ -85,6 +103,15 @@ def main():
             report(True, f"{fname}: validates against '{schema_name}'")
         except (ValidationError, ValueError) as err:
             report(False, f"{fname}: validates against '{schema_name}'", getattr(err, "message", str(err)))
+
+    print("Service addresses: declared once, in nautobot/seed/sites.yaml")
+    services = yaml.safe_load((ROOT / "nautobot" / "seed" / "sites.yaml").read_text()).get("services", {})
+    ctx = contexts.get("lab-services.yml", {})
+    missing = undeclared_services(ctx, services)
+    report(not missing, "lab-services: every server address is in sites.yaml services", "; ".join(missing))
+    probe = copy.deepcopy(ctx)
+    probe["ntp"]["servers"] = ["10.255.100.31", "10.255.100.39"]
+    report(bool(undeclared_services(probe, services)), "self-test: an undeclared NTP server address is caught")
 
     print("Self-test: each schema must reject bad data")
     roles = lambda d: d["bgp"]["roles"]  # noqa: E731

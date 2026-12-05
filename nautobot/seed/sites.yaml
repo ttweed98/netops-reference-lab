@@ -49,3 +49,42 @@ dc_vlans:
 l2_vlans:
   998: PARKING
   999: NATIVE
+
+# Lab services on netops-mgmt (handover §3, docs/02 §5.4). The seed loads each address into
+# IPAM (10.255.0.0/16) and gives it an A and a PTR record in the management zones below.
+# Every service address a config context names (lab-services: TACACS+, NTP, syslog, DNS
+# servers) must be listed here: tests/validate_config_contexts.py checks it in CI, so an
+# address has one declaration. Telemetry (.41-.43) and RADIUS (.81/.82) join when built.
+services:
+  nautobot: 10.255.100.10
+  nautobot-worker: 10.255.100.11
+  tacacs-01: 10.255.100.21
+  tacacs-02: 10.255.100.22
+  ntp-01: 10.255.100.31
+  ntp-02: 10.255.100.32
+  vault: 10.255.100.51
+  ns-mgmt-pri: 10.255.100.60
+  ns-mgmt-01: 10.255.100.61
+  ns-mgmt-02: 10.255.100.62
+  syslog-01: 10.255.100.71
+  syslog-02: 10.255.100.72
+
+# DNS intent (docs/02 §5.3, §5.10), loaded into Nautobot's DNS Models app. One named view
+# per plane: the planes never route to each other, and each has its own name servers.
+# Zones: hidden primary (SOA MNAME, never in the NS set, NIST SP 800-81r3 §2.3.2) and two
+# secondaries (the NS set). Timers: TTL and negative-cache minimum 1 h (NIST §3.7.1:
+# 1800-86400 s), refresh 1 h, retry 10 min, expire 2 weeks (RFC 1912 §2.2: 2-4 weeks).
+# The SOA serial is BIND's: dynamic updates increment it, so Nautobot's field stays 0.
+dns:
+  rname: hostmaster
+  timers: {ttl: 3600, refresh: 3600, retry: 600, expire: 1209600, minimum: 3600}
+  views:
+    mgmt:
+      description: Management plane (VRF MGMT, netops-mgmt)
+      prefixes: [10.255.0.0/16]
+      zone: mgmt.netops.internal
+      reverse: 255.10.in-addr.arpa
+      primary: ns-mgmt-pri
+      secondaries: [ns-mgmt-01, ns-mgmt-02]
+    data:
+      description: Data plane (site blocks 10.N.0.0/16); zones come in Phase 5 step (c)
