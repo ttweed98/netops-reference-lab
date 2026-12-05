@@ -3,7 +3,7 @@
 _metadata:
   name: lab-services
   weight: 1000
-  description: Management VRF, AAA, NTP, DNS, logging, login and layer-2 edge settings shared by every router.
+  description: Management VRF, AAA, NTP, DNS, logging, login, DHCP relay and layer-2 edge settings shared by every router.
   is_active: true
   config_context_schema: lab-services
   platforms:
@@ -74,6 +74,11 @@ login:                     # standard F; NSA §4.6, §7.4, §10.1
     AUTHORIZED USE ONLY
     This device is part of the NetOps Reference Lab. All access and activity
     are logged and monitored. Disconnect now if you are not authorized.
+
+dhcp:                      # docs/02 5.4, 5.8: Kea HA pair (hot standby), reached by relay
+  relay:
+    roles: [branch-router]               # routers whose LAN SVIs relay DHCP
+    servers: [10.0.30.10, 10.0.31.11]    # dc-srv-01 (VLAN 30), dc-srv-02 (VLAN 31)
 
 layer2:                    # standard B; DISA ARST-L2-000050 (root guard), BPDU guard on host ports
   edge_peer_roles: [host, server]   # a switch port cabled to a device with one of these roles is a host edge port

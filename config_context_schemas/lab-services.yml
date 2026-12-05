@@ -8,7 +8,7 @@ data_schema:
   $schema: "http://json-schema.org/draft-07/schema#"
   type: object
   additionalProperties: false
-  required: [management, aaa, ntp, logging, dns, login, layer2]
+  required: [management, aaa, ntp, logging, dns, login, dhcp, layer2]
   definitions:
     ipv4:
       type: string
@@ -161,6 +161,26 @@ data_schema:
               minItems: 1
               uniqueItems: true
         banner: {type: string, minLength: 1}
+    dhcp:
+      type: object
+      additionalProperties: false
+      required: [relay]
+      properties:
+        relay:
+          type: object
+          additionalProperties: false
+          required: [roles, servers]
+          properties:
+            roles:
+              # Nautobot device roles whose LAN SVIs relay DHCP
+              type: array
+              items: {type: string, pattern: "^[a-z][a-z0-9-]*$"}
+              minItems: 1
+              uniqueItems: true
+            servers:
+              # The Kea HA pair (docs/02 5.2): exactly two
+              allOf: [{$ref: "#/definitions/two_servers"}]
+              maxItems: 2
     layer2:
       type: object
       additionalProperties: false

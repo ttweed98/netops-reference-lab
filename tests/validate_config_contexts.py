@@ -106,6 +106,9 @@ def main():
             "one syslog server instead of two": lambda d: d["logging"]["servers"].pop(),
             "plain UDP syslog": lambda d: d["logging"]["transport"].__setitem__("protocol", "udp"),
             "BSD (RFC 3164) syslog format": lambda d: d["logging"].__setitem__("format", "rfc3164"),
+            "one DHCP relay server instead of the HA pair": lambda d: d["dhcp"]["relay"]["servers"].pop(),
+            "three DHCP relay servers": lambda d: d["dhcp"]["relay"]["servers"].append("10.0.30.12"),
+            "DHCP relay without roles": lambda d: d["dhcp"]["relay"].pop("roles"),
         },
         ("lab-bgp.yml", "lab-bgp"): {
             "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),
