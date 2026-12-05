@@ -17,6 +17,8 @@ services/vault/tls/
 # Containerlab runtime output (recreated on every deploy)
 clab-*/
 topology/startup/
+# staged topology for one orchestrator topology run (executor/topology.py)
+topology/.stage-*.clab.yml
 *.bak
 
 # Python

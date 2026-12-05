@@ -3,6 +3,7 @@
     uv run python -m orchestrator push <router> [--rehearse] [--timer SECONDS]
     uv run python -m orchestrator renew <router> [--early]
     uv run python -m orchestrator renew --scheduled
+    uv run python -m orchestrator topology
 
     push         one change (design doc §4.7)
       --rehearse   every step, real commit, then always roll back
@@ -13,11 +14,14 @@
       --scheduled  every Active router, then both syslog receivers, each only when due,
                    approved by standing approval SA-001 (approvals/certificate-renewal.yml);
                    never asks; run daily by the netops-cert-renewal systemd timer
+    topology     add the next node of topology/lab.clab.yml to the running lab, one per run
+                 (containerlab restarts the router it is cabled to; typed run-ID approval)
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
-"renewed" or "no change"; for renew --scheduled, everything green.
+"renewed" or "no change"; for renew --scheduled, everything green; for topology,
+"applied" or "applied (push required)", or nothing to add.
 """
 
 import sys
@@ -37,6 +41,13 @@ class Store:
 
 def main(argv: list[str]) -> int:
     args = list(argv)
+    if args[:1] == ["topology"]:
+        if len(args) != 1:
+            print("topology: no arguments (it adds the next node in topology/lab.clab.yml)")
+            return 2
+        from orchestrator.topology import APPLIED_PUSH, run_topology
+        rec = run_topology(ExecutorClient, Store)
+        return 0 if rec is None or rec.data["outcome"] in ("applied", APPLIED_PUSH) else 1
     if len(args) < 2 or args[0] not in ("push", "renew"):
         print(__doc__)
         return 2

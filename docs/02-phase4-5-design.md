@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11); scheduled renewal under standing approval SA-001 (§4.13). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11); scheduled renewal under standing approval SA-001 (§4.13); router restarts and the boot drift on Management0 (§4.11); topology changes (§4.15). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -292,6 +292,12 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 - Replacing the live `mgmt.crt` needs **no configuration change**: EOS serves the new certificate by itself. eAPI was unavailable for **1.6–2.1 s** (three to four failed polls), then served the new serial with TLS verified against the lab root. `LAB-MGMT` and `LAB-SYSLOG` stayed valid, and a syslog test message reached both receivers in 0.2 s.
 - **Back-out without eAPI:** the previous certificate, taken from the TLS handshake, copied into flash with `docker cp` and installed with `copy flash: certificate:mgmt.crt` through the container's Cli, was served again in 2.1 s. This is the executor's recovery path when eAPI does not come back.
 
+**A router restart, proven on br4, 2026-12-05 (`containerlab restart --node br4-rtr-01`, the stop and start containerlab also uses when it adds a link to a cEOS node):** BGP back 27 s after containerlab returned (2 of 2), the lab certificate served and verified, NTP synchronised, both cores 5 of 5. Two findings:
+- **cEOS 4.34.0F rejects two lines of its own saved config at boot.** `show startup-config errors` lists exactly two: `no lldp transmit` ("Invalid input", line 163) and `no lldp receive` ("Incomplete command", line 164), both under `interface Management0`; the log shows `%SYSDB-3-STARTUP_CONFIG_PARSE_ERROR`. The same lines are accepted in a config session (every push sets them). So after **any** boot (a containerlab restart, or `containerlab redeploy` after a power loss) a router runs with LLDP on Management0: br4 then listed br5 (bootstrap config) as an LLDP neighbour on Ma0. No other form of the lines exists, and a boot-time event handler would be a workaround for a container quirk, so **none is added (decided 2026-12-05):** `executor diff` shows the drift, and a push restores it (br4: run `R20261205T144455Z-br4-rtr-01-2298`, the diff held only the two lines and the re-encoded keys). Possibly also the cause of dc-core-01's abort drift (below); unproven: check `show startup-config errors` next time it happens.
+- **EOS drops a syslog message sent before its TLS sessions are back** (as in `docs/05` §7 test 4): the first test message after the restart reached neither receiver; one sent a minute later reached both. Verification after a push, a renewal and a topology change therefore sends **a fresh test message each round** until both receivers hold one (`orchestrator/verify.py`, `renewal.py`, `topology.py`).
+
+**After a power loss (runbook addition):** once the lab is redeployed and the routers are up, run `uv run python -m executor diff` on all six; every router that shows `interface Management0` gets `uv run python -m orchestrator push <router>`, one at a time, cores last.
+
 **eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
 
 **To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
@@ -381,6 +387,28 @@ The approach is Network to Code's, from the Golden Config docs and *A Journey in
 - **Remediation** is hier-config 3.7.1 (`arista_eos` → `eos` in the image's netutils), generating the `no` lines a merge alone can't.
 
 **NAPALM EOS facts the executor relies on (from source; proven live on br1 before use):** commit confirm is `configure session <name> commit timer`, and nothing is saved to startup until the confirm, so a router that loses power mid-change boots the old config. The confirm is matched by session **name**, so a new connection (after eAPI moves to `LAB-MGMT`) confirms by setting the recorded name; proven on br1 (§4.11), together with the rule never to `close()` a driver while its commit is pending. NAPALM won't start while another config session is pending, so the executor's pre-check looks for leftover sessions.
+
+### 4.15 Topology changes: adding a node to the running lab
+
+Phase 5 adds `dc-srv-02` (dc-core-02 Ethernet7) and `dc-ns-01` (dc-core-01 Ethernet8); Phase 8 brings up br5. containerlab 0.83 reconciles a running lab with its topology file (`deploy` adds what is new; `--dry-run` shows the plan). A dry-run of both servers (2026-12-05) planned both nodes, both links and **"restarted nodes"** for both cores (no recreate): cEOS has to restart to see a new interface. Done in one apply, the two cores would restart together, which §4.7's waves forbid.
+
+`python -m orchestrator topology` (`orchestrator/topology.py`; the containerlab calls are executor work, `executor/topology.py`) adds **one node per run**, the next one in `topology/lab.clab.yml` that isn't running, by giving containerlab a staged copy of the file (the running lab plus that node and its cables; git-ignored, deleted after the run), and `lab.clab.yml` itself for the last node. Add-only: a running node missing from the file is refused.
+
+| Step | What happens |
+|---|---|
+| 1–2 | The plan (node, cables, routers containerlab will restart); run records ready; locks on the node and each router. A step that would restart two routers is refused |
+| 3 | `topology/lab.clab.yml` is committed and unchanged since: the change is in Git first |
+| 4 | **Intent first:** every new cable is in Nautobot, both ends (the same test as the seed) |
+| 5 | Each router to restart is Active with a green pre-check; its running config and its Established BGP sessions are kept as the baseline |
+| 6 | containerlab dry-run; its plan must **equal** the expected one (that node, those cables, that router restarted, nothing else, no recreate). Otherwise refused, nothing changed |
+| 7 | The plan and its effect are shown; a person types the run ID |
+| 8 | The executor applies it (`sudo containerlab deploy`; sudo is asked for once at the start) |
+| 9 | Verify: the node runs; the router serves eAPI with the lab certificate; its running config equals the baseline; every baseline BGP session is Established; NTP synchronised; syslog at both receivers (a fresh message each round), repeated until green or 180 s |
+| 10 | Run record (mode `topology`): the plan, the dry-run and apply output, the baseline and every check |
+
+Outcomes: `applied`; **`applied (push required)`** when the only difference is the boot drift on Management0 (§4.11), which is what a cEOS restart always produces, so the run names `orchestrator push <router>` as the next step; `refused` and `cancelled` (nothing changed); `failed`. There is no automatic rollback: taking the node out would restart the router again, so the decision is the operator's.
+
+**Order for Phase 5:** seed the intent (devices, cables, VLAN 31) and render; commit `lab.clab.yml`; `orchestrator topology` (dc-srv-02, dc-core-02 restarts) and `push dc-core-02`; then `orchestrator topology` (dc-ns-01, dc-core-01 restarts) and `push dc-core-01`. Each push also carries the new port's config.
 
 ---
 

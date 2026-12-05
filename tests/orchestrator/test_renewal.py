@@ -160,3 +160,17 @@ def test_locked_router_is_refused(tmp_path):
     client = FakeClient()
     rec, *_ = run(tmp_path, client)
     assert rec.data["outcome"] == "refused" and client.calls == []
+
+
+class LateReceivers:
+    """syslog-02 lost the first message (LAB-SYSLOG's TLS session was reopening) and holds the second."""
+
+    def check_all(self, ip, text):
+        return {"syslog-01": (True, "f"), "syslog-02": (text.endswith("-2"), "f")}
+
+
+def test_syslog_lost_first_message_is_renewed_after_a_resend(tmp_path):
+    client = FakeClient()
+    rec, *_ = run(tmp_path, client, receivers=LateReceivers())
+    assert rec.data["outcome"] == "renewed", rec.data["reason"]
+    assert client.calls.count("send_log") == 2 and client.marker.endswith("-2")

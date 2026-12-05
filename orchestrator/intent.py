@@ -93,3 +93,22 @@ def set_status(device: str, status_name: str) -> str:
     r = s.patch(f"{NAUTOBOT}/api/dcim/devices/{dev['id']}/", json={"status": status["id"]}, timeout=30)
     r.raise_for_status()
     return status_name
+
+
+def interface(device: str, name: str) -> dict | None:
+    rows = session().get(f"{NAUTOBOT}/api/dcim/interfaces/", params={"device": device, "name": name, "depth": 1},
+                         timeout=30).json()["results"]
+    return rows[0] if rows else None
+
+
+def cabled(a: str, a_if: str, b: str, b_if: str) -> tuple[bool, str]:
+    """Intent for a topology change (orchestrator/topology.py): Nautobot holds a cable between
+    these two interfaces. Same test as the seed: both ends carry the same cable."""
+    ia, ib = interface(a, a_if), interface(b, b_if)
+    if ia is None or ib is None:
+        missing = [f"{d} {i}" for d, i, x in ((a, a_if, ia), (b, b_if, ib)) if x is None]
+        return False, f"not in Nautobot: {', '.join(missing)}"
+    ca, cb = (ia.get("cable") or {}).get("id"), (ib.get("cable") or {}).get("id")
+    if ca and ca == cb:
+        return True, f"cable {a} {a_if} <-> {b} {b_if}"
+    return False, f"no cable between {a} {a_if} and {b} {b_if} in Nautobot"

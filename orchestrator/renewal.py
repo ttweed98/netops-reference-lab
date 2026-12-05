@@ -131,14 +131,24 @@ def _steps(device, rec, client_factory, early, read, write, receivers, poll_s, s
     rec.set(certificate_before=r.get("previous"), certificate_after=r.get("certificate"))
 
     # 6. syslog still reaches both receivers (LAB-SYSLOG presents the same certificate)
+    # a fresh message each poll until both receivers hold one (EOS drops a message sent while
+    # LAB-SYSLOG's TLS session is reopening; docs/05 §7 test 4)
     marker = f"netops-lab-renew-{rec.run_id}"
     sent = client.send_log(Phase.CONFIRMED, marker)
+    markers = [marker] if sent.get("ok") else []
     found, t0 = {}, time.monotonic()
-    while sent.get("ok"):
-        found = receivers.check_all(client.router.ip, marker)
+    while markers:
+        found = {}
+        for m in markers:
+            for name, (ok, detail) in receivers.check_all(client.router.ip, m).items():
+                if found.get(name, (None,))[0] is not True:
+                    found[name] = (ok, detail)
         if all(ok for ok, _ in found.values()) or time.monotonic() - t0 >= SYSLOG_WAIT_S:
             break
         time.sleep(poll_s)
+        again = client.send_log(Phase.CONFIRMED, f"{marker}-{len(markers) + 1}")
+        if again.get("ok"):
+            markers.append(f"{marker}-{len(markers) + 1}")
     arrived = bool(found) and all(ok for ok, _ in found.values())
     status = GREEN if arrived else (RED if sent.get("ok") else GREY)
     rec.step(6, "syslog at both receivers", status,

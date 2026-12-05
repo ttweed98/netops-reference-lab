@@ -127,10 +127,16 @@ def test_bgp_not_running_blocks(env):
     assert not r["ok"] and by(r)["bgp"] == "red"
 
 
-def test_syslog_must_reach_both_receivers(env):
-    env.got["syslog-02"] = [False, False, True]
-    r = run(Client([reads()]))
-    assert r["ok"] and r["attempts"] == 3
+def test_syslog_must_reach_both_receivers(env, monkeypatch):
+    # syslog-02 lost the first message (its TLS session was reopening) and holds the second:
+    # verification sends a fresh message each round and passes on round 2.
+    monkeypatch.setattr(receivers, "check_all", lambda ip, text: {
+        "syslog-01": (True, "f"), "syslog-02": (text.endswith("-2"), "f")})
+    client = Client([reads()])
+    r = run(client)
+    assert r["ok"] and r["attempts"] == 2 and r["syslog_messages_sent"] == 2 and client.marker.endswith("-2")
+    monkeypatch.setattr(receivers, "check_all", lambda ip, text: {
+        k: ((env.got[k].pop(0) if len(env.got[k]) > 1 else env.got[k][0]), "f") for k in env.got})
     env.got["syslog-02"] = [False]
     r = run(Client([reads()]), deadline_in=30)
     assert not r["ok"] and by(r)["syslog syslog-02"] == "red"

@@ -64,7 +64,7 @@ Rules for multicast (PIM, MSDP, IGMP), MPLS/LDP/RSVP, L3VPN (VRF route targets a
 | ARST-RT-000520 | No directed broadcast | Met (EOS default) | Proven 2026-12-04 |
 | ARST-RT-000560 / 000570 | Maximum prefixes; nothing longer than /24 | Met | `maximum-routes` from intent; `le 24` |
 | ARST-RT-000600 | GTSM on eBGP | Met | `ttl maximum-hops 1` (stricter than the STIG's example of 2) |
-| ARST-RT-000630 | LLDP off on external interfaces | N/A / Met | No external interfaces; LLDP off on Management0 |
+| ARST-RT-000630 | LLDP off on external interfaces | N/A / Met | No external interfaces; LLDP off on Management0. cEOS 4.34.0F drops those two lines when it boots (docs/02 §4.11): `executor diff` shows it and a push restores it |
 | ARST-RT-000640 | Proxy ARP off | Met (EOS default) | Proven 2026-12-04 |
 | ARST-RT-000690 | iBGP sourced from the loopback | Met | `update-source Loopback0` between the cores |
 | ARST-RT-000510 / 000530 / 000540 / 000550 | Gratuitous ARP, ICMP unreachables, mask replies, redirects on **external** interfaces | N/A | No external interfaces in v1 |

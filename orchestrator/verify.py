@@ -125,23 +125,43 @@ def verify(client, record, deadline: float) -> dict:
     pushed = client.postprocessed_config()            # held in memory only
     marker = f"netops-lab-verify-{record.run_id}"
     sent = client.send_log(Phase.PENDING, marker)
+    # A fresh message each round until both receivers hold one: EOS sends nothing to a receiver
+    # it isn't connected to, so a message sent while a TLS session is (re)opening is lost for
+    # good (docs/05 §7 test 4; br4's restart, 2026-12-05).
+    markers = [marker] if sent.get("ok") else []
     until = deadline - 2 * CONFIRM_MARGIN
     t0, attempts = time.monotonic(), 0
     raw: dict = {}
     while True:
         attempts += 1
-        checks = _round(client, sot, peer_status, pushed, marker, sent, raw)
+        checks = _round(client, sot, peer_status, pushed, markers, sent, raw)
         blocking = [x for x in checks if x["blocking"] and x["status"] != GREEN]
         if not blocking or time.monotonic() + POLL_S >= until:
             break
+        if any(x["check"].startswith("syslog") and x["status"] != GREEN for x in checks):
+            again = client.send_log(Phase.PENDING, f"{marker}-{attempts + 1}")
+            if again.get("ok"):
+                markers.append(f"{marker}-{attempts + 1}")
+                sent = again
         time.sleep(POLL_S)
     ok = not blocking
     worst = RED if any(x["status"] == RED for x in blocking) else GREY
     return {"ok": ok, "status": GREEN if ok else worst, "checks": checks, "attempts": attempts,
-            "waited_s": round(time.monotonic() - t0, 1), "raw": raw, "syslog_marker": marker}
+            "waited_s": round(time.monotonic() - t0, 1), "raw": raw, "syslog_marker": marker,
+            "syslog_messages_sent": len(markers)}
 
 
-def _round(client, sot, peer_status, pushed, marker, sent, raw) -> list[dict]:
+def found_any(ip: str, markers: list[str]) -> dict:
+    """Per receiver: (True, file) if it holds any of the messages, else the last answer."""
+    out: dict = {}
+    for m in markers:
+        for name, (ok, detail) in receivers.check_all(ip, m).items():
+            if out.get(name, (None,))[0] is not True:
+                out[name] = (ok, detail)
+    return out
+
+
+def _round(client, sot, peer_status, pushed, markers, sent, raw) -> list[dict]:
     run = client.collect(Phase.PENDING, ["show running-config"], "text")
     reads = client.collect(Phase.PENDING, READS)
     if not run.get("ok") or not reads.get("ok"):
@@ -155,8 +175,8 @@ def _round(client, sot, peer_status, pushed, marker, sent, raw) -> list[dict]:
     checks += check_bgp(sot.get("bgp_routing_instances") or [], peer_status, bgp)
     checks.append(check_ntp(ntp))
     checks.append(check_tacacs(priv, reads.get("account", "?")))
-    found = receivers.check_all(sot["primary_ip4"]["host"], marker) if sent.get("ok") else {}
-    checks += check_syslog(found, sent.get("ok", False), sent.get("error", ""))
+    found = found_any(sot["primary_ip4"]["host"], markers) if markers else {}
+    checks += check_syslog(found, bool(markers), sent.get("error", ""))
     checks.append(c("hosts reach gateway", GREY, "not applicable until Phase 5: hosts get addresses from DHCP",
                     blocking=False))
     return checks
