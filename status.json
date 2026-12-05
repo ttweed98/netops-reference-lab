@@ -15,6 +15,12 @@
   "log": [
     {
       "date": "2026-12-05",
+      "phase": 5,
+      "title": "Phase 5 under way: two new servers, router changes from intent",
+      "body": "The data center gained two servers for DHCP and DNS, one on each core, added to the running lab one at a time so the two cores never restarted together. Every router now suspends VLAN 1, guards against loops and relays DHCP requests from the branch networks to both DHCP servers, all rendered from Nautobot and pushed with the same approval, commit-confirm and verification as before. The cores exchange both server networks over iBGP, as designed. Next the servers get their addresses from Nautobot, then the DNS and DHCP services themselves."
+    },
+    {
+      "date": "2026-12-05",
       "phase": 4,
       "title": "Phase 4 done: every router built from intent, and its logs proven",
       "body": "Phase 4 is complete. Every router is configured from Nautobot by the lab's own executor and orchestrator, with a typed approval, a commit-confirm timer and verification before each change is kept, and a run record for every change. The last tests were live from a branch router: a login, a failed login and a configuration change each reached both log receivers over mutual TLS, and when one receiver was stopped the other kept every message; the stopped one was reached again the moment it came back. The routers do not hold messages for a receiver that is down, which is why there are two. Next is Phase 5: DHCP, DNS and IP address management."

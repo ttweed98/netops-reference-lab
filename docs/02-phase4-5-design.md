@@ -428,6 +428,8 @@ Outcomes: `applied`; **`applied (push required)`** when the only difference is t
 | DNS | ISC BIND 9 | NIST-DNS examples |
 | DHCP → DNS | Kea DDNS (D2), RFC 2136 updates signed with TSIG, RFC 4703 conflict resolution | KEA, RFC |
 
+**Where they run (decided 2026-12-05):** Kea and BIND run as Compose service containers inside each server node's network namespace (`network_mode: container:clab-netops-ref-<node>`), built from pinned Alpine 3.24 packages as the syslog receivers are. The containerlab nodes stay plain Alpine, so adding a service restarts no router and changes no topology. Release lines: **Kea 3.0** (ISC's first long-term support version, supported until mid-2028) and **BIND 9.20** (ISC's extended support version, supported until at least March 2028); the exact package versions are pinned when each image is built. A service container shares its node's network only while that node runs: after `containerlab redeploy` (power loss) the DDI containers are restarted too (runbook).
+
 ### 5.3 DNS layout (NIST SP 800-81r3)
 
 | Requirement | Design | NIST |
@@ -504,6 +506,25 @@ The STIG follow-ups planned for Phase 5 (`docs/04`: ARST-L2-000020, -000090, -00
 Accepted is not working: DHCP snooping, RADIUS over TLS and 802.1X each get a live test once their servers exist, before any router is pushed with them. Software for the RADIUS servers (with RADIUS over TLS and EAP-TLS), its version pin and the server image are chosen at that step, with the same build-from-pinned-source rule as TACACS+ and syslog.
 
 **802.1X scope (settled 2026-12-05 by the rule itself):** ARST-L2-000020's fix applies to "non-data center access ports", so the DC server ports (dc-srv-01/02, dc-ns-01) stay without 802.1X, and a RADIUS outage can't reach Kea or DNS. **The branch host ports are trunks** (one Alpine host carries every site VLAN): recorded as **DV-12** against ARST-L2-000210, decided over one access port per VLAN. The full L2S list (18 rules, from DISA's zip) is in `docs/04`.
+
+
+### 5.9 Linux nodes' data-plane addresses (`orchestrator hosts`, decided 2026-12-05)
+
+The servers carry the DDI services, so they need their data-plane addresses before anything else in Phase 5. Nautobot holds them (seed, §5.4); nothing applied them until now.
+
+| Item | Decision |
+|---|---|
+| Intent | Only Nautobot: the one IPv4 address on the node's `eth1`. The **gateway is derived, never typed**: `eth1`'s cable leads to a core port, that port's untagged VLAN has an SVI on the same core, and the SVI's address is the gateway; it must sit in the node's subnet. `[NAF Intent: MUST represent … IP addressing]` |
+| Route | **`10.0.0.0/8` via the gateway** (one route for every site, br5 included). `10.255.0.0/16` stays connected on `eth0` (more specific), and the management default route via `10.255.255.254` is never touched. The NUC's own LAN (`10.0.0.0/24`) falls inside the route, so a server can never reach it over the data plane (host-LAN rule, `01-topology.md`) |
+| Writer | `executor/hosts.py` (the only writer), over `docker exec` with BusyBox `ip` (the nodes are plain Alpine, no SSH). Additive: `eth1` up, the address, the route, each with its exact undo. Anything on `eth1` that intent doesn't hold is a **conflict**: refused, nothing changed |
+| Workflow | `python -m orchestrator hosts [node ...]` (every DC server if none named): intent → run records ready → locks → read and plan → typed run ID → apply → verify (intent held, management default route unchanged, gateway reached, every other node in the run reached, so dc-srv-01 ↔ dc-srv-02 crosses the iBGP routes) → **red: the orchestrator decides to undo, the executor takes back exactly what this run added**, proved by reading the nodes again → run record (mode `hosts`) |
+| Read-only check | `python -m executor hosts --check [node ...]`: green, red or grey per node, evidence to Downloads |
+| Scope | Role `server` (dc-srv-01, dc-srv-02, dc-ns-01). Branch hosts get DHCP leases from Kea through the relays (step f), not static addresses |
+| After a restart | Addresses set with `ip` are lost when a container restarts. **Runbook:** after `containerlab redeploy`, run `executor hosts --check`; when it is red, `orchestrator hosts`. Nautobot stays the only copy (decided over containerlab `exec:` lines, which would copy intent into a second file) |
+
+**Phase 5 build order (decided 2026-12-05):** (a) `orchestrator hosts` for the DC servers → (b) management-plane DNS (hidden primary `.100.60`, secondaries `.61/.62`, Compose on `netops-mgmt`) → (c) data-plane BIND (dc-ns-01 hidden primary, dc-srv-01/02 secondaries) → (d) Kea HA on dc-srv-01/02 → (e) DDNS → (f) branch hosts' DHCP clients and the Kea failover test → (g) live snooping and option 82 test, then the DNS client lines on the routers → (h) RADIUS and 802.1X → (i) the DDI check tool (§5.5).
+
+**Key rotation (decided 2026-12-05):** the TACACS+, NTP and BGP keys are rotated, because their live values left the NUC (handover section Q: the first-push preview of `candidate_check.py` wrote them to Downloads until `bc9f762`). A changed key needs the servers and every router at once, so the rotation goes with the router push round of step (g); its order is designed then.
 
 ---
 

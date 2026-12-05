@@ -16,7 +16,13 @@
         abort. The running config never changes. All routers if none named. The
         evidence keeps the diff with every secret redacted.
 
-Each prints one line per router and writes the evidence records to
+    uv run python -m executor hosts --check [node ...]
+        Read-only (design doc §5.9): each Linux node holds its data-plane intent from
+        Nautobot (eth1 up, its address, 10.0.0.0/8 via the gateway, the management
+        default route still on eth0) and reaches its gateway. Every DC server if none
+        named. Changes go only through `orchestrator hosts` (approval and run record).
+
+Each prints one line per router (or node) and writes the evidence records to
 /mnt/c/Users/tonyt/Downloads/<command>-<UTC time>.json. The exit code is 0 only if
 every router is green.
 """
@@ -26,13 +32,21 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import eapi, inventory, vault
+from executor import eapi, hosts, inventory, vault
 from executor.accounts import read_accounts
 from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
 from executor.precheck import precheck
 
 DOWNLOADS = Path("/mnt/c/Users/tonyt/Downloads")
+
+
+class _Done(list):
+    """A finished result shaped like Nornir's MultiResult, so report() reads it the same way."""
+    exception = None
+
+    def __init__(self, record: dict):
+        super().__init__([type("R", (), {"result": record})()])
 
 
 def report(command: str, results) -> int:
@@ -64,10 +78,21 @@ def report(command: str, results) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("precheck", "certificate", "diff"):
+    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts"):
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
+    if command == "hosts":
+        if "--check" not in args:
+            print("hosts: only --check here; changes go through `python -m orchestrator hosts`")
+            return 2
+        names = [a for a in args if a != "--check"]
+        try:
+            intents = hosts.hosts(names or None)
+        except hosts.IntentError as err:
+            print(f"red    intent: {err}")
+            return 1
+        return report("hosts-check", {h.name: _Done(hosts.check(h)) for h in intents})
     if command == "precheck":
         nr = inventory.nornir_for(inventory.routers(args or None))
         return report(command, nr.run(task=precheck, accounts=read_accounts()))

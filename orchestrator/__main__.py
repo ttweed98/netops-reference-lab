@@ -4,6 +4,7 @@
     uv run python -m orchestrator renew <router> [--early]
     uv run python -m orchestrator renew --scheduled
     uv run python -m orchestrator topology
+    uv run python -m orchestrator hosts [node ...]
 
     push         one change (design doc §4.7)
       --rehearse   every step, real commit, then always roll back
@@ -16,12 +17,14 @@
                    never asks; run daily by the netops-cert-renewal systemd timer
     topology     add the next node of topology/lab.clab.yml to the running lab, one per run
                  (containerlab restarts the router it is cabled to; typed run-ID approval)
+    hosts        give Linux nodes their data-plane address and route from Nautobot (§5.9);
+                 every DC server if none named; typed run-ID approval; undone if verify is red
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
 "renewed" or "no change"; for renew --scheduled, everything green; for topology,
-"applied" or "applied (push required)", or nothing to add.
+"applied" or "applied (push required)", or nothing to add; for hosts, "applied" or "no change".
 """
 
 import sys
@@ -48,6 +51,10 @@ def main(argv: list[str]) -> int:
         from orchestrator.topology import APPLIED_PUSH, run_topology
         rec = run_topology(ExecutorClient, Store)
         return 0 if rec is None or rec.data["outcome"] in ("applied", APPLIED_PUSH) else 1
+    if args[:1] == ["hosts"]:
+        from orchestrator.hosts import run_hosts
+        rec = run_hosts(args[1:], Store)
+        return 0 if rec.data["outcome"] in ("applied", "no change") else 1
     if len(args) < 2 or args[0] not in ("push", "renew"):
         print(__doc__)
         return 2
