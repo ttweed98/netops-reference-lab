@@ -43,6 +43,14 @@ topology:
     dc-srv-01:
       kind: linux
       mgmt-ipv4: 10.255.0.10
+    # Phase 5 (docs/02 5.4, 4.15): added to the running lab one per run by
+    # "python -m orchestrator topology", in this order
+    dc-srv-02:
+      kind: linux
+      mgmt-ipv4: 10.255.0.11
+    dc-ns-01:
+      kind: linux
+      mgmt-ipv4: 10.255.0.12
     br1-host-01:
       kind: linux
       mgmt-ipv4: 10.255.1.10
@@ -75,6 +83,8 @@ topology:
     - endpoints: ["dc-core-02:eth5", "br5-rtr-01:eth2"]
     # LAN segments: router port to host eth1
     - endpoints: ["dc-core-01:eth7", "dc-srv-01:eth1"]
+    - endpoints: ["dc-core-02:eth7", "dc-srv-02:eth1"]   # VLAN 31 SERVERS2 (Phase 5)
+    - endpoints: ["dc-core-01:eth8", "dc-ns-01:eth1"]    # VLAN 30 SERVERS (Phase 5)
     - endpoints: ["br1-rtr-01:eth3", "br1-host-01:eth1"]
     - endpoints: ["br2-rtr-01:eth3", "br2-host-01:eth1"]
     - endpoints: ["br3-rtr-01:eth3", "br3-host-01:eth1"]

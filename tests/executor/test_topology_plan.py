@@ -30,8 +30,19 @@ DRY_RUN_BOTH = """\
 """
 
 
+PHASE5 = {"dc-srv-02", "dc-ns-01"}   # added in Phase 5; lab.clab.yml holds them from 2026-12-05
+
+
 def topo(extra_nodes=True) -> dict:
+    """The lab as it ran before Phase 5 (the committed file without PHASE5), plus the two
+    servers and their cables when extra_nodes is set: the same input whether or not
+    lab.clab.yml already lists them."""
     data = t.load()
+    nodes = data["topology"]["nodes"]
+    for name in PHASE5:
+        nodes.pop(name, None)
+    data["topology"]["links"] = [l for l in data["topology"]["links"]
+                                 if not any(e.split(":")[0] in PHASE5 for e in l["endpoints"])]
     if extra_nodes:
         nodes = data["topology"]["nodes"]
         nodes["dc-srv-02"] = {"kind": "linux", "mgmt-ipv4": "10.255.0.11"}
@@ -41,7 +52,7 @@ def topo(extra_nodes=True) -> dict:
     return data
 
 
-UP = set(t.node_names(t.load()))   # the 13 running today
+UP = set(t.node_names(topo(False)))   # the 13 that ran before Phase 5
 
 
 def test_nothing_new_is_no_step():

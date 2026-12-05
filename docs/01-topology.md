@@ -21,10 +21,12 @@ Dashed = cabled from the start, bootstrap config only. br5 is configured live fr
 |---|---|---|
 | dc-core-01, dc-core-02 | DC core / WAN edge | `ceos:4.34.0F` |
 | br1-rtr-01 … br5-rtr-01 | Branch router (L3 + VLANs) | `ceos:4.34.0F` |
-| dc-srv-01 | DC server (traffic target) | Alpine Linux |
+| dc-srv-01 | DC server (traffic target; Kea DHCP and a DNS secondary from Phase 5) | Alpine Linux |
+| dc-srv-02 | DC server on VLAN 31 (Kea DHCP HA partner and a DNS secondary, Phase 5) | Alpine Linux |
+| dc-ns-01 | DC hidden primary DNS for the data plane (Phase 5) | Alpine Linux |
 | br1-host-01 … br5-host-01 | Branch endpoints (one VLAN sub-interface per VLAN) | Alpine Linux |
 
-7 cEOS + 6 Linux containers, plus services (Nautobot, 2× TACACS+, 2× NTP, gnmic, Prometheus, Grafana). Estimated total: ~16–20 GB of the NUC's 28 GB available.
+7 cEOS + 6 Linux containers (8 from Phase 5), plus services (Nautobot, 2× TACACS+, 2× NTP, gnmic, Prometheus, Grafana). Estimated total: ~16–20 GB of the NUC's 28 GB available.
 
 ## The numbering rule
 
@@ -64,10 +66,10 @@ Each site is a `/16`, so a whole site can be summarized as one route.
 | 200 | NETWORK_MGT | `10.N.200.0/24` | 201–209 |
 
 - Gateway (SVI on the branch router) is always `.1`; the branch host's address in each VLAN is `.10`.
-- VLAN 1 is not used.
+- VLAN 1 is not used, and is suspended on every router (DISA ARST-RT-000260, Phase 5).
 - **VLAN 200 NETWORK_MGT** is in-band management inside a site (local switches, APs). It is separate from the lab's out-of-band network `10.255.0.0/16`.
 - **Only VLANs 10–255 can be routed** (have an SVI and a subnet), because the VLAN ID is the third octet. VLANs above 255 are Layer 2 only.
-- The DC uses VLAN 30 SERVERS only in v1: `10.0.30.0/24`, gateway `10.0.30.1` on dc-core-01, dc-srv-01 at `10.0.30.10`.
+- The DC uses two server VLANs, one per core: **VLAN 30 SERVERS** `10.0.30.0/24`, gateway `10.0.30.1` on dc-core-01, dc-srv-01 at `10.0.30.10` and dc-ns-01 at `10.0.30.12`; **VLAN 31 SERVERS2** `10.0.31.0/24` (Phase 5), gateway `10.0.31.1` on dc-core-02, dc-srv-02 at `10.0.31.11`. A DC server's data-plane address ends in the same number as its management address.
 
 ### Layer-2-only VLANs (no SVI, no subnet)
 
@@ -93,7 +95,7 @@ Every router's `Management0` sits in a dedicated VRF named **`MGMT`**, so manage
 | Device | Mgmt IP |
 |---|---|
 | dc-core-01 / dc-core-02 | `10.255.0.1` / `10.255.0.2` |
-| dc-srv-01 | `10.255.0.10` |
+| dc-srv-01 / dc-srv-02 / dc-ns-01 | `10.255.0.10` / `10.255.0.11` / `10.255.0.12` |
 | brN-rtr-01 | `10.255.N.1` |
 | brN-host-01 | `10.255.N.10` |
 | Nautobot | `10.255.100.10` |
@@ -106,11 +108,11 @@ Every router's `Management0` sits in a dedicated VRF named **`MGMT`**, so manage
 
 Rule: on a core, **the port number is the branch number.** On a branch, `eth1` goes to core-01, `eth2` to core-02, `eth3` to the LAN.
 
-| Device | eth1 | eth2 | eth3 | eth4 | eth5 | eth6 | eth7 |
-|---|---|---|---|---|---|---|---|
-| dc-core-01 | br1 | br2 | br3 | br4 | br5 | dc-core-02 | dc-srv-01 |
-| dc-core-02 | br1 | br2 | br3 | br4 | br5 | dc-core-01 | (empty) |
-| brN-rtr-01 | dc-core-01 | dc-core-02 | brN-host-01 (trunk) | | | | |
+| Device | eth1 | eth2 | eth3 | eth4 | eth5 | eth6 | eth7 | eth8 |
+|---|---|---|---|---|---|---|---|---|
+| dc-core-01 | br1 | br2 | br3 | br4 | br5 | dc-core-02 | dc-srv-01 | dc-ns-01 (Phase 5) |
+| dc-core-02 | br1 | br2 | br3 | br4 | br5 | dc-core-01 | dc-srv-02 (Phase 5) | (empty) |
+| brN-rtr-01 | dc-core-01 | dc-core-02 | brN-host-01 (trunk) | | | | | |
 
 ### Point-to-point links
 
@@ -132,6 +134,8 @@ Example, branch 3: `10.3.1.0/31` (core-01 `.0`, br3 `.1`) and `10.3.1.2/31` (cor
 |---|---|
 | brN-rtr-01 eth3 ↔ brN-host-01 eth1 | 802.1Q trunk, all 8 VLANs; host has one sub-interface per VLAN |
 | dc-core-01 eth7 ↔ dc-srv-01 eth1 | Access port, VLAN 30 |
+| dc-core-01 eth8 ↔ dc-ns-01 eth1 | Access port, VLAN 30 (Phase 5) |
+| dc-core-02 eth7 ↔ dc-srv-02 eth1 | Access port, VLAN 31 (Phase 5) |
 
 ## Routing
 
