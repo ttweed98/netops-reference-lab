@@ -51,6 +51,11 @@ def validate(schema, data):
 def semantic(data):
     for prefix in data.get("management", {}).get("allowed_sources", []):
         ipaddress.IPv4Network(prefix, strict=True)  # raises on a bad or host-bit-set prefix
+    # RFC 4271 §10: keepalive one third of the hold time. A schema cannot compare two fields.
+    for role, r in data.get("bgp", {}).get("roles", {}).items():
+        t = r.get("timers")
+        if t and t["keepalive_s"] * 3 > t["hold_s"]:
+            raise ValueError(f"{role}: keepalive {t['keepalive_s']} s is more than a third of hold {t['hold_s']} s")
 
 
 def main():
@@ -109,6 +114,9 @@ def main():
             "a maximum-routes warning at 100 %": lambda d: d["bgp"]["maximum_routes"].__setitem__("warning_percent", 100),
             "BFD written as a string": lambda d: roles(d)["bgp-core-downlink"].__setitem__("bfd", "yes"),
             "a public community ASN": lambda d: d["bgp"].__setitem__("community_asn", 3356),
+            "a hold time under 3 s (RFC 4271)": lambda d: roles(d)["bgp-core-ibgp"]["timers"].__setitem__("hold_s", 2),
+            "timers without a hold time": lambda d: roles(d)["bgp-core-ibgp"]["timers"].pop("hold_s"),
+            "a keepalive over a third of the hold time": lambda d: roles(d)["bgp-core-ibgp"]["timers"].__setitem__("keepalive_s", 5),
         },
     }
     for (fname, schema_name), cases in bad_cases.items():
@@ -118,8 +126,9 @@ def main():
             try:
                 mutate(data)
                 validate(schemas[schema_name], data)
+                semantic(data)
                 report(False, f"{schema_name}: rejects {label}", "accepted")
-            except ValidationError:
+            except (ValidationError, ValueError):
                 report(True, f"{schema_name}: rejects {label}")
             except (KeyError, IndexError) as err:
                 report(False, f"{schema_name}: rejects {label}", f"test data missing {err}")

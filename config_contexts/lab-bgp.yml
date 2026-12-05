@@ -29,6 +29,7 @@ bgp:
       send_community: false
       default_originate: false
       set_site_community: false
+      timers: null            # EOS default (60 s keepalive / 180 s hold); BFD finds a dead link in 0.9 s
     bgp-core-downlink:        # core side of a branch <-> core session
       expected_routes: 1      # the branch's own /16 only
       gtsm_max_hops: 1
@@ -36,6 +37,7 @@ bgp:
       send_community: false
       default_originate: true # D2: default only toward branches
       set_site_community: true  # SET, not additive: scrubs what the branch sent (RFC 7454 §11)
+      timers: null            # EOS default; BFD covers failover (docs/03 §5)
     bgp-core-ibgp:            # core <-> core over Loopback0
       expected_routes: 8      # 5 branch /16s + the DC server VLANs (D5), with room for one more
       gtsm_max_hops: null     # Loopback0 peering is not single-hop; GTSM applies to eBGP only
@@ -43,3 +45,10 @@ bgp:
       send_community: true    # keeps the 65000:<site> label across the cores (STIG SV-256048)
       default_originate: false
       set_site_community: false
+      # No BFD on Loopback0 iBGP: with EOS's 180 s hold timer a dead Ethernet6 took 179 s to
+      # notice (fault test ibgplink, 2026-12-05). Hold 9 s finds it in about 9 s; keepalive =
+      # hold / 3 (RFC 4271 §4.4, §10). Both cores get the same values (BGP uses the lower hold
+      # time of the two ends). A second core link (v2) is the real fix (docs/03 §3).
+      timers:
+        keepalive_s: 3
+        hold_s: 9

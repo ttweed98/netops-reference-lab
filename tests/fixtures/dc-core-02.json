@@ -263,7 +263,8 @@
           "expected_routes": 1,
           "gtsm_max_hops": 1,
           "send_community": false,
-          "set_site_community": false
+          "set_site_community": false,
+          "timers": null
         },
         "bgp-core-downlink": {
           "bfd": true,
@@ -271,7 +272,8 @@
           "expected_routes": 1,
           "gtsm_max_hops": 1,
           "send_community": false,
-          "set_site_community": true
+          "set_site_community": true,
+          "timers": null
         },
         "bgp-core-ibgp": {
           "bfd": false,
@@ -279,7 +281,11 @@
           "expected_routes": 8,
           "gtsm_max_hops": null,
           "send_community": true,
-          "set_site_community": false
+          "set_site_community": false,
+          "timers": {
+            "hold_s": 9,
+            "keepalive_s": 3
+          }
         }
       }
     },

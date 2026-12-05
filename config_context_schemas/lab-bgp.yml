@@ -47,7 +47,7 @@ data_schema:
     role:
       type: object
       additionalProperties: false
-      required: [expected_routes, gtsm_max_hops, bfd, send_community, default_originate, set_site_community]
+      required: [expected_routes, gtsm_max_hops, bfd, send_community, default_originate, set_site_community, timers]
       properties:
         expected_routes: {type: integer, minimum: 1, maximum: 100000}
         gtsm_max_hops:
@@ -58,3 +58,12 @@ data_schema:
         send_community: {type: boolean}
         default_originate: {type: boolean}
         set_site_community: {type: boolean}
+        timers:                       # null = EOS default (60/180), no line rendered
+          oneOf:
+            - {type: "null"}
+            - type: object
+              additionalProperties: false
+              required: [keepalive_s, hold_s]
+              properties:
+                keepalive_s: {type: integer, minimum: 1, maximum: 3600}
+                hold_s: {type: integer, minimum: 3, maximum: 7200}   # RFC 4271 §4.2: 0 or at least 3 s; 0 (no hold) not allowed here

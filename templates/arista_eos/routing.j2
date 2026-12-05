@@ -10,7 +10,7 @@
         bgp-core-ibgp      in and out: branch /16s le 24 and DC LAN /24s, no default (D5)
     - RFC 8212 is emulated with missing-policy deny in both directions; EOS is not
       compliant by default.
-    - GTSM, BFD, send-community and default-originate per role; maximum-routes =
+    - GTSM, BFD, send-community, default-originate and timers (iBGP 3/9) per role; maximum-routes =
       max(minimum, expected x multiplier) with a warning at the set percent (D4).
     - MD5 key per peer AS: the endpoint's Secret, resolved through its Secrets Group of
       the same name (DV-1 accepted for v1).
@@ -123,6 +123,9 @@ router bgp {{ _ri.autonomous_system.asn }}
    neighbor {{ n }} description {{ e.description or e.peer.routing_instance.device.name }}
 {% if r.gtsm_max_hops %}
    neighbor {{ n }} ttl maximum-hops {{ r.gtsm_max_hops }}
+{% endif %}
+{% if r.timers %}
+   neighbor {{ n }} timers {{ r.timers.keepalive_s }} {{ r.timers.hold_s }}
 {% endif %}
    neighbor {{ n }} route-map {{ af.import_policy }} in
    neighbor {{ n }} route-map {{ af.export_policy }} out
