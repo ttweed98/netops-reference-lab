@@ -54,7 +54,7 @@ Rules for multicast (PIM, MSDP, IGMP), MPLS/LDP/RSVP, L3VPN (VRF route targets a
 | ARST-RT-000060 | Enforce first AS | Met (EOS default) | Proven in session 5 |
 | ARST-RT-000150 | Disable inactive interfaces | Met | Unused ports shut, parked in VLAN 998 |
 | ARST-RT-000230 | Log where ACL drops happen | **Fixed** | `deny ip any any log` ends CP-ACL; `deny any log` ends MGMT-ACCESS |
-| ARST-RT-000260 | Disable non-essential services | Met | Telnet, HTTP, SNMP, NETCONF off; zero-touch disabled. **Open:** whether to suspend unused VLAN 1 |
+| ARST-RT-000260 | Disable non-essential services | Met / **Phase 5** | Telnet, HTTP, SNMP, NETCONF off; zero-touch disabled. VLAN 1 carries no port; **decided 2026-12-05: suspend it** (`state suspend` accepted on cEOS, `tests/ceos/phase5_check.sh`) |
 | ARST-RT-000280 | FIPS 198-1 routing-protocol authentication | DV-1 | MD5; TCP-AO trial on one session (docs/03 D7) |
 | ARST-RT-000340 | Restrict traffic to the router itself | Met | CP-ACL replaces Arista's permissive default |
 | ARST-RT-000350 | Drop fragments aimed at the router | **Fixed** | CP-ACL `5 deny ip any any fragments` |
@@ -75,11 +75,12 @@ The v1 routers have one kind of layer-2 port that matters: the port to a host (e
 
 | Rule | Requirement | Status | How |
 |---|---|---|---|
-| ARST-L2-000020 (CAT I) | 802.1X on endpoint ports | Phase 5 | Two RADIUS servers; needs cEOS 802.1X support and a supplicant on the Alpine hosts (to be proven) |
+| ARST-L2-000020 (CAT I) | 802.1X on endpoint ports | Phase 5 | Syntax accepted on cEOS, on trunk and access ports (2026-12-05). Two RADIUS servers over mutual TLS; EAP-TLS with a lab certificate per host, `wpa_supplicant` on the Alpine hosts (docs/02 §5.8); live proof to come |
 | ARST-L2-000050 | Root guard on ports to hosts | **Fixed** | `spanning-tree guard root` on host edge ports |
 | — (user-facing ports) | BPDU guard, edge port | **Fixed** | `spanning-tree portfast edge` (EOS's form), `spanning-tree bpduguard enable` |
 | ARST-L2-000070 | Loop guard on non-designated ports | N/A | No switch-to-switch links |
-| ARST-L2-000090 / 000100 / 000110 | DHCP snooping, IP source guard, ARP inspection | Phase 5 | With DHCP; cEOS support to be proven |
+| ARST-L2-000090 | DHCP snooping | Phase 5 | Accepted on cEOS with option 82; rendered on the branch gateways and proven live with Kea (docs/02 §5.8) |
+| ARST-L2-000100 / 000110 | IP source guard, ARP inspection | **DV-11** | cEOS 4.34.0F refuses both: "not supported on this hardware platform" (`tests/ceos/phase5_check.sh`, 2026-12-05) |
 | ARST-L2-000140 | Rapid STP where VLANs span switches | N/A | No VLAN spans two switches |
 | ARST-L2-000160 | Static trunks | Met | `switchport mode trunk`, no negotiation |
 | ARST-L2-000170 | Disabled ports in an unused VLAN | Met | VLAN 998 PARKING |
@@ -96,6 +97,7 @@ The v1 routers have one kind of layer-2 port that matters: the port to a host (e
 | DV-7 | The cEOS image reports an engineering build (ARST-ND-000860) | Version pinned and recorded (`standards/versions.md`); images never published | Not applicable to a container lab |
 | DV-8 | Before its first push, a Staged router presents EOS's self-signed certificate, so the executor's bootstrap eAPI session cannot verify it (NIST SP 800-52r2) | Staged routers only; management network is out-of-band; the certificate is installed and verified in the same run, and every later session verifies it | Closed per router at its first push (design doc §4.13) |
 | DV-10 | The two NTP servers serve the host's clock at stratum 10 instead of an upstream reference (decided 2026-12-05). Every lab container shares the host kernel clock and none may set it, so an upstream reference made routers refuse to sync whenever the host drifted over 128 ms | The host syncs from time.windows.com (Windows Time, steps on resync); `services/tests/check_host_clock.sh` measures it against the public pool before each wave (green under 0.128 s); both servers stay authenticated and redundant, and all devices share one consistent time for log correlation | v2 on hardware or VMs with their own clocks: servers disciplined from an upstream reference |
+| DV-11 | No IP source guard and no dynamic ARP inspection on host ports (ARST-L2-000100, -000110). cEOS 4.34.0F refuses `ip verify source` and `ip arp inspection` ("not supported on this hardware platform"), as it refuses uRPF (DV-6) | 802.1X with EAP-TLS on every host port (only a host holding a lab certificate gets on the network), DHCP snooping, fixed lab links, branch prefix allow-lists | v2 on a platform that supports both |
 
 ## Changes made by this audit
 
@@ -108,5 +110,5 @@ The v1 routers have one kind of layer-2 port that matters: the port to a host (e
 
 1. ~~Build the two syslog receivers (Phase 4, before the first push).~~ Done in session 8 (`docs/05-syslog-design.md`); every push since has proven a test message at both.
 2. Finish the L2S rule list from DISA's XCCDF (before Phase 5).
-3. Decide on suspending VLAN 1 (ARST-RT-000260).
-4. Prove 802.1X, DHCP snooping, IP source guard and ARP inspection on cEOS (Phase 5).
+3. ~~Decide on suspending VLAN 1 (ARST-RT-000260).~~ Decided 2026-12-05: suspend it (Phase 5 template).
+4. ~~Prove 802.1X, DHCP snooping, IP source guard and ARP inspection on cEOS (Phase 5).~~ Syntax proven 2026-12-05 (`tests/ceos/phase5_check.sh`): 802.1X and DHCP snooping accepted (live proof in Phase 5); IP source guard and ARP inspection refused (DV-11).

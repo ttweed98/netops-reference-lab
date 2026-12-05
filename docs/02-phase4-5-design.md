@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11); scheduled renewal under standing approval SA-001 (§4.13); router restarts and the boot drift on Management0 (§4.11); topology changes (§4.15). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11); scheduled renewal under standing approval SA-001 (§4.13); router restarts and the boot drift on Management0 (§4.11); topology changes (§4.15); Phase 5 access control and layer-2 protections from the cEOS proof (§5.8, done criteria §5.7). Phase 4 done 2026-12-05 (§4.12). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -34,8 +34,8 @@
 | # | Phase | Status |
 |---|---|---|
 | 0–3 | Repo, topology, Nautobot, TACACS+/NTP | Done |
-| 4 | Config generation + deploy (this document, §4) | In progress |
-| 5 | **DDI: DHCP + DNS + IPAM** (this document, §5) | New |
+| 4 | Config generation + deploy (this document, §4) | Done 2026-12-05 |
+| 5 | **DDI: DHCP + DNS + IPAM** (this document, §5), with RADIUS, 802.1X and DHCP snooping (§5.8) | Active |
 | 6 | Backups to Git | Was 5 |
 | 7 | Monitoring and evidence | Was 6 |
 | 8 | README + demo | Was 7 |
@@ -300,10 +300,7 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 
 **eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
 
-**To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
-- The push that moves eAPI to `LAB-MGMT` mid-commit: confirming from a new connection is proven (above); that the new connection verifies the new certificate is proven at br1's first push, under commit confirm
-- Live syslog over TLS to both receivers (`docs/05` §7 tests 3 and 5; DV-9 if TLS won't hold)
-- TCP-AO on one BGP session (`docs/03` D7)
+**Proven since (this list was "to prove" before the first push):** the push that moves eAPI to `LAB-MGMT` mid-commit, confirmed from a new connection that verifies the new certificate (br1's first push, 2026-12-04); live syslog over mutual TLS at both receivers (`docs/05` §7, tests 1–5 passed); TCP-AO on one BGP session was tried and is not supported on this host's kernel (`docs/03` D7, DV-1 stands).
 
 ### 4.12 Phase 4 done when
 
@@ -480,6 +477,29 @@ When br5 comes up, its host gets a lease from Kea, its name is registered by D2 
 - Kea HA pair serving all branch VLANs through relays; failover tested with one server stopped
 - Every Nautobot record resolves forward and reverse; DDNS names registered and removed with leases
 - Check tool all green; stopping a server turns its checks grey, never green
+- Routers: DHCP relay to both Kea servers on every routed LAN VLAN; DHCP snooping with option 82 on the branch gateways, proven live (Kea sees option 82) or recorded as a deviation; VLAN 1 suspended; DNS client lines and `logging format hostname fqdn` (clears the certificate hostname note, §4.11)
+- Two RADIUS servers over mutual TLS; 802.1X with EAP-TLS on every host edge port, proven live: a host with a lab certificate is authorised, one without is refused, and either RADIUS server alone is enough
+- `docs/04` L2S rules finished from DISA's list; ARST-L2-000100/000110 recorded as DV-11
+
+### 5.8 Access control and layer-2 protections (decided 2026-12-05)
+
+The STIG follow-ups planned for Phase 5 (`docs/04`: ARST-L2-000020, -000090, -000100, -000110; ARST-RT-000260), decided after the read-only proof `tests/ceos/phase5_check.sh` on br4 (cEOS 4.34.0F, 2026-12-05; every line in an aborted session, running config hash unchanged, no session left open):
+
+| Feature | cEOS 4.34.0F | Decision |
+|---|---|---|
+| VLAN 1 `state suspend` (ARST-RT-000260) | Accepted; VLAN 1 carries no port today | **Suspend it** (template `interfaces`) |
+| DHCP relay: `ip helper-address` to both Kea servers, `ip dhcp relay information option` | Accepted | On every routed LAN SVI |
+| DHCP snooping, `vlan`, `information option` (ARST-L2-000090) | Accepted; `show ip dhcp snooping` exists | **Include on the branch gateways, prove live:** Kea must see option 82 on relayed requests; if snooping has no effect on cEOS, a deviation instead |
+| IP source guard `ip verify source` (ARST-L2-000100) | **Refused**: "not supported on this hardware platform" | **DV-11** (`docs/04`) |
+| ARP inspection `ip arp inspection` (ARST-L2-000110) | **Refused**, the same way | **DV-11** |
+| RADIUS ×2 in VRF MGMT, server group `LAB-RADIUS`, source Management0 | Accepted (keys stored type 7) | Servers at `10.255.100.81/.82` |
+| RADIUS over TLS: `radius-server host … vrf MGMT tls ssl-profile …` | Accepted | **RADIUS over TLS (RFC 6614)**, mutual TLS like syslog: the router presents its lab certificate (`router-mgmt` already has client auth), the servers get certificates from a new Vault role. No shared secret, and not exposed to the 2024 Blast-RADIUS weakness of RADIUS over UDP (CVE-2024-3596). Falls back to UDP only by a recorded deviation (as DV-9 does for syslog) |
+| 802.1X: `dot1x system-auth-control`, `aaa authentication dot1x default group LAB-RADIUS`, per port `pae authenticator`, `port-control auto` (ARST-L2-000020, CAT I) | Accepted on the host's **trunk** port and on an access port; `host-mode multi-host` accepted but absent from the diff (the EOS default; to confirm live) | **EAP-TLS:** each host gets its own certificate from a new Vault role, key made on the host; `wpa_supplicant` (wired) on the Alpine hosts. Certificate-based, no passwords |
+| DNS client: `ip name-server vrf MGMT` ×2, `dns domain`, `logging format hostname fqdn` | Accepted; EOS writes `logging format hostname fqdn`, then `ip name-server`, then `dns domain` | Template `dns` (management plane resolvers, §5.4) |
+
+Accepted is not working: DHCP snooping, RADIUS over TLS and 802.1X each get a live test once their servers exist, before any router is pushed with them. Software for the RADIUS servers (with RADIUS over TLS and EAP-TLS), its version pin and the server image are chosen at that step, with the same build-from-pinned-source rule as TACACS+ and syslog.
+
+**Still open, decided at the live test:** whether 802.1X also goes on the DC server ports (dc-srv-01/02, dc-ns-01), which carry Kea and DNS: a RADIUS outage would then also reach DHCP and DNS at the next re-authentication. The branch host ports come first.
 
 ---
 
