@@ -1,6 +1,13 @@
 """DNS intent from Nautobot's DNS Models app, and what the name servers need from it
 (design doc §5.3, §5.10).
 
+    publish  (called by orchestrator/dns.py, never on its own) reads the live zone from
+             the hidden primary by a zone transfer signed with the executor's TSIG key,
+             works out what differs from Nautobot for the record types Nautobot owns
+             here (A, PTR and the apex NS set), and sends one RFC 2136 update per zone
+             signed with the same key. Other record types found in a zone are left
+             alone and reported. The SOA is BIND's (it raises the serial on each update).
+
     render   writes services/dns/rendered/<view>/ (git-ignored) for the BIND containers:
                zones.txt      one zone per line
                servers.txt    "primary <ip>" and "secondary <ip>" lines: the hidden primary
@@ -18,6 +25,14 @@ NS set (one set of servers per plane); anything else is refused.
 import ipaddress
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import dns.message
+import dns.query
+import dns.rcode
+import dns.rdatatype
+import dns.tsig
+import dns.update
+import dns.zone
 
 from executor.hosts import nautobot_get
 
@@ -144,3 +159,79 @@ def render(view: str, get=nautobot_get, out_root: Path = RENDERED) -> dict:
                         "detail": f"{len(all_zones)} zones, primary {srv['primary'][0]} {srv['primary'][1]}, "
                                   f"secondaries {', '.join(f'{n} {ip}' for n, ip in srv['secondaries'])}"}],
             "actions": [f"wrote {out / n}" for n in files]}
+
+
+# ---------------------------------------------------------------- publishing (RFC 2136)
+
+MANAGED = ("A", "NS", "PTR")
+TIMEOUT_S = 5
+
+
+def tsig_key(view: str, read=None) -> dns.tsig.Key:
+    """The executor's TSIG key for one plane, from Vault (policy: only its own key)."""
+    if read is None:
+        from executor.vault import read_secret as read
+    k = read(f"lab/dns/{view}-executor")
+    if k.get("algorithm") != "hmac-sha256":
+        raise DNSIntentError(f"lab/dns/{view}-executor: algorithm {k.get('algorithm')}, expected hmac-sha256")
+    return dns.tsig.Key(k["name"], k["secret"], algorithm=dns.tsig.HMAC_SHA256)
+
+
+def intended(zone: Zone) -> set[tuple[str, str, str]]:
+    """(owner FQDN, type, value) for every record Nautobot holds in this zone."""
+    out = {(zone.name, "NS", f"{n}.") for n in zone.ns}
+    out |= {(zone.fqdn(rel), "A", ip) for rel, ip in zone.a.items()}
+    out |= {(zone.fqdn(rel), "PTR", f"{target}.") for rel, target in zone.ptr.items()}
+    return out
+
+
+def read_live(zone_name: str, primary: str, key, xfr=None) -> dict:
+    """The zone as the hidden primary holds it: managed records, serial, and anything else."""
+    xfr = xfr or (lambda: dns.zone.from_xfr(
+        dns.query.xfr(primary, zone_name, keyring=key, relativize=False, timeout=TIMEOUT_S, lifetime=30),
+        relativize=False))
+    z = xfr()
+    records, other, serial = set(), [], None
+    for name, ttl, rdata in z.iterate_rdatas():
+        owner, rtype = name.to_text().rstrip("."), dns.rdatatype.to_text(rdata.rdtype)
+        if rtype == "SOA":
+            serial = rdata.serial
+        elif rtype in MANAGED:
+            records.add((owner, rtype, rdata.to_text()))
+        else:
+            other.append(f"{owner} {rtype} {rdata.to_text()}")
+    return {"records": records, "serial": serial, "other": sorted(other)}
+
+
+def diff(want: set, have: set) -> dict:
+    """What one update must add and delete so the live managed records equal intent."""
+    return {"add": sorted(want - have), "delete": sorted(have - want)}
+
+
+def send_update(zone_name: str, primary: str, key, ttl: int, add: list, delete: list, send=None) -> tuple[bool, str]:
+    """One signed RFC 2136 update for one zone: deletes, then adds. (ok, response code)."""
+    msg = dns.update.UpdateMessage(zone_name + ".", keyring=key)
+    for owner, rtype, value in delete:
+        msg.delete(owner + ".", rtype, value)
+    for owner, rtype, value in add:
+        msg.add(owner + ".", ttl, rtype, value)
+    resp = (send or (lambda m: dns.query.tcp(m, primary, timeout=TIMEOUT_S)))(msg)
+    rcode = dns.rcode.to_text(resp.rcode())
+    return rcode == "NOERROR", rcode
+
+
+def answers(server: str, owner: str, rtype: str, ask=None) -> set[str] | None:
+    """What one server answers for one name and type. None when it does not answer at all."""
+    q = dns.message.make_query(owner + ".", rtype)
+    try:
+        resp = (ask or (lambda m: dns.query.udp(m, server, timeout=2)))(q)
+    except Exception:  # timeout or unreachable: unknown, never an empty (green) answer
+        return None
+    if dns.rcode.to_text(resp.rcode()) not in ("NOERROR", "NXDOMAIN"):
+        return None
+    return {r.to_text() for rrset in resp.answer for r in rrset if dns.rdatatype.to_text(r.rdtype) == rtype}
+
+
+def serial_at(server: str, zone_name: str, ask=None) -> int | None:
+    vals = answers(server, zone_name, "SOA", ask)
+    return int(next(iter(vals)).split()[2]) if vals else None

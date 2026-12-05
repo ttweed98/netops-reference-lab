@@ -5,6 +5,7 @@
     uv run python -m orchestrator renew --scheduled
     uv run python -m orchestrator topology
     uv run python -m orchestrator hosts [node ...]
+    uv run python -m orchestrator dns [view]
 
     push         one change (design doc §4.7)
       --rehearse   every step, real commit, then always roll back
@@ -19,12 +20,15 @@
                  (containerlab restarts the router it is cabled to; typed run-ID approval)
     hosts        give Linux nodes their data-plane address and route from Nautobot (§5.9);
                  every DC server if none named; typed run-ID approval; undone if verify is red
+    dns          publish Nautobot's A, PTR and NS records for one DNS view (default mgmt) to its
+                 hidden primary as signed RFC 2136 updates (§5.10); verified on both secondaries;
+                 typed run-ID approval; inverse update if verify is red
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
 "renewed" or "no change"; for renew --scheduled, everything green; for topology,
-"applied" or "applied (push required)", or nothing to add; for hosts, "applied" or "no change".
+"applied" or "applied (push required)", or nothing to add; for hosts, "applied" or "no change"; for dns, "published" or "no change".
 """
 
 import sys
@@ -51,6 +55,13 @@ def main(argv: list[str]) -> int:
         from orchestrator.topology import APPLIED_PUSH, run_topology
         rec = run_topology(ExecutorClient, Store)
         return 0 if rec is None or rec.data["outcome"] in ("applied", APPLIED_PUSH) else 1
+    if args[:1] == ["dns"]:
+        if len(args) > 2:
+            print("dns: at most one view name (default mgmt)")
+            return 2
+        from orchestrator.dns import run_dns
+        rec = run_dns(args[1] if len(args) == 2 else "mgmt", Store)
+        return 0 if rec.data["outcome"] in ("published", "no change") else 1
     if args[:1] == ["hosts"]:
         from orchestrator.hosts import run_hosts
         rec = run_hosts(args[1:], Store)
