@@ -32,7 +32,7 @@ The DoD-specific parts of these STIGs (DoD banner wording, DODIN backbone, CAC) 
 | ARST-ND-000470 | FIPS-approved algorithms for authentication | **Fixed** | `fips restrictions`; `entropy source haveged` (cEOS: "hardware" not supported; the STIG fix text allows haveged) |
 | ARST-ND-000490 | End idle sessions after 10 minutes | Met | 5 minutes on SSH and console (standard F) |
 | ARST-ND-000550 | Role-based access control | Met | TACACS+ command authorization: `svc-collector` limited to `show`/`terminal` |
-| ARST-ND-000600 | Redundant authenticated time sources | Met | Two NTP servers, key 1, `ntp authenticate` |
+| ARST-ND-000600 | Redundant authenticated time sources | Met / **DV-10** | Two NTP servers, key 1, `ntp authenticate`; they serve the host clock, which syncs from time.windows.com |
 | ARST-ND-000660 | SNMP authenticated with FIPS HMAC | N/A | SNMP is off (EOS default) |
 | ARST-ND-000690 | FIPS HMAC for remote sessions | **Fixed** | `mac` SHA-2 only (the default also offers `hmac-sha1`) |
 | ARST-ND-000700 | FIPS encryption for remote sessions | Met (EOS default) | Default ciphers are AES-GCM and AES-CTR only |
@@ -95,6 +95,7 @@ The v1 routers have one kind of layer-2 port that matters: the port to a host (e
 | DV-6 | No anti-spoofing on LAN gateways (ARST-RT-000450, CAT I). cEOS rejects both `ip verify unicast source` and an inbound ACL on a VLAN interface ("not supported on this hardware platform") | Hosts are lab containers on fixed links; branch prefix allow-lists stop a spoofed prefix from being advertised | v2 on platforms with uRPF (BCP 38 / RFC 2827) |
 | DV-7 | The cEOS image reports an engineering build (ARST-ND-000860) | Version pinned and recorded (`standards/versions.md`); images never published | Not applicable to a container lab |
 | DV-8 | Before its first push, a Staged router presents EOS's self-signed certificate, so the executor's bootstrap eAPI session cannot verify it (NIST SP 800-52r2) | Staged routers only; management network is out-of-band; the certificate is installed and verified in the same run, and every later session verifies it | Closed per router at its first push (design doc §4.13) |
+| DV-10 | The two NTP servers serve the host's clock at stratum 10 instead of an upstream reference (decided 2026-12-05). Every lab container shares the host kernel clock and none may set it, so an upstream reference made routers refuse to sync whenever the host drifted over 128 ms | The host syncs from time.windows.com (Windows Time, steps on resync); `services/tests/check_host_clock.sh` measures it against the public pool before each wave (green under 0.128 s); both servers stay authenticated and redundant, and all devices share one consistent time for log correlation | v2 on hardware or VMs with their own clocks: servers disciplined from an upstream reference |
 
 ## Changes made by this audit
 
