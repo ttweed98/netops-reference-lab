@@ -301,6 +301,8 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 
 ### 4.12 Phase 4 done when
 
+**Done 2026-12-05.** Evidence for each line: start-of-session health checks; CI on `main`; the orchestrator's run records in `netops-lab-backups` (one per push, rehearsal and renewal); `executor diff` on all six (only the re-encoded TACACS+/NTP key lines, docs/02 §4.11); 9 of 9 BGP sessions and the docs/03 §8 fault tests; TACACS+ at privilege 15 and NTP synchronised in every push's verification; docs/05 §7 tests 1–5; `executor certificate --check` green on all six, renewal built (§4.13); every router Active.
+
 - Custom image running; Vault up and unsealed; worker on `netops-mgmt`
 - CI green on `main`
 - Every router configured from intent, with no hand-typed config

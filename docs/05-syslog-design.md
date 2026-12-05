@@ -66,6 +66,15 @@ management security
 4. **Failover:** with `syslog-01` stopped, messages still arrive at `syslog-02`; after restart, both receive again.
 5. A login, a failed login and a config change on br1 all appear (the STIG accounting lines from `docs/04`).
 
+**Results (all passed):**
+
+| Test | When and how | Result |
+|---|---|---|
+| 1, 2 | 2026-12-04, `services/tests/check_syslog.py` (16 checks) | Both receivers healthy and verified by the lab root; a lab client accepted, a client without a certificate and one from another CA refused |
+| 3 | Every push since 2026-12-04 (orchestrator verification) | `send log` test message stored at both receivers, from each of the six routers |
+| 4 | 2026-12-05, `tests/ceos/syslog_live_check.py failover`, br1 sending | syslog-01 stopped: br1's message reached syslog-02 in 0.1 s. syslog-01 back (31 s down, new certificate from Vault): br1's first message reached it 0.2 s after it was healthy, with no action on the router. **EOS does not queue for a receiver that is down:** the message sent during the outage is only at syslog-02. That is what the second receiver is for |
+| 5 | 2026-12-05, `… syslog_live_check.py events` on br1 | All at both receivers: `%AAA-5-LOGIN` and `%AAA-5-LOGOUT` (user, source address, `sshd`), `%AAA-4-LOGIN_FAILED` (user, source, reason), and six config-session lines for a timed commit and its abort, ending in "The system configuration has been rolled back" |
+
 ## 8. Fallback
 
 If cEOS accepts the TLS lines but cannot hold a TLS session in practice (the container uses the Linux network stack, as with TCP-AO), the routers send RFC 5424 over plain TCP instead, recorded as **DV-9** with compensating controls: an out-of-band management network, and a plain-TCP listener added on the receivers that accepts only `10.255.0.0/16`. The receivers keep TLS for any client that can use it. The config-context schema allows `tls` only, so the fallback needs a recorded DV-9 decision and a schema change; it can't creep in unnoticed.

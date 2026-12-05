@@ -8,9 +8,10 @@ published standard.
 **Live build status:** [devnetauto.com/lab](https://devnetauto.com/lab), read from
 [`status.json`](status.json) in this repository.
 
-> **v1 is in progress.** The topology and the source of truth are built and
-> verified. Config generation, backups and telemetry follow. See the status page
-> for where the build is today.
+> **v1 is in progress.** The topology, the source of truth and config
+> generation with deployment are built and verified: every router is configured
+> from Nautobot by the lab's own executor and orchestrator. DHCP/DNS, backups and
+> telemetry follow. See the status page for where the build is today.
 
 ![NetOps Reference Lab v1 topology](docs/img/topology-v1.svg)
 

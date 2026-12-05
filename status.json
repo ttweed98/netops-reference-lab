@@ -6,13 +6,19 @@
     { "n": 1, "name": "Topology in containerlab", "status": "done" },
     { "n": 2, "name": "Nautobot as source of truth", "status": "done" },
     { "n": 3, "name": "TACACS+ and NTP services", "status": "done" },
-    { "n": 4, "name": "Config generation and deploy", "status": "active" },
-    { "n": 5, "name": "DDI: DHCP, DNS and IPAM", "status": "next" },
+    { "n": 4, "name": "Config generation and deploy", "status": "done" },
+    { "n": 5, "name": "DDI: DHCP, DNS and IPAM", "status": "active" },
     { "n": 6, "name": "Backups to Git", "status": "next" },
     { "n": 7, "name": "Monitoring and evidence", "status": "next" },
     { "n": 8, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
+    {
+      "date": "2026-12-05",
+      "phase": 4,
+      "title": "Phase 4 done: every router built from intent, and its logs proven",
+      "body": "Phase 4 is complete. Every router is configured from Nautobot by the lab's own executor and orchestrator, with a typed approval, a commit-confirm timer and verification before each change is kept, and a run record for every change. The last tests were live from a branch router: a login, a failed login and a configuration change each reached both log receivers over mutual TLS, and when one receiver was stopped the other kept every message; the stopped one was reached again the moment it came back. The routers do not hold messages for a receiver that is down, which is why there are two. Next is Phase 5: DHCP, DNS and IP address management."
+    },
     {
       "date": "2026-12-05",
       "phase": 4,
