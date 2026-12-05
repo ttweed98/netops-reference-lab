@@ -22,6 +22,12 @@
         default route still on eth0) and reaches its gateway. Every DC server if none
         named. Changes go only through `orchestrator hosts` (approval and run record).
 
+    uv run python -m executor dns render [view]
+        Read Nautobot's DNS Models intent for one view (default mgmt) and write the
+        BIND containers' first-start files to services/dns/rendered/<view>/ (design
+        doc §5.10): the zone list, the primary and secondaries, and each zone's SOA,
+        NS and in-zone name-server addresses. No name server is contacted.
+
 Each prints one line per router (or node) and writes the evidence records to
 /mnt/c/Users/tonyt/Downloads/<command>-<UTC time>.json. The exit code is 0 only if
 every router is green.
@@ -32,7 +38,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import eapi, hosts, inventory, vault
+from executor import dns, eapi, hosts, inventory, vault
 from executor.accounts import read_accounts
 from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
@@ -78,10 +84,21 @@ def report(command: str, results) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts"):
+    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns"):
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
+    if command == "dns":
+        if args[:1] != ["render"] or len(args) > 2:
+            print("dns: only `dns render [view]` here (publishing goes through `python -m orchestrator dns`)")
+            return 2
+        view = args[1] if len(args) == 2 else "mgmt"
+        try:
+            rec = dns.render(view)
+        except dns.DNSIntentError as err:
+            rec = {"device": f"dns view {view}", "status": "red", "checks": [{"check": "intent", "status": "red",
+                                                                               "detail": str(err)}]}
+        return report("dns-render", {view: _Done(rec)})
     if command == "hosts":
         if "--check" not in args:
             print("hosts: only --check here; changes go through `python -m orchestrator hosts`")

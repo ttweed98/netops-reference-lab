@@ -1,6 +1,8 @@
-# Lab services: 2x TACACS+ (standard E), 2x NTP (standard G) and 2x syslog
-# (docs/05-syslog-design.md). Vault must be up and unsealed first: the syslog
-# receivers get their certificates from it at start.
+# Lab services: 2x TACACS+ (standard E), 2x NTP (standard G), 2x syslog
+# (docs/05-syslog-design.md) and the management-plane DNS: a hidden primary and two
+# secondaries (docs/02 §5.3, §5.10). Vault must be up and unsealed first: the syslog
+# receivers get their certificates and the name servers their TSIG keys from it at
+# start. The name servers also need `python -m executor dns render mgmt` run once.
 # Start the lab first: these join containerlab's netops-mgmt network.
 # Run from this folder: docker compose up -d --build
 
@@ -28,6 +30,15 @@ x-syslog: &syslog
     SYSLOG_ROLE_ID: ${SYSLOG_ROLE_ID}
     SYSLOG_SECRET_ID: ${SYSLOG_SECRET_ID}
     SYSLOG_RETENTION_DAYS: "90"
+
+x-dns: &dns
+  build: ./dns
+  image: netops-bind:9.20.30
+  tmpfs:
+    - /run/named       # TSIG keys, pid and session key: memory only
+  environment: &dns-env
+    DNS_PLANE: mgmt
+    DNS_ALLOW_QUERY: 10.255.0.0/16
 
 services:
   tacacs-01:
@@ -82,7 +93,61 @@ services:
       mgmt:
         ipv4_address: 10.255.100.72
 
+  ns-mgmt-pri:
+    <<: *dns
+    environment:
+      <<: *dns-env
+      DNS_ROLE: primary
+      DNS_NAME: ns-mgmt-pri
+      DNS_IP: 10.255.100.60
+      DNS_ROLE_ID: ${DNS_PRI_ROLE_ID}
+      DNS_SECRET_ID: ${DNS_PRI_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/dns-tls/lab-root.pem:ro
+      - ./dns/rendered/mgmt:/etc/bind/rendered:ro
+      - ns-mgmt-pri-data:/var/lib/bind
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.60
+
+  ns-mgmt-01:
+    <<: *dns
+    environment:
+      <<: *dns-env
+      DNS_ROLE: secondary
+      DNS_NAME: ns-mgmt-01
+      DNS_IP: 10.255.100.61
+      DNS_ROLE_ID: ${DNS_SEC_ROLE_ID}
+      DNS_SECRET_ID: ${DNS_SEC_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/dns-tls/lab-root.pem:ro
+      - ./dns/rendered/mgmt:/etc/bind/rendered:ro
+      - ns-mgmt-01-data:/var/lib/bind
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.61
+
+  ns-mgmt-02:
+    <<: *dns
+    environment:
+      <<: *dns-env
+      DNS_ROLE: secondary
+      DNS_NAME: ns-mgmt-02
+      DNS_IP: 10.255.100.62
+      DNS_ROLE_ID: ${DNS_SEC_ROLE_ID}
+      DNS_SECRET_ID: ${DNS_SEC_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/dns-tls/lab-root.pem:ro
+      - ./dns/rendered/mgmt:/etc/bind/rendered:ro
+      - ns-mgmt-02-data:/var/lib/bind
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.62
+
 volumes:
+  ns-mgmt-pri-data:
+  ns-mgmt-01-data:
+  ns-mgmt-02-data:
   syslog-01-tls:
   syslog-01-logs:
   syslog-02-tls:

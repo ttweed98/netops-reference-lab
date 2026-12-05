@@ -6,3 +6,7 @@ path "secret/data/lab/aaa/local"                 { capabilities = ["read"] }
 # Signs router management certificates from CSRs generated on the router
 # (keys never leave the device; design doc §4.2, option A).
 path "pki_int/sign/router-mgmt" { capabilities = ["update"] }
+
+# The executor's TSIG key for the management DNS (docs/02 §5.10): RFC 2136 updates
+# to the hidden primary and zone reads from it. Not the transfer key.
+path "secret/data/lab/dns/mgmt-executor" { capabilities = ["read"] }

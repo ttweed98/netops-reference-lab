@@ -28,12 +28,13 @@ from hvac.exceptions import Forbidden, InvalidRequest
 ROOT = Path(__file__).resolve().parent.parent.parent
 CONTAINER = "netops-vault-vault-1"
 OWN = {
-    "executor": ["lab/aaa/accounts/svc-executor", "lab/aaa/local"],
+    "executor": ["lab/aaa/accounts/svc-executor", "lab/aaa/local", "lab/dns/mgmt-executor"],
     "collector": ["lab/aaa/accounts/svc-collector"],
 }
 NOT_OWN = {
-    "executor": ["lab/aaa/accounts/svc-collector", "lab/aaa/tacacs", "lab/aaa/local-hash"],
-    "collector": ["lab/aaa/accounts/svc-executor", "lab/aaa/local", "lab/ntp"],
+    "executor": ["lab/aaa/accounts/svc-collector", "lab/aaa/tacacs", "lab/aaa/local-hash", "lab/dns/mgmt-xfr"],
+    "collector": ["lab/aaa/accounts/svc-executor", "lab/aaa/local", "lab/ntp", "lab/dns/mgmt-executor",
+                  "lab/dns/mgmt-xfr"],
 }
 
 
