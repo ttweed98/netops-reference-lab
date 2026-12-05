@@ -41,7 +41,7 @@ The DoD-specific parts of these STIGs (DoD banner wording, DODIN backbone, CAC) 
 | ARST-ND-000810 | Authenticate administrators through a server | Met | Two TACACS+ servers, local only when both are down |
 | ARST-ND-000820 | Back up configuration when it changes | Phase 4 / 6 | A pre-change snapshot in every run record (design doc §4.10); scheduled Golden Config backups in Phase 6 |
 | ARST-ND-000840 | Certificates from an approved provider | Met at first push | Lab CA in Vault, key generated on the router (design doc §4.2, §4.13) |
-| ARST-ND-000850 | Send logs to a central server | **Fixed (config)** / Phase 4 (servers) | `logging vrf MGMT host` ×2, source Management0. The two receivers are built in Phase 4 before the first push |
+| ARST-ND-000850 | Send logs to a central server | **Fixed** | `logging vrf MGMT host` ×2 over mutual TLS, source Management0, to the two rsyslog receivers (`docs/05-syslog-design.md`); each push's verification proves a test message arrives at both |
 | ARST-ND-000860 | Vendor-supported release | **DV-7** | cEOS 4.34.0F, pinned; the container image reports itself as an engineering build |
 
 ## Router
@@ -106,7 +106,7 @@ The v1 routers have one kind of layer-2 port that matters: the port to a host (e
 
 ## Open from this audit
 
-1. Build the two syslog receivers (Phase 4, before the first push).
+1. ~~Build the two syslog receivers (Phase 4, before the first push).~~ Done in session 8 (`docs/05-syslog-design.md`); every push since has proven a test message at both.
 2. Finish the L2S rule list from DISA's XCCDF (before Phase 5).
 3. Decide on suspending VLAN 1 (ARST-RT-000260).
 4. Prove 802.1X, DHCP snooping, IP source guard and ARP inspection on cEOS (Phase 5).

@@ -78,7 +78,7 @@ The read path and the write path stay separate: Collector tasks use read-only cr
 | nautobot-secrets-providers (`hashicorp` extra) | 4.1.0 | 2026-10-14 | Nautobot ≥ 3.1.0 |
 | nautobot-dns-models | 3.0.0 | 2026-11-10 | Nautobot ≥ 3.1.0 (used in Phase 5; installed now so the image is built once) |
 
-The Nautobot BGP Models app joins the image when BGP intent moves into it (decision D1 in `docs/03-bgp-design.md`). Its version is pinned at that step, against Nautobot 3.2.10.
+The Nautobot BGP Models app joined the image when BGP intent moved into it (decision D1 in `docs/03-bgp-design.md`): nautobot-bgp-models 3.1.1, pinned against Nautobot 3.2.10 (image `netops-nautobot:3.2.10-lab2`).
 
 Golden Config settings: intended, backup and compliance **on**; `enable_deploy` and `enable_plan` **off** (Nautobot never changes the network); `enable_postprocessing` **on** (§4.2). Jinja environment as the GC docs recommend: `StrictUndefined`, `trim_blocks: true`, `lstrip_blocks: false`.
 

@@ -143,13 +143,21 @@ class Lab:
     def __init__(self):
         self.r = {x.name: x for x in routers()}
         self.acct = read_accounts()[EXECUTOR]
+        self.odd = set()          # routers whose BGP summary came back without the default VRF
 
     def run(self, name, cmds, fmt="json"):
         x = self.r[name]
         return eapi.run(x.ip, self.acct, cmds, x.status, fmt)
 
     def bgp_peers(self, name):
-        return self.run(name, ["show ip bgp summary"])[0]["vrfs"]["default"]["peers"]
+        reply = self.run(name, ["show ip bgp summary"])[0]
+        vrf = reply.get("vrfs", {}).get("default")
+        if vrf is None:   # seen on br1 right after a TCP-AO reset (2026-12-05): no default VRF at all
+            if name not in self.odd:
+                self.odd.add(name)
+                log(f"    ({name}: show ip bgp summary has no default VRF; reply: {json.dumps(reply)[:300]})")
+            return {}
+        return vrf.get("peers", {})
 
     def established(self):
         return {(n, ip): p["peerState"] for n in self.r for ip, p in self.bgp_peers(n).items()}
@@ -183,8 +191,8 @@ def wait(label, test, limit, poll=1.0):
         try:
             if test():
                 return round(time.monotonic() - t0, 2)
-        except eapi.EapiError as err:
-            log(f"    ({label}: read failed: {err})")
+        except (eapi.EapiError, KeyError) as err:
+            log(f"    ({label}: read failed: {type(err).__name__}: {err})")
         if time.monotonic() - t0 > limit:
             return None
         time.sleep(poll)
@@ -559,26 +567,47 @@ def effect_defaults(lab, n, t_commit, test):
 
 def effect_tcpao(lab, n, t_commit, test):
     br, nbr = f"br{n}-rtr-01", f"10.{n}.1.2"
-    lab.run(br, [f"clear ip bgp {nbr}"])
-    log(f"  reset the session so it must start again with TCP-AO: clear ip bgp {nbr} on {br}")
+    try:
+        _tcpao_watch(lab, n, test, br, nbr)
+    finally:
+        # evidence either way (2026-12-05: right after the AO commit, br1 once returned an empty BGP
+        # summary and once refused "clear ip bgp" with "could not run command")
+        for name in (br, CORE):
+            recent_log(name, ["Bgp", "agent", "ProcMgr", "AO", "shared-secret", "auth", "ADJCHANGE",
+                              "NOTIFICATION", "crash", "restart", "terminated"])
+            cores = container(name, "ls -l --time-style=+%H:%M:%S /var/core 2>/dev/null | tail -5")
+            log(f"    {name} /var/core: {cores or '(empty or absent)'}")
+
+
+def _tcpao_watch(lab, n, test, br, nbr):
+    try:
+        lab.run(br, [f"clear ip bgp {nbr}"])
+        log(f"  reset the session so it must start again with TCP-AO: clear ip bgp {nbr} on {br}")
+    except eapi.EapiError as err:
+        log(f"  clear ip bgp {nbr} on {br} refused right after the commit: {err}")
+        record["tcpao_clear_refused"] = str(err)
     wait("session down", lambda: peer(lab, br, nbr).get("peerState") != "Established", 10, poll=0.2)
-    t = wait("Established with TCP-AO", lambda: peer(lab, br, nbr).get("peerState") == "Established", 60, poll=1)
+    t = wait("Established with TCP-AO", lambda: peer(lab, br, nbr).get("peerState") == "Established", 90, poll=1)
     states_ = (peer(lab, br, nbr).get("peerState"), peer(lab, CORE, f"10.{n}.1.3").get("peerState"))
-    text = lab.run(br, [f"show ip bgp neighbors {nbr}"], "text")[0].get("output", "")
-    for l in text.splitlines():
-        if re.search(r"auth|ao|shared|md5|password", l, re.I) and "Received" not in l:
-            log(f"    {l.strip()}")
+    try:
+        text = lab.run(br, [f"show ip bgp neighbors {nbr}"], "text")[0].get("output", "")
+        for l in text.splitlines():
+            if re.search(r"auth|\bao\b|shared|md5|password", l, re.I) and "Received" not in l:
+                log(f"    {l.strip()}")
+    except eapi.EapiError as err:
+        log(f"    show ip bgp neighbors {nbr} on {br} failed: {err}")
     if test == "tcpao":
         record["tcpao"] = "established" if t is not None else "not established"
-        log(f"  TCP-AO TRIAL: {record['tcpao'].upper()}" + (f" after {t} s" if t is not None else " in 60 s")
+        log(f"  TCP-AO TRIAL: {record['tcpao'].upper()}" + (f" after {t} s" if t is not None else " in 90 s")
             + f" ({br} {states_[0]}, {CORE} {states_[1]})")
         check("TCP-AO trial result recorded (either outcome is a result, docs/03 D7)", True, record["tcpao"])
     else:
         record["tcpao_wrong"] = "established" if t is not None else "not established"
-        check("mismatched TCP-AO keys: the session stays down for 60 s (TCP-AO enforced)", t is None,
+        check("mismatched TCP-AO keys: the session stays down for 90 s (TCP-AO enforced)", t is None,
               f"{br} {states_[0]}, {CORE} {states_[1]}" if t is None else f"ESTABLISHED after {t} s: not enforced")
     p = peer(lab, br, f"10.{n}.1.0")
-    check(f"{br} session to dc-core-01 stays Established", p.get("peerState") == "Established")
+    check(f"{br} session to dc-core-01 stays Established", p.get("peerState") == "Established",
+          f"state {p.get('peerState')}")
 
 
 def build(lab, test, n, noop_router):

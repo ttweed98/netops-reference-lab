@@ -44,6 +44,8 @@ AS numbers follow the site number, matching the readable addressing (management 
 
 *Known v1 limitation:* if Ethernet6 fails, the iBGP session drops with it. Branches stay dual-homed and still reach both cores, but each core loses the routes only the other core holds, such as the other core's server VLAN. A second core-to-core link (or a port-channel) is the fix and is listed for v2 alongside the DC spine/leaf. Fault scenario in §8.
 
+*Detection time (measured 2026-12-05, `bgp_fault_check.py ibgplink`):* a session between loopbacks over a static route does not end when the link dies; it ends when its hold timer runs out. With EOS's default 180 s hold time, iBGP went down **179 s** after Ethernet6 failed. Decision (Tony, 2026-12-05): **keepalive 3 s, hold 9 s** on the iBGP session (config context `lab-bgp`, role `bgp-core-ibgp`; keepalive one third of the hold time, RFC 4271 §4.4 and §10), rendered as `neighbor … timers 3 9` on both cores. Measured after the change: **7.4 s**. The eBGP sessions keep EOS's default timers, because BFD covers them (§5). The second core link stays the real fix, in v2.
+
 ## 4. Route policy `[INTENT → EXECUTOR]`
 
 All of these lines are rendered per neighbor from Nautobot. None is hand-written.
@@ -60,7 +62,7 @@ All of these lines are rendered per neighbor from Nautobot. None is hand-written
 Notes:
 
 - The community uses `set` without `additive`, so any communities a branch sends are scrubbed on entry (RFC 7454 §11). The community gives monitoring a per-site label.
-- **Line order.** EOS writes neighbor lines in this order, and the template follows it so compliance shows only real drift: `remote-as`, `next-hop-self`, `update-source`, `bfd`, `description`, `ttl maximum-hops`, `route-map … in`, `route-map … out`, `password`, `send-community`, `default-originate`, `maximum-routes`. `network` statements go under `address-family ipv4`.
+- **Line order.** EOS writes neighbor lines in this order, and the template follows it so compliance shows only real drift: `remote-as`, `next-hop-self`, `update-source`, `bfd`, `description`, `ttl maximum-hops`, `route-map … in`, `route-map … out`, `password`, `send-community`, `default-originate`, `maximum-routes`. `timers` (iBGP only) comes after `description` and before `route-map … in`, proven identical on both cores by `tests/ceos/candidate_check.py` (2026-12-05). The iBGP neighbor has no `ttl maximum-hops`, so where `timers` falls relative to that line is not yet seen. `network` statements go under `address-family ipv4`.
 - The STIG's sample bogon list denies 10.0.0.0/8. Our whole data plane is 10.x, so that list is **not** used. A per-neighbor allow-list rejects bogons by construction (DV-2).
 
 ## 5. Session protection
@@ -69,9 +71,10 @@ Notes:
 |---|---|---|
 | Authentication | MD5, **unique key per peer AS**. Key path in Vault: `secret/lab/bgp/as650NN`. Nautobot **Secret** `lab-bgp-as650NN` (provider HashiCorp Vault), set on each peer endpoint through BGP Models' `secret` field, and held in a **Secrets Group of the same name** (Generic/password). Golden Config's `render_secrets` resolves secrets only by group (`get_secret_by_secret_group_name`), so the template takes the group name from the endpoint's Secret. Same path as TACACS+/NTP. | STIG SV-256010 (partial, DV-1), SV-256027; NSA 2.6 |
 | GTSM | `neighbor X ttl maximum-hops 1` on every eBGP neighbor, **both ends** | RFC 5082; RFC 7454 §5.2 (SHOULD); STIG SV-256039; NSA 2.7 |
-| Max prefixes | `maximum-routes` = max(10, expected × 2), warning at 75 %, all from intent | STIG SV-256035; RFC 7454 §8; NSA 2.3 (NSA's example values are explicitly not recommendations) |
-| TCP/179 | The control-plane ACL permits BGP only from configured neighbor addresses, in both directions (dst port 179 and src port 179) | RFC 7454 §4; STIG SV-256016; NSA 2.1 |
-| BFD | On eBGP sessions, 300 ms × 3 (software BFD on cEOS, so it is not tuned aggressively) | RFC 5880 |
+| Max prefixes | `maximum-routes` = max(10, expected × 2), warning at 75 %, all from intent. **At the limit EOS sends a Cease and puts the peer into Idle "forever"** (§8, 2026-12-05): it does not restart by itself, so a person must fix the cause and clear the session. Phase 7 alerts on `%BGP-5-IF_MAXROUTESLIMIT` | STIG SV-256035; RFC 7454 §8; NSA 2.3 (NSA's example values are explicitly not recommendations) |
+| TCP/179 | The control-plane ACL permits BGP only from configured neighbor addresses, in both directions (dst port 179 and src port 179). **On cEOS there are two layers** (§8, 2026-12-05): EOS compiles the CP-ACL into Linux iptables (chain `EOS_INPUT`, entry for entry), and builds a second filter from the neighbor list (chain `EOS_BGP`: each neighbor accepted, GTSM's TTL check for each eBGP neighbor, then `DROP`). Either layer alone stops a non-neighbor | RFC 7454 §4; STIG SV-256016; NSA 2.1 |
+| BFD | On eBGP sessions, 300 ms × 3 (software BFD on cEOS, so it is not tuned aggressively). Measured: BFD alone ended a session in **0.78 s** with both links up (§8). EOS then lets BGP re-establish while BFD is still down (no strict mode configured), so the session runs unprotected; Phase 7 shows "BGP up, BFD down" as red | RFC 5880 |
+| Timers | EOS default (60 s keepalive, 180 s hold) on eBGP, where BFD detects failure. **3 s / 9 s on iBGP**, which has no BFD (§3) | RFC 4271 §4.4, §10 |
 | Neighbor logging | Up/down events go to syslog. `bgp log-neighbor-changes` is the **EOS default, so not rendered** (syntax check 2026-12-03). Re-checked after the first push. | NSA 2.8 |
 | Graceful restart | **Not enabled in v1.** BFD-driven failover between the two cores is the intended behaviour. | Design choice |
 
@@ -92,7 +95,7 @@ Notes:
 
 | ID | Deviation | Why | Compensating control | Fix in |
 |---|---|---|---|---|
-| DV-1 | MD5, not TCP-AO / FIPS 198-1 MAC (RFC 7454 §5.1, STIG SV-256010) | The cEOS 4.34.0F parser **accepts** TCP-AO (`password shared-secret profile … algorithm aes-128-cmac-96`, syntax check 2026-12-03), but netlab's BGP lab notes report it does not work on the container, which uses the Linux TCP stack. Not yet proven either way (D7). **TCP MD5 itself is proven enforced on cEOS** (2026-12-05, §8 "Wrong MD5 key"): with a mismatched key a new session never establishes. | GTSM + CP-ACL + unique per-AS keys held in Vault | v1 if the §8 TCP-AO test passes; otherwise v2 (full EOS VMs or other vendors) |
+| DV-1 | MD5, not TCP-AO / FIPS 198-1 MAC (RFC 7454 §5.1, STIG SV-256010) | **TCP-AO does not work in this lab (D7 trial, 2026-12-05, `bgp_fault_check.py tcpao`):** the parser accepts it, but on commit EOS logs `%TCPAO-3-NOT_SUPPORTED_ERROR: … the kernel lacks TCP AO support`, the session stays Idle (`UnsupportedTcpAuthConfig`), and br1's BGP agent terminated and was restarted, bouncing its other session for about 2 s. cEOS runs on the host's kernel: here the WSL2 kernel 6.18.58.1-microsoft-standard-WSL2, built with `CONFIG_TCP_AO` not set (`CONFIG_TCP_MD5SIG=y`). **TCP MD5 is proven enforced** (§8 "Wrong MD5 key"). | GTSM + CP-ACL (two layers) + unique per-AS keys held in Vault | v2. A host kernel built with `CONFIG_TCP_AO=y` (Linux 6.7 or later) might be enough; that is unproven, as is whether EOS then works. Otherwise full EOS VMs or other vendors |
 | DV-2 | The STIG sample bogon list is not used verbatim | It denies 10/8, our own address space | A strict per-neighbor allow-list (a stronger control) | n/a |
 | DV-3 | No hardware CoPP (NSA 2.2) | cEOS forwards in software | The CP-ACL does the restricting | n/a |
 | DV-4 | No RPKI/ROV | Private ASNs and internal prefixes; there are no ROAs to validate against | Allow-list filtering | n/a |
@@ -108,6 +111,8 @@ Notes:
 
 ## 8. Verification (each check is also a fault scenario for the demo)
 
+**Where the faults go:** every test after `link` takes its fault on dc-core-02 or a branch, never dc-core-01: aborting a timed commit on dc-core-01 drops `no lldp transmit/receive` from its Management0 (docs/02 §4.11).
+
 **Phase 4 results (2026-12-05), after every router was pushed:** all 9 sessions Established (2 of 2 on each branch, 5 of 5 on each core); each branch holds exactly one BGP route, `0.0.0.0/0`, installed through one core (no `maximum-paths`; the other core's path waits as backup); each core holds one `/16` per branch with its site's community and a backup copy over iBGP; neither core has a default in BGP; dc-core-02 learns VLAN 30 over iBGP. Fault tests run with `tests/ceos/bgp_fault_check.py`: each fault is an EOS timed commit that is aborted, after which all 9 sessions and every router's config hash are checked.
 
 | Test | Expected |
@@ -116,16 +121,16 @@ Notes:
 | Branch RIB | Exactly one BGP route, 0.0.0.0/0, from both cores |
 | Core RIB | Exactly one /16 per branch, carrying community 65000:&lt;site&gt; |
 | Leak test: a branch advertises another site's /24 | Rejected at the core; nothing reaches other branches. **Passed 2026-12-05** (`tests/ceos/bgp_fault_check.py leak`): br1 advertised `10.2.10.0/24` to both cores within 0.1 s; both cores' tables lacked it 5 s later and still held `10.1.0.0/16` |
-| Remove a neighbor's route-map | missing-policy denies; no routes move |
+| Remove a neighbor's route-map | missing-policy denies; no routes move. **Passed 2026-12-05** (`… policy`, dc-core-02's br1 neighbor, both route-maps removed): br1's path left dc-core-02's table in 0.04 s (the summary's accepted count lagged, reaching 0 after 2.1 s); br1 received nothing from dc-core-02, the `default-originate` route included; the session stayed Established; dc-core-02 kept br1's /16 over iBGP; br1's path was back 0.04 s after the abort |
 | Wrong MD5 key on one end | That session drops; the other core keeps carrying the branch. **Passed 2026-12-05** (`… md5`): EOS keeps an established session when its key changes (it would end only at the 180 s hold timer), so the test resets it; with the wrong key both ends stayed in `Connect` for 30 s (TCP MD5 enforced on cEOS), br1 kept its default via dc-core-02, and the session returned 4.7 s after the right key was restored |
-| Exceed maximum-routes | Warning at 75 %, session tear-down at the limit |
-| Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second. **2026-12-05** (`… link`): br1 moved to dc-core-02 0.04 s after dc-core-01 shut its Ethernet1, but because cEOS carries an admin shutdown across the virtual link (br1's Ethernet1 went `notconnect`), the link failure, not BFD, ended the session. BFD detecting a failure with both interfaces up is **not yet shown**: a later test can drop BFD and BGP packets with an ACL while the link stays up |
-| TCP/179 from a non-neighbor | Dropped by the CP-ACL |
-| Fail the core-to-core link (Ethernet6) | iBGP goes down; branch sessions stay up on both cores; the documented v1 limitation is visible (each core loses the other's server VLAN) and recovers when the link returns |
+| Exceed maximum-routes | Warning at 75 %, session tear-down at the limit. **Passed 2026-12-05** (`… maxroutes`, dc-core-02's iBGP limit lowered from 16 to 4; dc-core-01 sends 5): `IF_MAXROUTESEARLYWARNING` at 3, then `IF_MAXROUTESLIMIT` ("put into idle state forever") and a Cease notification within 0.05 s; all 8 eBGP sessions stayed up. iBGP did not come back by itself after the limit was restored; `clear ip bgp` did (§5) |
+| Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second. **2026-12-05** (`… link`): br1 moved to dc-core-02 0.04 s after dc-core-01 shut its Ethernet1, but because cEOS carries an admin shutdown across the virtual link (br1's Ethernet1 went `notconnect`), the link failure, not BFD, ended the session. **BFD with both interfaces up, passed 2026-12-05** (`… bfd`): dc-core-02's CP-ACL dropped BFD from br1 while every link stayed `connected/up`; BFD ended the session in **0.78 s**, br1 kept its default through dc-core-01. 10 s later the BGP session was Established again with BFD still blocked (§5) |
+| TCP/179 from a non-neighbor | Dropped by the CP-ACL. **Passed 2026-12-05** (`… tcp179`, `tcp179-control`, `tcp179-diag`): br1's Loopback0 (not a neighbor) gets no answer from dc-core-02, at TTL 64 and at TTL 255. With the CP-ACL opened for that source, the probe is still dropped: packet counters show the SYNs pass the CP-ACL permit (`EOS_INPUT`) and are dropped by EOS's own BGP filter (`EOS_BGP`, final `DROP`). Two independent layers (§5). The CP-ACL's `deny … log` writes to the kernel log, not to `show logging` |
+| Fail the core-to-core link (Ethernet6) | iBGP goes down; branch sessions stay up on both cores; the documented v1 limitation is visible (each core loses the other's server VLAN) and recovers when the link returns. **Passed 2026-12-05** (`… ibgplink`, dc-core-02 shuts Ethernet6): all 8 eBGP sessions up, both cores kept every branch /16, dc-core-02 lost VLAN 30, all back 0.25 s after the abort. iBGP ended only at its hold timer: **179 s** with EOS's defaults, **7.4 s** after the change to 3/9 (§3) |
 | Core-to-core (iBGP) | core-02 has core-01's VLAN 30 and core-01 has core-02's VLAN 31; no 0.0.0.0/0 crosses iBGP (D5). VLAN 31 arrives with dc-srv-02 in Phase 5, so Phase 4 checks VLAN 30 and the no-default half; the VLAN 31 half runs in Phase 5 |
 | br1–core-01 link down | core-01 still reaches br1's /16, learned over iBGP from core-02 (D5). **Passed 2026-12-05** (`… link`): next hop `10.0.0.2`; all 9 sessions back 2.5 s after the link returned |
-| BGP defaults | `show running-config all section router bgp` shows `bgp enforce-first-as` and `bgp log-neighbor-changes` on |
-| TCP-AO on one session (D7) | br1↔core-01 moved to a TCP-AO profile. Establishes: DV-1 closes in v1. Does not: DV-1 stands, with the result recorded as evidence. Restore MD5 afterwards either way |
+| BGP defaults | `show running-config all section router bgp` shows `bgp enforce-first-as` and `bgp log-neighbor-changes` on. **Passed 2026-12-05** (`… defaults`) on dc-core-02 and br1 (eAPI refuses `section`, so the script reads the whole `show running-config all`) |
+| TCP-AO on one session (D7) | br1↔core-02 moved to a TCP-AO profile (core-02, not core-01: see above). Establishes: DV-1 closes in v1. Does not: DV-1 stands, with the result recorded as evidence. Restore MD5 afterwards either way. **Run 2026-12-05 (`… tcpao`): not established; DV-1 stands.** EOS: `the kernel lacks TCP AO support`; br1's BGP agent terminated and restarted (§6, DV-1). MD5 back, all 9 sessions up 2.5 s after the abort |
 
 ## 9. cEOS syntax check results (2026-12-03, br1-rtr-01 and dc-core-01)
 
