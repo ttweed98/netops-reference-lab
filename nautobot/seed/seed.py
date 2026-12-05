@@ -146,22 +146,35 @@ def derive(cfg):
                                                description=f"reserved for br{n}-rtr-01 (not in service)"))
         out["interfaces"].append(iface(core, "Ethernet6", enabled=True, ips=[f"10.0.1.{k - 1}/31"],
                                        description=f"to {other} Ethernet6"))
-    # Ethernet7: core-01 serves dc-srv-01 on VLAN 30; core-02's is unused
+    # Server ports (docs/02 5.4). Each core gateways its own server VLAN: core-01 VLAN 30
+    # (Ethernet7 dc-srv-01, Ethernet8 dc-ns-01), core-02 VLAN 31 (Ethernet7 dc-srv-02).
+    # Ethernet8 exists on the cores only; the cEOS-lab device type stays at Ethernet1-7,
+    # so a router created later (br5) gets no port that intent doesn't describe.
     out["interfaces"] += [
         iface("dc-core-01", "Ethernet7", enabled=True, mode="access", untagged=30, description="to dc-srv-01 eth1"),
+        iface("dc-core-01", "Ethernet8", enabled=True, mode="access", untagged=30, description="to dc-ns-01 eth1"),
         iface("dc-core-01", "Vlan30", create_type="virtual", ips=["10.0.30.1/24"], description="SERVERS gateway"),
-        iface("dc-core-02", "Ethernet7", enabled=False, mode="access", untagged=998, description="unused"),
+        iface("dc-core-02", "Ethernet7", enabled=True, mode="access", untagged=31, description="to dc-srv-02 eth1"),
+        iface("dc-core-02", "Ethernet8", enabled=False, mode="access", untagged=998, description="unused"),
+        iface("dc-core-02", "Vlan31", create_type="virtual", ips=["10.0.31.1/24"], description="SERVERS2 gateway"),
     ]
     out["cables"].append(("dc-core-01", "Ethernet6", "dc-core-02", "Ethernet6"))
 
-    # DC server
-    out["devices"].append({"name": "dc-srv-01", "site": dc["name"], "role": "server", "device_type": "alpine-container",
-                           "platform": "linux", "mgmt": "10.255.0.10/16"})
-    out["interfaces"] += [
-        iface("dc-srv-01", "eth0", ips=["10.255.0.10/16"]),
-        iface("dc-srv-01", "eth1", enabled=True, ips=["10.0.30.10/24"], description="to dc-core-01 Ethernet7"),
+    # DC servers: the data-plane address ends in the same number as the management address.
+    #   (name, mgmt last octet, VLAN, core, core port)
+    dc_servers = [
+        ("dc-srv-01", 10, 30, "dc-core-01", "Ethernet7"),
+        ("dc-srv-02", 11, 31, "dc-core-02", "Ethernet7"),
+        ("dc-ns-01", 12, 30, "dc-core-01", "Ethernet8"),
     ]
-    out["cables"].append(("dc-core-01", "Ethernet7", "dc-srv-01", "eth1"))
+    for name, host, vid, core, port in dc_servers:
+        out["devices"].append({"name": name, "site": dc["name"], "role": "server", "device_type": "alpine-container",
+                               "platform": "linux", "mgmt": f"10.255.0.{host}/16"})
+        out["interfaces"] += [
+            iface(name, "eth0", ips=[f"10.255.0.{host}/16"]),
+            iface(name, "eth1", enabled=True, ips=[f"10.0.{vid}.{host}/24"], description=f"to {core} {port}"),
+        ]
+        out["cables"].append((core, port, name, "eth1"))
 
     # Branches
     for b in branches:

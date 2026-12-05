@@ -39,9 +39,11 @@ branch_vlans:
   100: SECURITY
   200: NETWORK_MGT
 
-# Routed VLANs in the data center (v1: servers only)
+# Routed VLANs in the data center (v1: servers only). VLAN 30 is on dc-core-01,
+# VLAN 31 on dc-core-02 (docs/02 5.4): each core gateways its own server segment.
 dc_vlans:
   30: SERVERS
+  31: SERVERS2
 
 # Layer-2-only VLANs at every site (no SVI, no subnet)
 l2_vlans:

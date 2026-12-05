@@ -577,13 +577,43 @@
       "vrf": null
     },
     {
+      "connected_interface": {
+        "device": {
+          "name": "dc-srv-02",
+          "role": {
+            "name": "server"
+          }
+        },
+        "ip_addresses": [
+          {
+            "host": "10.0.31.11"
+          }
+        ],
+        "name": "eth1"
+      },
+      "description": "to dc-srv-02 eth1",
+      "enabled": true,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "ACCESS",
+      "name": "Ethernet7",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "SERVERS2",
+        "vid": 31
+      },
+      "vrf": null
+    },
+    {
       "connected_interface": null,
       "description": "unused",
       "enabled": false,
       "ip_addresses": [],
       "mgmt_only": false,
       "mode": "ACCESS",
-      "name": "Ethernet7",
+      "name": "Ethernet8",
       "parent_interface": null,
       "tagged_vlans": [],
       "type": "A_1000BASE_T",
@@ -640,6 +670,29 @@
       "vrf": {
         "name": "MGMT"
       }
+    },
+    {
+      "connected_interface": null,
+      "description": "SERVERS2 gateway",
+      "enabled": true,
+      "ip_addresses": [
+        {
+          "address": "10.0.31.1/24",
+          "host": "10.0.31.1",
+          "mask_length": 24,
+          "parent": {
+            "prefix": "10.0.31.0/24"
+          }
+        }
+      ],
+      "mgmt_only": false,
+      "mode": null,
+      "name": "Vlan31",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "VIRTUAL",
+      "untagged_vlan": null,
+      "vrf": null
     }
   ],
   "location": {
@@ -657,6 +710,10 @@
           {
             "name": "SERVERS",
             "vid": 30
+          },
+          {
+            "name": "SERVERS2",
+            "vid": 31
           },
           {
             "name": "PARKING",

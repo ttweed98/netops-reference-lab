@@ -607,6 +607,36 @@
       "vrf": null
     },
     {
+      "connected_interface": {
+        "device": {
+          "name": "dc-ns-01",
+          "role": {
+            "name": "server"
+          }
+        },
+        "ip_addresses": [
+          {
+            "host": "10.0.30.12"
+          }
+        ],
+        "name": "eth1"
+      },
+      "description": "to dc-ns-01 eth1",
+      "enabled": true,
+      "ip_addresses": [],
+      "mgmt_only": false,
+      "mode": "ACCESS",
+      "name": "Ethernet8",
+      "parent_interface": null,
+      "tagged_vlans": [],
+      "type": "A_1000BASE_T",
+      "untagged_vlan": {
+        "name": "SERVERS",
+        "vid": 30
+      },
+      "vrf": null
+    },
+    {
       "connected_interface": null,
       "description": "Router ID",
       "enabled": true,
@@ -693,6 +723,10 @@
           {
             "name": "SERVERS",
             "vid": 30
+          },
+          {
+            "name": "SERVERS2",
+            "vid": 31
           },
           {
             "name": "PARKING",
