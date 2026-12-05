@@ -7,6 +7,7 @@ path "secret/data/lab/aaa/local"                 { capabilities = ["read"] }
 # (keys never leave the device; design doc §4.2, option A).
 path "pki_int/sign/router-mgmt" { capabilities = ["update"] }
 
-# The executor's TSIG key for the management DNS (docs/02 §5.10): RFC 2136 updates
-# to the hidden primary and zone reads from it. Not the transfer key.
+# The executor's TSIG keys for the management and data-plane DNS (docs/02 §5.10): RFC
+# 2136 updates to each hidden primary and zone reads from it. Never a transfer key.
 path "secret/data/lab/dns/mgmt-executor" { capabilities = ["read"] }
+path "secret/data/lab/dns/data-executor" { capabilities = ["read"] }

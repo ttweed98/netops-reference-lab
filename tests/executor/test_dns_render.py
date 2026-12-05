@@ -75,3 +75,17 @@ def test_unknown_view_is_refused(tmp_path):
 def test_mailbox_follows_rfc_1035():
     assert dns.mailbox("hostmaster@mgmt.netops.internal") == "hostmaster.mgmt.netops.internal."
     assert dns.mailbox("dns.admin@lab.internal") == "dns\\.admin.lab.internal."
+
+
+def test_control_address_is_the_devices_management_address_when_the_server_is_a_device():
+    srv = {"primary": ("dc-ns-01.netops.internal", "10.0.30.12"),
+           "secondaries": [("dc-srv-01.netops.internal", "10.0.30.10"), ("ns-mgmt-01.mgmt.netops.internal", "10.255.100.61")]}
+    devices = {"dc-ns-01": "10.255.0.12/16", "dc-srv-01": "10.255.0.10/16"}
+
+    def get(path, params):
+        assert path == "/api/dcim/devices/"
+        name = params["name"]
+        return {"results": [{"name": name, "primary_ip4": {"address": devices[name]}}] if name in devices else []}
+    assert dns.control_addresses(srv, get) == {
+        "primary": ("dc-ns-01.netops.internal", "10.255.0.12"),
+        "secondaries": [("dc-srv-01.netops.internal", "10.255.0.10"), ("ns-mgmt-01.mgmt.netops.internal", "10.255.100.61")]}

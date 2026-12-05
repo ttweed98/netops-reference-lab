@@ -266,44 +266,75 @@ def derive_bgp(sites, branches):
     return bgp
 
 
-def derive_dns(cfg, devices):
+def reverse_zone(prefix):
+    """10.255.0.0/16 -> 255.10.in-addr.arpa: the reverse zone of an octet-aligned prefix."""
+    net = ipaddress.ip_network(prefix)
+    if net.prefixlen % 8:
+        sys.exit(f"sites.yaml dns: {prefix} is not on an octet boundary, so it has no reverse zone of its own")
+    octets = str(net.network_address).split(".")[: net.prefixlen // 8]
+    return ".".join(reversed(octets)) + ".in-addr.arpa"
+
+
+def data_names(devices, interfaces):
+    """Data-plane names: Loopback0 -> <router>; other router interfaces -> <interface>.<router>;
+    a server's data address -> <server>. Branch hosts (role host) are left to DHCP and DDNS."""
+    roles = {d["name"]: d["role"] for d in devices}
+    out = []
+    for i in interfaces:
+        role = roles[i["device"]]
+        if not i["ips"] or i["name"] in ("Management0", "eth0") or role == "host":
+            continue
+        if role == "server" or i["name"] == "Loopback0":
+            name = i["device"]
+        else:
+            name = f"{i['name'].lower()}.{i['device']}"
+        out += [(name, addr) for addr in i["ips"]]
+    return out
+
+
+def derive_dns(cfg, devices, interfaces=()):
     """DNS intent: service addresses, views, zones and records. Pure data."""
     dns, services = cfg["dns"], cfg["services"]
-    hosts = sorted([(d["name"], d["mgmt"]) for d in devices] + [(n, f"{a}/16") for n, a in services.items()])
-    names = [n for n, _ in hosts]
-    dupes = sorted({n for n in names if names.count(n) > 1})
-    if dupes:
-        sys.exit(f"sites.yaml: these names are both a device and a service: {', '.join(dupes)}")
+    sources = {
+        "management": [(d["name"], d["mgmt"]) for d in devices] + [(n, f"{a}/16") for n, a in services.items()],
+        "data": data_names(devices, interfaces),
+    }
     out = {"services": [{"name": n, "address": f"{a}/16"} for n, a in services.items()],
            "views": [], "zones": [], "ns": [], "a": [], "ptr": []}
     t = dns["timers"]
     for view, v in dns["views"].items():
-        out["views"].append({"name": view, "description": v["description"], "prefixes": v.get("prefixes", [])})
+        prefixes = ([f"10.{s['number']}.0.0/16" for s in cfg["sites"]] if v.get("prefixes") == "sites"
+                    else v.get("prefixes", []))
+        out["views"].append({"name": view, "description": v["description"], "prefixes": prefixes})
         if "zone" not in v:
-            continue  # zones for this view come later (data plane: Phase 5 step c)
-        zone, rev = v["zone"], v["reverse"]
+            continue
+        zone, nets = v["zone"], [ipaddress.ip_network(p) for p in prefixes]
+        hosts = sorted((n, a) for n, a in sources[v["names"]]
+                       if any(ipaddress.ip_interface(a).ip in net for net in nets))
+        names = [n for n, _ in hosts]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            sys.exit(f"sites.yaml dns.views.{view}: these names have two addresses: {', '.join(dupes)}")
         if v["primary"] in v["secondaries"]:
             sys.exit(f"sites.yaml dns.views.{view}: the hidden primary must not be in the NS set")
         for name in [v["primary"], *v["secondaries"]]:
-            if name not in services:
-                sys.exit(f"sites.yaml dns.views.{view}: name server {name} is not in services")
+            if name not in names:
+                sys.exit(f"sites.yaml dns.views.{view}: name server {name} has no address in this view")
+        reverses = [reverse_zone(p) for p in prefixes]
         common = {"view": view, "ttl": t["ttl"], "soa_mname": f"{v['primary']}.{zone}",
                   "soa_rname": f"{dns['rname']}@{zone}", "soa_refresh": t["refresh"], "soa_retry": t["retry"],
                   "soa_expire": t["expire"], "soa_minimum": t["minimum"]}
-        out["zones"] += [{"name": zone, "description": f"{view} plane: names", **common},
-                         {"name": rev, "description": f"{view} plane: reverse lookups", **common}]
-        for z in (zone, rev):
+        out["zones"].append({"name": zone, "description": f"{view} plane: names", **common})
+        out["zones"] += [{"name": r, "description": f"{view} plane: reverse lookups for {p}", **common}
+                         for r, p in zip(reverses, prefixes)]
+        for z in [zone, *reverses]:
             out["ns"] += [{"zone": z, "name": "@", "server": f"{ns}.{zone}"} for ns in v["secondaries"]]
-        nets = [ipaddress.ip_network(p) for p in v["prefixes"]]
         for name, addr in hosts:
             ip = ipaddress.ip_interface(addr).ip
-            if not any(ip in n for n in nets):
-                continue
-            rel = ip.reverse_pointer.removesuffix(f".{rev}")
-            if rel == ip.reverse_pointer:
-                sys.exit(f"{name} {ip} is in view {view} but not under reverse zone {rev}")
+            rev = next(r for r, net in zip(reverses, nets) if ip in net)
             out["a"].append({"zone": zone, "name": name, "address": addr})
-            out["ptr"].append({"zone": rev, "name": rel, "ptrdname": f"{name}.{zone}"})
+            out["ptr"].append({"zone": rev, "name": ip.reverse_pointer.removesuffix(f".{rev}"),
+                               "ptrdname": f"{name}.{zone}"})
     return out
 
 
@@ -726,7 +757,7 @@ def main():
 
     cfg = yaml.safe_load(SITES_FILE.read_text())
     intent = derive(cfg)
-    intent["dns"] = derive_dns(cfg, intent["devices"])
+    intent["dns"] = derive_dns(cfg, intent["devices"], intent["interfaces"])
     if args.plan:
         print_plan(intent)
         return

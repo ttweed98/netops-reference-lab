@@ -78,13 +78,24 @@ services:
 dns:
   rname: hostmaster
   timers: {ttl: 3600, refresh: 3600, retry: 600, expire: 1209600, minimum: 3600}
+  # Each view: its prefixes (`sites` = every site's 10.N.0.0/16), its forward zone, the
+  # hidden primary and the secondaries (names that have an A record in this view). One
+  # reverse zone per prefix is derived (10.N.0.0/16 -> N.10.in-addr.arpa).
   views:
     mgmt:
       description: Management plane (VRF MGMT, netops-mgmt)
       prefixes: [10.255.0.0/16]
       zone: mgmt.netops.internal
-      reverse: 255.10.in-addr.arpa
       primary: ns-mgmt-pri
       secondaries: [ns-mgmt-01, ns-mgmt-02]
+      names: management   # every device's management address and every service
     data:
-      description: Data plane (site blocks 10.N.0.0/16); zones come in Phase 5 step (c)
+      description: Data plane (site blocks 10.N.0.0/16)
+      prefixes: sites
+      zone: netops.internal
+      primary: dc-ns-01
+      secondaries: [dc-srv-01, dc-srv-02]
+      # Each router's Loopback0 as <router>, every other router interface with an address
+      # as <interface>.<router> (traceroutes read as names), each server's data address as
+      # <server>. Branch hosts get their names with their DHCP leases (Kea DDNS, step e/f).
+      names: data

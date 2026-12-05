@@ -50,16 +50,21 @@ def run_dns(view, store, ex=ex_dns, read=input, write=print, lock_root=None, sle
     try:
         zones = ex.zones(view)
         srv = ex.servers(zones)
+        ctrl = ex.control_addresses(srv)
     except ex.DNSIntentError as err:
         rec.step(1, "intent", RED, str(err))
         rec.finish("refused", f"intent: {err}")
         return _save(rec, store, write)
-    primary, secondaries = srv["primary"][1], [ip for _, ip in srv["secondaries"]]
+    # The executor reaches the servers at their control addresses (the management address
+    # for a data-plane server: the lab host has no route into the data plane, docs/02 §5.10)
+    primary, secondaries = ctrl["primary"][1], [ip for _, ip in ctrl["secondaries"]]
     want = {z.name: ex.intended(z) for z in zones}
-    rec.set(view=view, primary=srv["primary"], secondaries=srv["secondaries"],
+    rec.set(view=view, primary=srv["primary"], secondaries=srv["secondaries"], control=ctrl,
             intent={z.name: len(want[z.name]) for z in zones})
     rec.step(1, "intent", GREEN, f"{len(zones)} zones, {sum(len(w) for w in want.values())} records; primary "
-                                 f"{srv['primary'][0]} {primary}, secondaries {', '.join(secondaries)}")
+                                 f"{srv['primary'][0]} {srv['primary'][1]} (reached at {primary}), secondaries "
+                                 f"{', '.join(f'{n} {ip}' for n, ip in srv['secondaries'])} "
+                                 f"(reached at {', '.join(secondaries)})")
     problem = store.ready()
     if problem:
         rec.finish("refused", f"run records can't be saved: {problem}")

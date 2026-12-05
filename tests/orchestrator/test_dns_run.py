@@ -60,6 +60,10 @@ class Ex:
 
     servers = staticmethod(real.servers)
 
+    @staticmethod
+    def control_addresses(srv):
+        return srv   # management-plane servers are reached where intent puts them
+
     def tsig_key(self, view):
         if self.key_error:
             raise PermissionError("permission denied")

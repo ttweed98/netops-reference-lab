@@ -1,5 +1,5 @@
 #!/bin/sh
-# Vault changes for the management DNS servers (docs/02 §5.10): policies and AppRoles.
+# Vault changes for the DNS servers of both planes (docs/02 §5.10): policies and AppRoles.
 # Run on the NUC host, from the repo's top folder, after logging in as the admin
 # user inside the container:
 #     docker exec -it netops-vault-vault-1 vault login -no-print -method=userpass username=netops
@@ -15,7 +15,9 @@ C=netops-vault-vault-1
 P=services/vault/pki
 
 [ -f "$P/stage-dns.sh" ] || { echo "setup-dns-vault: run from the repo's top folder" >&2; exit 1; }
-[ -f services/vault/policies/dns-mgmt-primary.hcl ] || { echo "setup-dns-vault: policies/dns-mgmt-primary.hcl missing" >&2; exit 1; }
+for f in dns-mgmt-primary dns-mgmt-secondary dns-data-primary dns-data-secondary; do
+    [ -f "services/vault/policies/$f.hcl" ] || { echo "setup-dns-vault: policies/$f.hcl missing" >&2; exit 1; }
+done
 docker exec "$C" vault token lookup >/dev/null 2>&1 \
     || { echo "setup-dns-vault: log in as the admin user first (see the header)" >&2; exit 1; }
 

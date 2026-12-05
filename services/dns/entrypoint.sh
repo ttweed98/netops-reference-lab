@@ -8,7 +8,10 @@
 #        primary:   <plane>-xfr (transfers, NOTIFY) and <plane>-executor (updates)
 #        secondary: <plane>-xfr only
 #   3. Write named.conf: authoritative only, recursion off, queries only from the
-#      management network, version hidden, no transfers and no updates by default.
+#      plane's clients (DNS_ALLOW_QUERY), version hidden, no transfers and no updates
+#      by default. A data-plane server also listens on its node's management address
+#      (DNS_MGMT_IP), where its query list admits only the lab host: that is how the
+#      executor publishes and checks without any route into the data plane.
 #        primary:   each zone is dynamic; update-policy lets the executor key change
 #                   it; transfers only with the transfer or executor key; NOTIFY
 #                   signed to the secondaries
@@ -81,11 +84,11 @@ options {
     directory "$DATA";
     pid-file "$RUN/named.pid";
     session-keyfile "$RUN/session.key";
-    listen-on { $DNS_IP; };
+    listen-on { $DNS_IP;${DNS_MGMT_IP:+ $DNS_MGMT_IP;} };
     listen-on-v6 { none; };
     recursion no;                         // authoritative only (NIST SP 800-81r3 §2.3.1)
     allow-recursion { none; };
-    allow-query { ${DNS_ALLOW_QUERY:-10.255.0.0/16}; };
+    allow-query { ${DNS_ALLOW_QUERY:-10.255.0.0/16}; };   // first match wins
     allow-transfer { none; };             // per zone below, by key only (§3.1)
     allow-update { none; };
     notify no;

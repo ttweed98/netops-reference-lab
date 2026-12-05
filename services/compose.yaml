@@ -2,7 +2,11 @@
 # (docs/05-syslog-design.md) and the management-plane DNS: a hidden primary and two
 # secondaries (docs/02 §5.3, §5.10). Vault must be up and unsealed first: the syslog
 # receivers get their certificates and the name servers their TSIG keys from it at
-# start. The name servers also need `python -m executor dns render mgmt` run once.
+# start. The name servers also need `python -m executor dns render mgmt` and `... data`
+# run once. The three data-plane name servers (dns-dc-*) run inside the containerlab
+# server nodes' network namespaces: start the lab first, and after `containerlab
+# redeploy` recreate them (docker compose up -d --force-recreate dns-dc-ns-01 dns-dc-srv-01
+# dns-dc-srv-02).
 # Start the lab first: these join containerlab's netops-mgmt network.
 # Run from this folder: docker compose up -d --build
 
@@ -144,7 +148,70 @@ services:
       mgmt:
         ipv4_address: 10.255.100.62
 
+  # Data-plane DNS (primary) inside containerlab node dc-ns-01's network namespace:
+  # answers on 10.0.30.12 (data plane) and, for the lab host only, on 10.255.0.12 (docs/02 §5.10).
+  dns-dc-ns-01:
+    <<: *dns
+    network_mode: "container:clab-netops-ref-dc-ns-01"
+    environment:
+      <<: *dns-env
+      DNS_PLANE: data
+      DNS_ALLOW_QUERY: "10.255.255.254; !10.255.0.0/16; 10.0.0.0/8"
+      DNS_ROLE: primary
+      DNS_NAME: dc-ns-01
+      DNS_IP: 10.0.30.12
+      DNS_MGMT_IP: 10.255.0.12
+      DNS_ROLE_ID: ${DNS_DATA_PRI_ROLE_ID}
+      DNS_SECRET_ID: ${DNS_DATA_PRI_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/dns-tls/lab-root.pem:ro
+      - ./dns/rendered/data:/etc/bind/rendered:ro
+      - dns-dc-ns-01-data:/var/lib/bind
+
+  # Data-plane DNS (secondary) inside containerlab node dc-srv-01's network namespace:
+  # answers on 10.0.30.10 (data plane) and, for the lab host only, on 10.255.0.10 (docs/02 §5.10).
+  dns-dc-srv-01:
+    <<: *dns
+    network_mode: "container:clab-netops-ref-dc-srv-01"
+    environment:
+      <<: *dns-env
+      DNS_PLANE: data
+      DNS_ALLOW_QUERY: "10.255.255.254; !10.255.0.0/16; 10.0.0.0/8"
+      DNS_ROLE: secondary
+      DNS_NAME: dc-srv-01
+      DNS_IP: 10.0.30.10
+      DNS_MGMT_IP: 10.255.0.10
+      DNS_ROLE_ID: ${DNS_DATA_SEC_ROLE_ID}
+      DNS_SECRET_ID: ${DNS_DATA_SEC_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/dns-tls/lab-root.pem:ro
+      - ./dns/rendered/data:/etc/bind/rendered:ro
+      - dns-dc-srv-01-data:/var/lib/bind
+
+  # Data-plane DNS (secondary) inside containerlab node dc-srv-02's network namespace:
+  # answers on 10.0.31.11 (data plane) and, for the lab host only, on 10.255.0.11 (docs/02 §5.10).
+  dns-dc-srv-02:
+    <<: *dns
+    network_mode: "container:clab-netops-ref-dc-srv-02"
+    environment:
+      <<: *dns-env
+      DNS_PLANE: data
+      DNS_ALLOW_QUERY: "10.255.255.254; !10.255.0.0/16; 10.0.0.0/8"
+      DNS_ROLE: secondary
+      DNS_NAME: dc-srv-02
+      DNS_IP: 10.0.31.11
+      DNS_MGMT_IP: 10.255.0.11
+      DNS_ROLE_ID: ${DNS_DATA_SEC_ROLE_ID}
+      DNS_SECRET_ID: ${DNS_DATA_SEC_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/dns-tls/lab-root.pem:ro
+      - ./dns/rendered/data:/etc/bind/rendered:ro
+      - dns-dc-srv-02-data:/var/lib/bind
+
 volumes:
+  dns-dc-ns-01-data:
+  dns-dc-srv-01-data:
+  dns-dc-srv-02-data:
   ns-mgmt-pri-data:
   ns-mgmt-01-data:
   ns-mgmt-02-data:

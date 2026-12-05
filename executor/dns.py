@@ -117,6 +117,19 @@ def servers(all_zones: list[Zone]) -> dict:
             "secondaries": [(n, address_of(n, all_zones)) for n in ns]}
 
 
+def control_addresses(srv: dict, get=nautobot_get) -> dict:
+    """Where the executor reaches each name server: its device's management address in
+    Nautobot when the name server is a device (data plane: dc-ns-01, dc-srv-01/02, which
+    the lab host can't reach on the data plane), else the address DNS intent gives it
+    (management plane: services such as ns-mgmt-01). Same shape as servers()."""
+    def ctrl(fqdn: str, ip: str) -> str:
+        rows = get("/api/dcim/devices/", {"name": fqdn.split(".")[0], "depth": 1})["results"]
+        mgmt = (rows[0].get("primary_ip4") or {}).get("address") if rows else None
+        return str(ipaddress.ip_interface(mgmt).ip) if mgmt else ip
+    return {"primary": (srv["primary"][0], ctrl(*srv["primary"])),
+            "secondaries": [(n, ctrl(n, ip)) for n, ip in srv["secondaries"]]}
+
+
 def mailbox(rname: str) -> str:
     """hostmaster@mgmt.netops.internal -> hostmaster.mgmt.netops.internal. (RFC 1035 §3.3.13)"""
     if "@" not in rname:
