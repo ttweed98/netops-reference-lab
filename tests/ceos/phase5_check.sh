@@ -11,6 +11,12 @@
 #      and RADIUS over TLS (RadSec, RFC 6614) with the LAB-SYSLOG client profile
 #   7. 802.1X (ARST-L2-000020): global, on the host's trunk port, on an access port
 #   8. DNS client lines (Phase 5 dns template) and hostname FQDN in syslog
+# Run 2 (after reading DISA's L2S V2R3 in full) adds:
+#   9. storm control on the host port (ARST-L2-000030), in pps and in percent
+#  10. loop guard globally (ARST-L2-000070)
+#  11. the STIG's own 802.1X port lines: reauthentication, single-host, quiet period,
+#      and DOT1X logging (ARST-L2-000020 fix text)
+#  12. IGMP snooping and spanning-tree mode as they are now (ARST-L2-000130, -000140)
 # Accepted is not the same as working: anything accepted still needs a live test
 # with a server and a client before the design relies on it.
 # Method (same as audit_check.sh): each group in its own configuration session, its
@@ -50,7 +56,8 @@ cli "show vlan 1"
 echo
 echo "### reference: feature status commands (an 'Invalid input' here means no such feature)"
 for c in "show dot1x" "show ip dhcp snooping" "show ip arp inspection" "show ip verify source" \
-         "show ip dhcp relay" "show radius"; do
+         "show ip dhcp relay" "show radius" "show storm-control" "show ip igmp snooping" \
+         "show spanning-tree summary"; do
     echo "--- $c"
     cli "$c" | head -12
 done
@@ -108,6 +115,26 @@ session dns-client "dns domain mgmt.netops.internal
 ip name-server vrf MGMT 10.255.100.61
 ip name-server vrf MGMT 10.255.100.62
 logging format hostname fqdn"
+
+session storm-pps "interface Ethernet3
+   storm-control broadcast level pps 5000
+   storm-control multicast level pps 5000
+   storm-control unknown-unicast level pps 5000"
+
+session storm-pct "interface Ethernet3
+   storm-control broadcast level 1
+   storm-control multicast level 1
+   storm-control unknown-unicast level 1"
+
+session loop-guard "spanning-tree guard loop default"
+
+session dot1x-stig "logging level DOT1X informational
+interface Ethernet3
+   dot1x pae authenticator
+   dot1x reauthentication
+   dot1x port-control auto
+   dot1x host-mode single-host
+   dot1x timeout quiet-period 10"
 
 AFTER=$(hash_running)
 echo "### running-config hash AFTER:  $AFTER"

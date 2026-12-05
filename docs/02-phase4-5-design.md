@@ -478,8 +478,8 @@ When br5 comes up, its host gets a lease from Kea, its name is registered by D2 
 - Every Nautobot record resolves forward and reverse; DDNS names registered and removed with leases
 - Check tool all green; stopping a server turns its checks grey, never green
 - Routers: DHCP relay to both Kea servers on every routed LAN VLAN; DHCP snooping with option 82 on the branch gateways, proven live (Kea sees option 82) or recorded as a deviation; VLAN 1 suspended; DNS client lines and `logging format hostname fqdn` (clears the certificate hostname note, §4.11)
-- Two RADIUS servers over mutual TLS; 802.1X with EAP-TLS on every host edge port, proven live: a host with a lab certificate is authorised, one without is refused, and either RADIUS server alone is enough
-- `docs/04` L2S rules finished from DISA's list; ARST-L2-000100/000110 recorded as DV-11
+- Two RADIUS servers over mutual TLS; 802.1X with EAP-TLS on every branch host port, proven live: a host with a lab certificate is authorised, one without is refused, and either RADIUS server alone is enough
+- Loop guard globally; ARST-L2-000030/000100/000110 recorded as DV-11 and ARST-L2-000210 as DV-12 (`docs/04`, all 18 L2S rules read from DISA's zip)
 
 ### 5.8 Access control and layer-2 protections (decided 2026-12-05)
 
@@ -491,15 +491,17 @@ The STIG follow-ups planned for Phase 5 (`docs/04`: ARST-L2-000020, -000090, -00
 | DHCP relay: `ip helper-address` to both Kea servers, `ip dhcp relay information option` | Accepted | On every routed LAN SVI |
 | DHCP snooping, `vlan`, `information option` (ARST-L2-000090) | Accepted; `show ip dhcp snooping` exists | **Include on the branch gateways, prove live:** Kea must see option 82 on relayed requests; if snooping has no effect on cEOS, a deviation instead |
 | IP source guard `ip verify source` (ARST-L2-000100) | **Refused**: "not supported on this hardware platform" | **DV-11** (`docs/04`) |
+| Storm control, pps or percent (ARST-L2-000030) | **Refused** (run 2) | **DV-11** |
+| Loop guard `spanning-tree guard loop default` (ARST-L2-000070) | Accepted (run 2) | Render it (one global line) |
 | ARP inspection `ip arp inspection` (ARST-L2-000110) | **Refused**, the same way | **DV-11** |
 | RADIUS ×2 in VRF MGMT, server group `LAB-RADIUS`, source Management0 | Accepted (keys stored type 7) | Servers at `10.255.100.81/.82` |
 | RADIUS over TLS: `radius-server host … vrf MGMT tls ssl-profile …` | Accepted | **RADIUS over TLS (RFC 6614)**, mutual TLS like syslog: the router presents its lab certificate (`router-mgmt` already has client auth), the servers get certificates from a new Vault role. No shared secret, and not exposed to the 2024 Blast-RADIUS weakness of RADIUS over UDP (CVE-2024-3596). Falls back to UDP only by a recorded deviation (as DV-9 does for syslog) |
-| 802.1X: `dot1x system-auth-control`, `aaa authentication dot1x default group LAB-RADIUS`, per port `pae authenticator`, `port-control auto` (ARST-L2-000020, CAT I) | Accepted on the host's **trunk** port and on an access port; `host-mode multi-host` accepted but absent from the diff (the EOS default; to confirm live) | **EAP-TLS:** each host gets its own certificate from a new Vault role, key made on the host; `wpa_supplicant` (wired) on the Alpine hosts. Certificate-based, no passwords |
+| 802.1X: `dot1x system-auth-control`, `aaa authentication dot1x default group LAB-RADIUS`, per port `pae authenticator`, `port-control auto` (ARST-L2-000020, CAT I) | Accepted on the host's **trunk** port and on an access port; `host-mode multi-host` accepted but absent from the diff (the EOS default; to confirm live) | **EAP-TLS:** each host gets its own certificate from a new Vault role, key made on the host; `wpa_supplicant` (wired) on the Alpine hosts. Certificate-based, no passwords. The STIG's own port lines are accepted (run 2) and rendered: `dot1x reauthentication`, `host-mode single-host`, `timeout quiet-period 10`, and `logging level DOT1X informational`. Branch host ports only (below) |
 | DNS client: `ip name-server vrf MGMT` ×2, `dns domain`, `logging format hostname fqdn` | Accepted; EOS writes `logging format hostname fqdn`, then `ip name-server`, then `dns domain` | Template `dns` (management plane resolvers, §5.4) |
 
 Accepted is not working: DHCP snooping, RADIUS over TLS and 802.1X each get a live test once their servers exist, before any router is pushed with them. Software for the RADIUS servers (with RADIUS over TLS and EAP-TLS), its version pin and the server image are chosen at that step, with the same build-from-pinned-source rule as TACACS+ and syslog.
 
-**Still open, decided at the live test:** whether 802.1X also goes on the DC server ports (dc-srv-01/02, dc-ns-01), which carry Kea and DNS: a RADIUS outage would then also reach DHCP and DNS at the next re-authentication. The branch host ports come first.
+**802.1X scope (settled 2026-12-05 by the rule itself):** ARST-L2-000020's fix applies to "non-data center access ports", so the DC server ports (dc-srv-01/02, dc-ns-01) stay without 802.1X, and a RADIUS outage can't reach Kea or DNS. **The branch host ports are trunks** (one Alpine host carries every site VLAN): recorded as **DV-12** against ARST-L2-000210, decided over one access port per VLAN. The full L2S list (18 rules, from DISA's zip) is in `docs/04`.
 
 ---
 
