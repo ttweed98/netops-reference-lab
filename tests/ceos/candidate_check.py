@@ -30,7 +30,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT))
 from render_configs import first_pass_env, postprocess, render_intended  # noqa: E402
+from executor.candidate import redact  # noqa: E402
 
 DOWNLOADS = Path("/mnt/c/Users/tonyt/Downloads")
 
@@ -98,7 +100,10 @@ def main():
     ours = mask(config_body("! device:\n" + candidate))
     theirs = mask(config_body(out[start:end + 5]))
     drift = list(difflib.unified_diff(ours, theirs, "rendered", "EOS session-config", lineterm=""))
-    push_preview = out[end + 5:].strip() or "(no differences from the running config)"
+    # The preview's "-" lines are the LIVE running config: real keys (type 7 is reversible)
+    # and the local account's hash. Everything written to Downloads goes through the
+    # executor's redaction rule, the same one its evidence uses.
+    push_preview = redact(out[end + 5:].strip()) or "(no differences from the running config)"
 
     report = DOWNLOADS / f"{device}-candidate.txt"
     with report.open("w") as f:
@@ -107,9 +112,9 @@ def main():
         f.write(("\n".join(errors) if errors else "(none)") + "\n\n")
         f.write("### rendered vs EOS's version of it (secrets masked; should be empty):\n")
         f.write(("\n".join(drift) if drift else "(identical)") + "\n\n")
-        f.write("### what a config replace would change on the live router (first-push preview):\n")
+        f.write("### what a config replace would change on the live router (first-push preview, secrets redacted):\n")
         f.write(push_preview.strip() + "\n\n")
-        f.write("### full session output (for reference):\n" + out + "\n")
+        f.write("### full session output (for reference, secrets redacted):\n" + redact(out) + "\n")
         f.write(f"\n### running-config hash AFTER:  {after}\n")
         f.write("### UNCHANGED: running config identical before and after\n" if before == after
                 else "### WARNING: running config CHANGED\n")
