@@ -8,7 +8,7 @@ from executor import commit as ex_commit
 from executor import inventory
 from executor.accounts import Phase, read_accounts
 from executor.candidate import abort_open, load_and_diff
-from executor.certificate import install_certificate
+from executor.certificate import install_certificate, renew_certificate
 from executor.eapi import LAB_ROOT_CA
 from executor.precheck import precheck
 from executor.reads import collect, send_log
@@ -46,6 +46,10 @@ class ExecutorClient:
 
     def certificate(self) -> dict:
         return self._run(install_certificate, sign=sign_router_csr, trust_pem=LAB_ROOT_CA.read_text())
+
+    def renewal(self, plan: bool, early: bool = False) -> dict:
+        return self._run(renew_certificate, sign=sign_router_csr, trust_pem=LAB_ROOT_CA.read_text(),
+                         plan=plan, early=early)
 
     def snapshot(self, phase: Phase = Phase.BEFORE_COMMIT) -> dict:
         return self._run(running_config, phase=phase)

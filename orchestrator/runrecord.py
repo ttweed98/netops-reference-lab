@@ -32,7 +32,7 @@ class RunRecord:
         self.data = {
             "run_id": run_id or new_run_id(device),
             "device": device,
-            "mode": mode,                       # "push" or "rehearse" (always rolled back)
+            "mode": mode,                       # "push", "rehearse" (always rolled back) or "renew"
             "requester": getpass.getuser(),
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "steps": [],

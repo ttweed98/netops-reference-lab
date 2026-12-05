@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -287,6 +287,11 @@ Each run writes one JSON record: run ID, requester, approver, device, intent has
 
 **Aborting a timed commit on dc-core-01 drops two Management0 lines (2026-12-05, `tests/ceos/bgp_fault_check.py`):** after the abort, `no lldp transmit` and `no lldp receive` were missing from dc-core-01's running config (three times: twice after `link`, once after `noop`, which changes only a description). The same abort left dc-core-02, br1 and br2 unchanged (six times). dc-core-01's startup config keeps the lines, and a re-push restores them. Not yet explained; the open item is whether a freshly deployed dc-core-01 container does the same. The orchestrator already detects it: after a rollback, step 9 compares the running config with the snapshot.
 
+**Certificate renewal, proven live on dc-core-02, 2026-12-05 (`tests/ceos/cert_renew_check.py`; running-config hash, key and the other files unchanged; the router ends on a new 30-day certificate for the same key):**
+- `copy terminal: certificate:<file>` **overwrites** an existing file (two test certificates in turn, serials read back).
+- Replacing the live `mgmt.crt` needs **no configuration change**: EOS serves the new certificate by itself. eAPI was unavailable for **1.6–2.1 s** (three to four failed polls), then served the new serial with TLS verified against the lab root. `LAB-MGMT` and `LAB-SYSLOG` stayed valid, and a syslog test message reached both receivers in 0.2 s.
+- **Back-out without eAPI:** the previous certificate, taken from the TLS handshake, copied into flash with `docker cp` and installed with `copy flash: certificate:mgmt.crt` through the container's Cli, was served again in 2.1 s. This is the executor's recovery path when eAPI does not come back.
+
 **eAPI and the default VRF (br1, 2026-12-04):** with the top-level `no shutdown` plus `vrf MGMT no shutdown`, EOS 4.34 serves eAPI in MGMT only (`show management api http-commands`: `VRFs: MGMT`, one URL on Management0). The top-level line turns the service on; each VRF is enabled on its own. eAPI is not exposed in the default VRF, so no change and no live test are needed.
 
 **To prove on br1 before the executor relies on it** (temporary changes, each with the owner's go-ahead):
@@ -323,7 +328,21 @@ Done by the executor once per router, before that router's first push, because t
 | 9 | **Run record:** serial number, fingerprint, expiry |
 
 - **Before step 8 (Staged routers only):** the session can't verify EOS's self-signed certificate (DV-8).
-- **Renewal keeps the key** and gets a new certificate; a new key only on compromise or once a year. Renewal becomes a scheduled orchestrator run (Phase 6/7).
+- **Renewal keeps the key** and gets a new certificate; a new key only on compromise or once a year. Built 2026-12-05 (below); a schedule for it comes with the Phase 6 scheduling work.
+
+**Renewal (built 2026-12-05; `python -m orchestrator renew <router> [--early]`):**
+
+| Step | What happens |
+|---|---|
+| 1 | Run ID and the router's lock (the same lock as a push, so the two never overlap) |
+| 2 | Active routers only (a Staged router gets its certificate in its first push); pre-check green |
+| 3 | **Due?** The installed certificate must pass every step-1 check except its time left. Due at **10 or fewer days** (the last third of a 30-day certificate, the same threshold a push refuses at, so a push never meets a certificate that renewal would not take); `--early` renews before that. Anything else wrong (names, issuer, key, chain or trust file) is refused with nothing changed |
+| 4 | The current certificate is shown; a person approves by typing the run ID |
+| 5 | The executor keeps the certificate eAPI presents in the TLS handshake as the back-out (it is public), makes a CSR from the **kept** `mgmt.key`, checks it (§4.13 step 4), has Vault sign it, checks the result chains to the lab root, carries the key, and comes from the **installed** intermediate. It then **overwrites `mgmt.crt`** with `copy terminal:` and waits until eAPI serves the new serial with TLS verified against the lab root, then reads it back. If that does not happen within 30 s, it puts the previous certificate back: over eAPI, or through the container's own Cli if eAPI does not answer (`docker cp` into flash, `copy flash: certificate:`) |
+| 6 | A syslog test message must reach both receivers (`LAB-SYSLOG` presents the same certificate) |
+| 7 | Run record (mode `renew`): outcome `renewed`, `no change` (not due), `cancelled`, `refused`, `failed` (previous certificate back, nothing changed, or syslog missing), or `restore unconfirmed` |
+
+No configuration changes: the SSL profiles name the files, not the certificate. A push whose step 3 finds a certificate due for renewal is refused and names the `renew` command.
 - Steps 2, 3, 6 and 7 are proven over eAPI on br1 (§4.11, `tests/ceos/cert_check.py`).
 
 ### 4.14 Per-feature compliance and config plans (design pass before the executor)
