@@ -11,12 +11,23 @@ Tests (site N = the branch number, default 1):
   leak  brN originates another site's /24 (10.M.10.0/24) and lets it out of its own
         filter. Expected: brN advertises it to both cores, and neither core accepts it
         (per-neighbor allow-list PL-BRN-IN, docs/03 §4).
-  md5   brN gets a wrong MD5 key for its session to dc-core-01 (key never printed).
-        Expected: that session drops and stays down; brN's session to dc-core-02 stays
-        Established and brN keeps a default route through dc-core-02.
+  md5   brN gets a wrong MD5 key for its session to dc-core-01 (key never printed),
+        then that session is reset (clear ip bgp), because EOS keeps an established
+        session on a key change until the hold timer (180 s) runs out (seen 2026-12-05).
+        Expected: the session can't come back with the wrong key (proves TCP MD5 is
+        enforced on cEOS); brN's session to dc-core-02 stays Established and brN keeps a
+        default route through dc-core-02.
   link  dc-core-01 shuts its Ethernet<N> (the link to brN). Expected: brN moves its
         default route to dc-core-02 in about a second (BFD 300 ms x 3), and dc-core-01
         still reaches brN's /16 over iBGP from dc-core-02 (D5).
+
+Two diagnostics locate a drift seen on 2026-12-05 (after "link", dc-core-01 lost
+"no lldp transmit/receive" on Management0 from its running config, twice):
+  noop    a router (default dc-core-01; or name one: noop br1-rtr-01) changes only
+          Loopback0's description; no interface goes down. Isolates the abort itself.
+  brlink  brN shuts its own Ethernet1 (the branch side of the same link).
+          Isolates "a router whose interface went down", on a branch.
+Both check nothing but the before/after hashes (and brlink the failover).
 
 Before: every router Active in Nautobot, all 9 BGP sessions Established, no config
 session pending on the router that takes the fault. After: the fault aborted, all 9
@@ -49,7 +60,7 @@ spec = importlib.util.spec_from_file_location("bootstrap", ROOT / "topology" / "
 bootstrap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bootstrap)
 
-TESTS = ("leak", "md5", "link")
+TESTS = ("leak", "md5", "link", "noop", "brlink")
 TIMER = "00:02:00"            # EOS removes the fault by itself after this, if nothing else does
 TIMER_S = 120
 EFFECT_S = 30                 # how long to wait for the expected effect
@@ -144,6 +155,14 @@ def fault_link(n):
     return "dc-core-01", [f"interface Ethernet{n}", "shutdown", "exit"]
 
 
+def fault_noop(router="dc-core-01"):
+    return router, ["interface Loopback0", "description Router ID (fault test)", "exit"]
+
+
+def fault_brlink(n):
+    return f"br{n}-rtr-01", ["interface Ethernet1", "shutdown", "exit"]
+
+
 # ---------- the effects ----------
 
 def effect_leak(lab, n, prefix):
@@ -162,13 +181,17 @@ def effect_leak(lab, n, prefix):
 
 def effect_md5(lab, n):
     br = f"br{n}-rtr-01"
+    lab.run(br, [f"clear ip bgp 10.{n}.1.0"])
+    log(f"  reset the session: clear ip bgp 10.{n}.1.0 on {br}")
     def down():
         return lab.bgp_peers(br)[f"10.{n}.1.0"]["peerState"] != "Established"
     t = wait("session down", down, EFFECT_S)
     check(f"{br} session to dc-core-01 (10.{n}.1.0) drops", t is not None, f"after {t} s" if t is not None else "still Established")
-    time.sleep(10)
+    time.sleep(30)  # several reconnect attempts; each must fail if TCP MD5 is enforced
     st = lab.bgp_peers(br)
-    check("and stays down with the wrong key", st[f"10.{n}.1.0"]["peerState"] != "Established", st[f"10.{n}.1.0"]["peerState"])
+    core = lab.bgp_peers("dc-core-01")[f"10.{n}.1.1"]["peerState"]
+    check("and can't reconnect with a mismatched MD5 secret, 30 s", st[f"10.{n}.1.0"]["peerState"] != "Established",
+          f"{br} side {st[f'10.{n}.1.0']['peerState']}, dc-core-01 side {core}")
     check(f"{br} session to dc-core-02 stays Established", st[f"10.{n}.1.2"]["peerState"] == "Established")
     nh = lab.default_next_hops(br)
     check(f"{br} default route through dc-core-02", nh == [f"10.{n}.1.2"], f"next hops {nh}")
@@ -200,10 +223,15 @@ def effect_link(lab, n, t_commit):
 def main():
     if len(sys.argv) < 2 or sys.argv[1] not in TESTS:
         sys.exit(f"usage: bgp_fault_check.py {'|'.join(TESTS)} [site 1-4]")
-    test, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    test = sys.argv[1]
+    arg = sys.argv[2] if len(sys.argv) > 2 else "1"
+    noop_router = "dc-core-01"
+    if test == "noop" and not arg.isdigit():
+        noop_router, arg = arg, "1"
+    n = int(arg)
     if not 1 <= n <= 4:
         sys.exit("site must be 1-4 (br5 is not in service)")
-    out = Path(f"/mnt/c/Users/tonyt/Downloads/bgp-fault-{test}-br{n}")
+    out = Path(f"/mnt/c/Users/tonyt/Downloads/bgp-fault-{test}-" + (noop_router if test == "noop" else f"br{n}"))
     record.update(test=test, site=n, started=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     lab = Lab()
 
@@ -219,8 +247,14 @@ def main():
         target, prefix, cfg = fault_leak(n, n % 4 + 1)
     elif test == "md5":
         target, cfg = fault_md5(n)
-    else:
+    elif test == "link":
         target, cfg = fault_link(n)
+    elif test == "noop":
+        if noop_router not in lab.r:
+            sys.exit(f"refused: {noop_router} is not a router in Nautobot")
+        target, cfg = fault_noop(noop_router)
+    else:
+        target, cfg = fault_brlink(n)
     if lab.pending(target):
         sys.exit(f"refused: {target} has a config session pending")
     before = hashes(lab)
@@ -241,8 +275,16 @@ def main():
             effect_leak(lab, n, prefix)
         elif test == "md5":
             effect_md5(lab, n)
-        else:
+        elif test == "link":
             effect_link(lab, n, t_commit)
+        elif test == "brlink":
+            br = f"br{n}-rtr-01"
+            t = wait("failover", lambda: lab.default_next_hops(br) == [f"10.{n}.1.2"], EFFECT_S, poll=0.1)
+            check(f"{br} default route moves to dc-core-02", t is not None, f"after {t} s" if t is not None else "did not move")
+            time.sleep(3)
+        else:
+            time.sleep(3)
+            log("  (no effect to check: only the abort is under test)")
     except Exception as err:
         check("test ran to the end", False, f"{type(err).__name__}: {err}")
     finally:
@@ -258,6 +300,10 @@ def main():
         record["recovery_s"] = t
         after = hashes(lab)
         record["hashes_after"] = after
+        for name in sorted(lab.r):
+            ma0 = bootstrap.cli(name, "show running-config interfaces Management0")
+            if "no lldp transmit" not in ma0 or "no lldp receive" not in ma0:
+                log(f"  NOTE  {name} Management0 has lost its 'no lldp' lines")
         changed = [k for k in before if before[k] != after[k]]
         check("every router's running and startup config as before", not changed,
               "changed: " + ", ".join(changed) if changed else "6 of 6 unchanged")
