@@ -12,6 +12,10 @@ Modules:
     executor_client  the executor tasks, each run through Nornir for one router
     verify     verification (step 8); built in part O2
     workflow   the ten steps
+    renewal    certificate renewal, keeping the key (§4.13)
+    standing   standing approvals (approvals/*.yml): approved once for one repeatable change
+    scheduled  the daily renewal of every due certificate under standing approval SA-001
 
     uv run python -m orchestrator push <router> [--rehearse]
+    uv run python -m orchestrator renew <router> [--early] | renew --scheduled
 """

@@ -1,6 +1,6 @@
 # Phase 4 and Phase 5 Design: Config Generation, Deploy, and DDI
 
-**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
+**Status:** Approved 2026-12-03. Amended 2026-12-05: certificate renewal (§4.13, proof in §4.11); scheduled renewal under standing approval SA-001 (§4.13). Amended 2026-12-04: bootstrap (§4.8), rollback owner, timeouts and the provisional first-push timer (§4.7), orchestrator token scope (§4.2), the account follows the live AAA (§4.8), BGP checks during the waves (§4.7), approval, verification and run records as built (§4.7, §4.10), rehearsals (§4.11), certificate install (§4.13), per-feature compliance and config plans (§4.14), STIG audit and syslog (`docs/04`, `docs/05`).
 **Scope:** Phase 4 (config generation + deploy) and Phase 5 (DHCP + DNS + IPAM)
 **How to read this:** every decision names the NAF building block it belongs to and the framework clause it meets, written as `[NAF Block: MUST/SHOULD/MAY …]`. Where the NAF framework is silent (DNS, DHCP, credentials, testing), the decision cites the standard that covers it instead.
 
@@ -330,7 +330,7 @@ Done by the executor once per router, before that router's first push, because t
 | 9 | **Run record:** serial number, fingerprint, expiry |
 
 - **Before step 8 (Staged routers only):** the session can't verify EOS's self-signed certificate (DV-8).
-- **Renewal keeps the key** and gets a new certificate; a new key only on compromise or once a year. Built 2026-12-05 (below); a schedule for it comes with the Phase 6 scheduling work.
+- **Renewal keeps the key** and gets a new certificate; a new key only on compromise or once a year. Built 2026-12-05 (below), and scheduled daily the same day under a standing approval (below), ahead of the Phase 6 scheduling work.
 
 **Renewal (built 2026-12-05; `python -m orchestrator renew <router> [--early]`):**
 
@@ -346,6 +346,21 @@ Done by the executor once per router, before that router's first push, because t
 
 No configuration changes: the SSL profiles name the files, not the certificate. A push whose step 3 finds a certificate due for renewal is refused and names the `renew` command.
 - Steps 2, 3, 6 and 7 are proven over eAPI on br1 (§4.11, `tests/ceos/cert_check.py`).
+
+**Scheduled renewal under a standing approval (decided 2026-12-05).** A typed run ID can't come from a schedule, so renewal has a **standing approval**: approved once, in writing, for a change that is low-risk, proven and repeatable (ITIL 4's *standard change*). It is `approvals/certificate-renewal.yml` (SA-001, Tony, review by 2027-12-05) and covers exactly: renewing the certificate of an **Active** router with the **same key** when it is **due**, and restarting a syslog receiver (which gets a new certificate from Vault at every start, `docs/05` §9) when its certificate is due, one receiver at a time. It does not cover a new key, `--early`, a certificate with any other problem, Staged or Planned routers, or any configuration change; those still need a typed run ID.
+
+`python -m orchestrator renew --scheduled` (`orchestrator/scheduled.py`, `orchestrator/standing.py`) runs daily at 05:47 New York time from a systemd timer on the NUC (`ops/systemd/`, `Persistent=true`, so a run missed while the NUC was down runs at the next start):
+
+| Step | What happens |
+|---|---|
+| 1 | The standing approval is loaded and refused if missing, changed but not committed, past its review date, or covering anything else. Refused: nothing runs |
+| 2 | The run-record clone is ready and Vault is unsealed; otherwise nothing runs (after a power loss, Vault stays sealed until a person unseals it) |
+| 3 | The host clock against the public pool (DV-10): shown, never blocking |
+| 4 | Every router in Nautobot, one at a time. Active routers go through the renewal above with the standing approval recorded as the approver (approval ID, who gave it, the file's commit); nothing is asked. A router not due ends `no change` and gets a summary line but **no run record**: the backups repo records changes, not a daily heartbeat. Other statuses are grey and untouched |
+| 5 | The syslog receivers, one at a time: restarted only when due (10 days or fewer), only while the other receiver is healthy and Vault is unsealed; then healthy within 180 s with a certificate that is no longer due, or red. The run stops at the first receiver that isn't green. Each restart gets a run record (mode `renew-receiver`) |
+| 6 | The summary goes to the journal (`journalctl -u netops-cert-renewal`). Anything not green also writes `scheduled-renewal-<time>-<STATUS>.txt` to Downloads. Exit code 0 only when everything is green |
+
+A manual `renew <router>` is unchanged: it still asks for the typed run ID and still records a `no change` run.
 
 ### 4.14 Per-feature compliance and config plans (design pass before the executor)
 

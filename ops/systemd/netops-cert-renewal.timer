@@ -1,0 +1,16 @@
+# Daily trigger for netops-cert-renewal.service (docs/02 §4.13).
+# A certificate falls due 10 days before it expires, so a daily run has ten tries.
+# Persistent=true: a run missed while WSL or the NUC was down runs at the next start.
+# 05:47 New York time: off the hour, and before the working day, so any red file is
+# waiting in Downloads at the start of the day.
+
+[Unit]
+Description=NetOps lab: daily certificate renewal check
+
+[Timer]
+OnCalendar=*-*-* 05:47:00 America/New_York
+Persistent=true
+Unit=netops-cert-renewal.service
+
+[Install]
+WantedBy=timers.target

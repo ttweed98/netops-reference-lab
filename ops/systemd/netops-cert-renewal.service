@@ -1,0 +1,22 @@
+# Scheduled certificate renewal (docs/02-phase4-5-design.md §4.13), standing approval SA-001.
+# Runs `python -m orchestrator renew --scheduled` once; started by netops-cert-renewal.timer.
+# Install (from the repo's top folder):
+#   sudo cp ops/systemd/netops-cert-renewal.service ops/systemd/netops-cert-renewal.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now netops-cert-renewal.timer
+# Read the result: journalctl -u netops-cert-renewal -n 60 --no-pager
+# Anything not green also leaves scheduled-renewal-<time>-<STATUS>.txt in Downloads.
+
+[Unit]
+Description=NetOps lab: scheduled certificate renewal (standing approval SA-001)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+Environment=PATH=/home/ttweed98/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env uv run python -m orchestrator renew --scheduled
+# Six routers, one at a time, and possibly two receiver restarts: a few minutes at most.
+TimeoutStartSec=30min

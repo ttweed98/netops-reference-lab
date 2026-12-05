@@ -2,6 +2,7 @@
 
     uv run python -m orchestrator push <router> [--rehearse] [--timer SECONDS]
     uv run python -m orchestrator renew <router> [--early]
+    uv run python -m orchestrator renew --scheduled
 
     push         one change (design doc §4.7)
       --rehearse   every step, real commit, then always roll back
@@ -9,17 +10,21 @@
     renew        renew the router's management certificate, keeping its key (§4.13);
                  due at 10 or fewer days left
       --early      renew a certificate that is not due yet
+      --scheduled  every Active router, then both syslog receivers, each only when due,
+                   approved by standing approval SA-001 (approvals/certificate-renewal.yml);
+                   never asks; run daily by the netops-cert-renewal systemd timer
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
-"renewed" or "no change".
+"renewed" or "no change"; for renew --scheduled, everything green.
 """
 
 import sys
 
 from orchestrator import intent, runrecord
 from orchestrator.executor_client import ExecutorClient
+from orchestrator import scheduled
 from orchestrator.renewal import run_renewal
 from orchestrator.verify import verify
 from orchestrator.workflow import TIMER_S, run_change
@@ -35,6 +40,17 @@ def main(argv: list[str]) -> int:
     if len(args) < 2 or args[0] not in ("push", "renew"):
         print(__doc__)
         return 2
+    if args[0] == "renew" and "--scheduled" in args:
+        if len(args) != 2:
+            print("renew --scheduled: no router names and no other options (it covers every Active router)")
+            return 2
+        from executor import inventory
+
+        def renew_one(name, approval):
+            return run_renewal(name, ExecutorClient, Store, standing=approval,
+                               read=scheduled.never_asked, keep_no_change=False)
+        overall, _ = scheduled.run_scheduled(inventory.routers, renew_one, Store)
+        return 0 if overall == "green" else 1
     if args[0] == "renew":
         names = [a for a in args[1:] if not a.startswith("--")]
         if len(names) != 1:

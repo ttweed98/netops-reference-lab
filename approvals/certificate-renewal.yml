@@ -1,0 +1,43 @@
+# Standing approval SA-001: scheduled certificate renewal (design doc §4.13).
+#
+# A standing approval is approved once, in writing, for a change that is low-risk,
+# proven and repeatable (ITIL 4, "standard change"). Every other change still needs
+# a person to type the run ID (§4.7 step 5).
+#
+# `python -m orchestrator renew --scheduled` uses this file instead of asking. It
+# refuses to run when this file is missing, changed but not committed, past its
+# review date, or covers anything other than what is listed here. Each run record
+# names this approval and the commit of this file as the approver.
+#
+# Why renewal qualifies (proven on dc-core-02, 2026-12-05, docs/02 §4.11):
+#   - no configuration change: EOS serves a replaced mgmt.crt by itself
+#   - the key is kept; Vault signs a CSR made from it on the router
+#   - eAPI is gone about 2 s; both SSL profiles stay valid; syslog keeps flowing
+#   - a proven back-out: the previous certificate goes back over eAPI or the container Cli
+#   - a run that cannot prove a certificate in service ends red, never "renewed"
+
+id: SA-001
+title: Scheduled renewal of lab certificates, same key, when due
+approved_by: Boyd Tweed
+approved_on: 2026-12-05
+review_by: 2027-12-05          # one year, the same as the yearly key change in §4.13
+reference: docs/02-phase4-5-design.md §4.13
+
+covers:
+  routers:
+    action: renew
+    nautobot_status: Active      # a Staged router gets its certificate in its first push
+    key: kept                    # a new key always needs a typed run ID
+    when: due                    # 10 or fewer days left; --early is never covered
+  receivers:
+    action: restart              # each receiver gets a new certificate from Vault at start (docs/05 §9)
+    when: due                    # 10 or fewer days left
+    one_at_a_time: true          # the second only once the first is healthy with its new certificate
+    vault: unsealed              # a receiver started while Vault is sealed exits; never restart then
+
+not_covered:
+  - a new router key
+  - renewing early (--early)
+  - a certificate that fails any check other than its time left
+  - Staged or Planned routers
+  - any configuration change
