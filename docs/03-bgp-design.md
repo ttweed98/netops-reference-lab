@@ -92,7 +92,7 @@ Notes:
 
 | ID | Deviation | Why | Compensating control | Fix in |
 |---|---|---|---|---|
-| DV-1 | MD5, not TCP-AO / FIPS 198-1 MAC (RFC 7454 §5.1, STIG SV-256010) | The cEOS 4.34.0F parser **accepts** TCP-AO (`password shared-secret profile … algorithm aes-128-cmac-96`, syntax check 2026-12-03), but netlab's BGP lab notes report it does not work on the container, which uses the Linux TCP stack. Not yet proven either way (D7). | GTSM + CP-ACL + unique per-AS keys held in Vault | v1 if the §8 TCP-AO test passes; otherwise v2 (full EOS VMs or other vendors) |
+| DV-1 | MD5, not TCP-AO / FIPS 198-1 MAC (RFC 7454 §5.1, STIG SV-256010) | The cEOS 4.34.0F parser **accepts** TCP-AO (`password shared-secret profile … algorithm aes-128-cmac-96`, syntax check 2026-12-03), but netlab's BGP lab notes report it does not work on the container, which uses the Linux TCP stack. Not yet proven either way (D7). **TCP MD5 itself is proven enforced on cEOS** (2026-12-05, §8 "Wrong MD5 key"): with a mismatched key a new session never establishes. | GTSM + CP-ACL + unique per-AS keys held in Vault | v1 if the §8 TCP-AO test passes; otherwise v2 (full EOS VMs or other vendors) |
 | DV-2 | The STIG sample bogon list is not used verbatim | It denies 10/8, our own address space | A strict per-neighbor allow-list (a stronger control) | n/a |
 | DV-3 | No hardware CoPP (NSA 2.2) | cEOS forwards in software | The CP-ACL does the restricting | n/a |
 | DV-4 | No RPKI/ROV | Private ASNs and internal prefixes; there are no ROAs to validate against | Allow-list filtering | n/a |
@@ -108,20 +108,22 @@ Notes:
 
 ## 8. Verification (each check is also a fault scenario for the demo)
 
+**Phase 4 results (2026-12-05), after every router was pushed:** all 9 sessions Established (2 of 2 on each branch, 5 of 5 on each core); each branch holds exactly one BGP route, `0.0.0.0/0`, installed through one core (no `maximum-paths`; the other core's path waits as backup); each core holds one `/16` per branch with its site's community and a backup copy over iBGP; neither core has a default in BGP; dc-core-02 learns VLAN 30 over iBGP. Fault tests run with `tests/ceos/bgp_fault_check.py`: each fault is an EOS timed commit that is aborted, after which all 9 sessions and every router's config hash are checked.
+
 | Test | Expected |
 |---|---|
 | All sessions | Established once both ends are pushed (until then a session to a Planned or Staged peer is expected down, grey, never green; docs/02 §4.7): **8 eBGP + 1 iBGP** in Phase 4 (br1–br4 to both cores, the 9 peerings seeded in BGP Models); **10 eBGP + 1 iBGP** once br5 joins in the demo (Phase 8) |
 | Branch RIB | Exactly one BGP route, 0.0.0.0/0, from both cores |
 | Core RIB | Exactly one /16 per branch, carrying community 65000:&lt;site&gt; |
-| Leak test: a branch advertises another site's /24 | Rejected at the core; nothing reaches other branches |
+| Leak test: a branch advertises another site's /24 | Rejected at the core; nothing reaches other branches. **Passed 2026-12-05** (`tests/ceos/bgp_fault_check.py leak`): br1 advertised `10.2.10.0/24` to both cores within 0.1 s; both cores' tables lacked it 5 s later and still held `10.1.0.0/16` |
 | Remove a neighbor's route-map | missing-policy denies; no routes move |
-| Wrong MD5 key on one end | That session drops; the other core keeps carrying the branch |
+| Wrong MD5 key on one end | That session drops; the other core keeps carrying the branch. **Passed 2026-12-05** (`… md5`): EOS keeps an established session when its key changes (it would end only at the 180 s hold timer), so the test resets it; with the wrong key both ends stayed in `Connect` for 30 s (TCP MD5 enforced on cEOS), br1 kept its default via dc-core-02, and the session returned 4.7 s after the right key was restored |
 | Exceed maximum-routes | Warning at 75 %, session tear-down at the limit |
-| Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second |
+| Fail core-01 link | BFD detects it; the branch converges on core-02 in under a second. **2026-12-05** (`… link`): br1 moved to dc-core-02 0.04 s after dc-core-01 shut its Ethernet1, but because cEOS carries an admin shutdown across the virtual link (br1's Ethernet1 went `notconnect`), the link failure, not BFD, ended the session. BFD detecting a failure with both interfaces up is **not yet shown**: a later test can drop BFD and BGP packets with an ACL while the link stays up |
 | TCP/179 from a non-neighbor | Dropped by the CP-ACL |
 | Fail the core-to-core link (Ethernet6) | iBGP goes down; branch sessions stay up on both cores; the documented v1 limitation is visible (each core loses the other's server VLAN) and recovers when the link returns |
 | Core-to-core (iBGP) | core-02 has core-01's VLAN 30 and core-01 has core-02's VLAN 31; no 0.0.0.0/0 crosses iBGP (D5). VLAN 31 arrives with dc-srv-02 in Phase 5, so Phase 4 checks VLAN 30 and the no-default half; the VLAN 31 half runs in Phase 5 |
-| br1–core-01 link down | core-01 still reaches br1's /16, learned over iBGP from core-02 (D5) |
+| br1–core-01 link down | core-01 still reaches br1's /16, learned over iBGP from core-02 (D5). **Passed 2026-12-05** (`… link`): next hop `10.0.0.2`; all 9 sessions back 2.5 s after the link returned |
 | BGP defaults | `show running-config all section router bgp` shows `bgp enforce-first-as` and `bgp log-neighbor-changes` on |
 | TCP-AO on one session (D7) | br1↔core-01 moved to a TCP-AO profile. Establishes: DV-1 closes in v1. Does not: DV-1 stands, with the result recorded as evidence. Restore MD5 afterwards either way |
 
@@ -137,7 +139,7 @@ All checks ran in aborted configuration sessions (`tests/ceos/syntax_check.sh`);
 | 4 | `default-originate` with an outbound route-map permitting only 0/0 | Accepted. Whether the default is sent is the §8 "Branch RIB" test |
 | 5 | Custom CP-ACL applied to the default VRF and VRF MGMT | Accepted. Port 6030 is written `gnmi`. DHCP relay entry added after comparing with the default ACL |
 | 6 | `bgp enforce-first-as`, `bgp log-neighbor-changes` | Accepted and absent from the diff, so both are EOS defaults and are not rendered |
-| — | Origination: `ip route 10.N.0.0/16 Null0` + `network`, and `aggregate-address … summary-only` | Both accepted; D6 picks the static route |
+| — | Origination: `ip route 10.N.0.0/16 Null0` + `network`, and `aggregate-address … summary-only` | Both accepted; D6 picks the static route. Live (2026-12-05): a `network` statement backed by a static route is shown as "redistributed (Static)" with origin **INCOMPLETE** (`?`); one backed by a connected interface (dc-core-01's VLAN 30) has origin IGP. No policy here uses origin, so nothing changes |
 | — | iBGP neighbor on Loopback0 with `update-source`, `next-hop-self`, `send-community`, MD5 | Accepted |
 
 `?` help probes do not work through `Cli -c` (each returns "Invalid input"), so the script no longer uses them.

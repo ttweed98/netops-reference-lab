@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-05",
   "phases": [
     { "n": 0, "name": "Repo, design and standards", "status": "done" },
     { "n": 1, "name": "Topology in containerlab", "status": "done" },
@@ -13,6 +13,12 @@
     { "n": 8, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
+    {
+      "date": "2026-12-05",
+      "phase": 4,
+      "title": "Every router configured from intent, and BGP proven under faults",
+      "body": "All six routers now run the configuration rendered from Nautobot, each pushed by the orchestrator with a typed approval, a commit-confirm timer of 120 s set from measured runs, and verification before the confirm; each holds its own certificate from the lab CA. All nine BGP sessions are up, the branches receive only a default route, and the cores hold one tagged prefix per branch. Fault tests, each removed by EOS itself, proved that a leaked prefix is rejected at the cores, that a session with the wrong MD5 key cannot come up, and that a branch fails over to the other core in under a tenth of a second when its link goes down. One push rolled back because the routers' NTP could not sync: every container shares the host's clock, so the lab's NTP servers now serve that clock, and a separate check measures the host against the public pool."
+    },
     {
       "date": "2026-12-04",
       "phase": 4,
