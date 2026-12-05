@@ -36,6 +36,7 @@ features:
       - "service routing"
       - "transceiver"
       - "spanning-tree mode"
+      - "spanning-tree guard"
       - "system l1"
       - "router multicast"
 

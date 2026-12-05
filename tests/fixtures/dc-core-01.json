@@ -289,6 +289,17 @@
         }
       }
     },
+    "dhcp": {
+      "relay": {
+        "roles": [
+          "branch-router"
+        ],
+        "servers": [
+          "10.0.30.10",
+          "10.0.31.11"
+        ]
+      }
+    },
     "dns": {
       "domain": "mgmt.netops.internal",
       "enabled": false,

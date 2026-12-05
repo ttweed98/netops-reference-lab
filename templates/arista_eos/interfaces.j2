@@ -10,12 +10,19 @@
     - Host edge ports (a switch port cabled to a device whose role is in
       layer2.edge_peer_roles): portfast, BPDU guard and root guard (DISA ARST-L2-000050).
       v1 has no layer 2 between network devices, so no other port gets them.
+    - VLAN 1 is suspended on every router (DISA ARST-RT-000260): no port carries it,
+      and a suspended VLAN forwards nothing if one ever does.
+    - DHCP relay (docs/02 5.8): on routers whose role is in dhcp.relay.roles, every SVI
+      relays to both Kea servers of the HA pair (dhcp.relay.servers). Branch LAN VLANs
+      only: the DC server VLANs hold the Kea and DNS servers, on fixed addresses.
     BFD timers are 300/300/3, the EOS default, so no interface BFD line is rendered
     (docs/03-bgp-design.md §5). Line order inside each interface follows EOS
     (tests/ceos/canonical_order.sh). Interfaces come in Nautobot's natural order,
     which matches EOS (Ethernet1..N, Loopback, Management, Vlan by number). -#}
 {% set _lldp = config_context.management.lldp %}
 {% set _edge_roles = config_context.layer2.edge_peer_roles %}
+{% set _relay = config_context.dhcp.relay %}
+{% set _relays = role.name in _relay.roles %}
 
 {% macro vlans() %}
 {% set ns = namespace(vids=[]) %}
@@ -30,6 +37,9 @@
 {% set ns.vids = ns.vids + [i.name[4:] | int] %}
 {% endif %}
 {% endfor %}
+vlan 1
+   state suspend
+!
 {% for vid in ns.vids | unique | sort %}
 vlan {{ vid }}
 {% for g in location.vlan_groups %}
@@ -70,6 +80,11 @@ interface {{ i.name }}
 {% for ip in i.ip_addresses %}
    ip address {{ ip.address }}
 {% endfor %}
+{% if _relays and i.name.startswith("Vlan") %}
+{% for s in _relay.servers %}
+   ip helper-address {{ s }}
+{% endfor %}
+{% endif %}
 {% if i.mgmt_only and not _lldp %}
    no lldp transmit
    no lldp receive

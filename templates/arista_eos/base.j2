@@ -20,8 +20,10 @@ service routing protocols model multi-agent
 hostname {{ hostname }}
 {% endmacro %}
 
+{#- Loop guard on every port by default (DISA ARST-L2-000070, docs/02 5.8). -#}
 {% macro spanning_tree() %}
 spanning-tree mode mstp
+spanning-tree guard loop default
 !
 system l1
    unsupported speed action error
