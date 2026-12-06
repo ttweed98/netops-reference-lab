@@ -69,6 +69,16 @@ aborted on it). Every one takes its fault on dc-core-02 and/or brN:
              would leave the session unauthenticated): DV-1 closes only if tcpao comes up AND
              tcpao-wrong stays down.
 After the abort, tcpao and tcpao-wrong reset the session again, so it comes back on MD5.
+  rekey      the proof for the BGP MD5 key rotation (docs/02 §5.14, K6, 2026-12-06): brN and
+             dc-core-02 move their session (10.N.1.2 <-> 10.N.1.3) to the same new MD5 key
+             (generated here, never printed), the two timed commits back to back. No reset.
+             Expected: the session is never re-established: still Established with the same
+             up/down time once the 180 s hold time has passed since the second commit, and
+             messages received on both ends keep rising (so each end accepts the other's
+             segments under the new key). The abort moves both ends back to the real key the
+             same way, and the same must hold again (that is the rotation's rollback path,
+             K3). brN's session to dc-core-01 is untouched throughout. Timer 5 minutes; the
+             whole test takes about 8 minutes.
 
 Two diagnostics locate a drift seen on 2026-12-05 (after "link", dc-core-01 lost
 "no lldp transmit/receive" on Management0 from its running config, twice):
@@ -111,7 +121,7 @@ bootstrap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bootstrap)
 
 TESTS = ("leak", "md5", "link", "noop", "brlink",
-         "policy", "maxroutes", "tcp179", "tcp179-control", "tcp179-diag", "ibgpreset", "ibgplink", "bfd", "defaults", "tcpao", "tcpao-wrong")
+         "policy", "maxroutes", "tcp179", "tcp179-control", "tcp179-diag", "ibgpreset", "ibgplink", "bfd", "defaults", "tcpao", "tcpao-wrong", "rekey")
 READ_ONLY = ("tcp179", "defaults", "tcp179-diag", "ibgpreset")   # no config change
 TIMER_S = 120                 # EOS removes the fault by itself after this, if nothing else does
 LONG_TIMER_S = 300            # ibgplink, tcpao: may need the 180 s hold timer or a reset and a wait
@@ -119,7 +129,10 @@ CORE = "dc-core-02"           # where the new tests put their faults (never dc-c
 VLAN30 = "10.0.30.0/24"       # dc-core-01's server VLAN, learned by dc-core-02 over iBGP
 EFFECT_S = 30                 # how long to wait for the expected effect
 RECOVER_S = 180               # how long to wait for all sessions to be Established again
-SECRET = re.compile(r"(secret \d+ [07]|sha\d* [07]|password(?: [07])?|key(?: 7)?|secret(?: sha512)?) (?!profile\b|shared-secret\b)\S+")
+EBGP_HOLD_S = 180             # EOS default hold time on eBGP (docs/03 §5)
+HOLD_MARGIN_S = 20            # rekey: watch this long past the hold time
+UPDOWN_SLACK_S = 1.0          # rekey: upDownTime jitter allowed between reads
+SECRET = re.compile(r"(secret \d+ [07]|sha\d* [07]|password(?: [07])?|\bkey(?: 7)?|secret(?: sha512)?) (?!profile\b|shared-secret\b)\S+")
 lines: list[str] = []
 record: dict = {"checks": []}
 
@@ -322,6 +335,80 @@ def fault_tcpao(n, wrong=False):
                 f"neighbor {nbr} password shared-secret profile LAB-AO-TEST algorithm aes-128-cmac-96", "exit"]
     return [(f"br{n}-rtr-01", lines(k_br, f"6500{n}", f"10.{n}.1.2")),
             (CORE, lines(k_core, "65000", f"10.{n}.1.3"))]
+
+
+def fault_rekey(n):
+    """The same new MD5 key on both ends of brN <-> dc-core-02 (never printed)."""
+    k = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
+    return [(f"br{n}-rtr-01", [f"router bgp 6500{n}", f"neighbor 10.{n}.1.2 password 0 {k}", "exit"]),
+            (CORE, ["router bgp 65000", f"neighbor 10.{n}.1.3 password 0 {k}", "exit"])]
+
+
+def rekey_ends(n):
+    """(router, its neighbor address) for both ends of the session under test."""
+    return ((f"br{n}-rtr-01", f"10.{n}.1.2"), (CORE, f"10.{n}.1.3"))
+
+
+def rekey_read(lab, n):
+    """{router: (state, upDownTime, msgReceived)} for both ends; the summary's own fields."""
+    out = {}
+    for name, nbr in rekey_ends(n):
+        p = peer(lab, name, nbr)
+        out[name] = (p.get("peerState"), p.get("upDownTime"), p.get("msgReceived"))
+    return out
+
+
+def rekey_watch(lab, n, base, label, t_from, hold_s):
+    """Watch both ends until the hold time + margin has passed since t_from (monotonic).
+    Green only if every read showed Established with the baseline up/down time, and
+    messages received rose on both ends after t_from."""
+    first = rekey_read(lab, n)
+    if any(v[1] is None or v[2] is None for v in first.values()):
+        name, nbr = rekey_ends(n)[0]
+        check(f"{label}: the BGP summary carries upDownTime and msgReceived", False,
+              f"keys seen on {name} {nbr}: {sorted(peer(lab, name, nbr))}")
+        return
+    end = t_from + hold_s + HOLD_MARGIN_S
+    bad, reads = [], 0
+    while True:
+        now = rekey_read(lab, n)
+        reads += 1
+        for name, (state, updown, _) in now.items():
+            # upDownTime is a float EOS works out from the uptime, so it moves by fractions of a
+            # second between reads (seen 2026-12-06); a re-established session moves it to "now"
+            if state != "Established" or abs(float(updown) - float(base[name][1])) > UPDOWN_SLACK_S:
+                bad.append(f"{name} at +{round(time.monotonic() - t_from)} s: {state}, upDownTime {updown}")
+        if bad or time.monotonic() >= end:
+            break
+        time.sleep(10)
+    watched = round(time.monotonic() - t_from)
+    record.setdefault("rekey", {})[label] = {"first": first, "last": now, "watched_s": watched, "reads": reads}
+    check(f"{label}: session never re-established, {watched} s (hold {hold_s} s)", not bad,
+          "; ".join(bad[:3]) if bad else f"Established, same up/down time (within {UPDOWN_SLACK_S} s), {reads} reads")
+    for name, nbr in rekey_ends(n):
+        got = int(now[name][2]) - int(first[name][2])
+        check(f"{label}: {name} keeps receiving from {nbr} (MD5 accepted)", got >= 2,
+              f"msgReceived +{got} after the change")
+    p = peer(lab, f"br{n}-rtr-01", f"10.{n}.1.0")
+    check(f"{label}: br{n} session to dc-core-01 Established, untouched", p.get("peerState") == "Established",
+          f"state {p.get('peerState')}")
+
+
+def effect_rekey(lab, n, t_commit, test, extra):
+    gap = record.get("commit_gap_s")
+    log(f"  both ends changed; gap between the two commits {gap} s")
+    br, nbr = rekey_ends(n)[0]
+    got = hold_keepalive(lab, br, nbr)
+    extra["hold_s"] = got[0] if got else EBGP_HOLD_S
+    log(f"  negotiated (hold, keepalive) {got}; watching until {extra['hold_s'] + HOLD_MARGIN_S} s after the second commit")
+    rekey_watch(lab, n, extra["base"], "after the change", t_commit, extra["hold_s"])
+
+
+def recover_rekey(lab, n, extra):
+    t_abort = record.get("abort_at_monotonic", time.monotonic())
+    log(f"  both ends rolled back; gap between the two aborts {record.get('abort_gap_s')} s")
+    rekey_watch(lab, n, extra["base"], "after the rollback", t_abort,
+                extra.get("hold_s", EBGP_HOLD_S))
 
 
 def peer(lab, name, ip):
@@ -620,6 +707,10 @@ def build(lab, test, n, noop_router):
         return [], 0, extra
     if test in ("tcpao", "tcpao-wrong"):
         return fault_tcpao(n, wrong=test == "tcpao-wrong"), LONG_TIMER_S, extra
+    if test == "rekey":
+        extra["base"] = rekey_read(lab, n)
+        log(f"  baseline (state, upDownTime, msgReceived): {extra['base']}")
+        return fault_rekey(n), LONG_TIMER_S, extra
     one = {"md5": fault_md5, "link": fault_link, "brlink": fault_brlink, "policy": fault_policy,
            "maxroutes": fault_maxroutes, "ibgplink": fault_ibgplink, "bfd": fault_bfd,
            "tcp179-control": fault_tcp179ctl}
@@ -646,6 +737,8 @@ def effect(lab, test, n, t_commit, extra):
     elif test == "noop":
         time.sleep(3)
         log("  (no effect to check: only the abort is under test)")
+    elif test == "rekey":
+        effect_rekey(lab, n, t_commit, test, extra)
     else:
         {"policy": effect_policy, "maxroutes": effect_maxroutes, "tcp179": effect_tcp179,
          "tcp179-control": effect_tcp179, "tcp179-diag": effect_tcp179_diag, "ibgpreset": effect_ibgpreset,
@@ -653,9 +746,11 @@ def effect(lab, test, n, t_commit, extra):
          "tcpao": effect_tcpao, "tcpao-wrong": effect_tcpao}[test](lab, n, t_commit, test)
 
 
-def recover(lab, test, n):
+def recover(lab, test, n, extra=None):
     """After the abort: reset what EOS keeps on its own (an AO session, a limit-stopped peer)."""
-    if test in ("tcpao", "tcpao-wrong"):
+    if test == "rekey":
+        recover_rekey(lab, n, extra)
+    elif test in ("tcpao", "tcpao-wrong"):
         lab.run(f"br{n}-rtr-01", [f"clear ip bgp 10.{n}.1.2"])
         log(f"  reset the session again so it comes back on MD5: clear ip bgp 10.{n}.1.2 on br{n}-rtr-01")
     elif test == "maxroutes":
@@ -715,10 +810,15 @@ def main():
             lab.run(target, [f"configure session {session}", *cfg, "end"])
             diff = lab.run(target, [f"show session-config named {session} diffs"], "text")[0]["output"]
             log(diff.rstrip())
-        for target, _ in faults:
+        stamps = []
+        for target, _ in faults:     # back to back: no log line or read between the commits
             lab.run(target, [f"configure session {session} commit timer {timer}"])
             committed.append(target)
             t_commit = time.monotonic()
+            stamps.append(t_commit)
+        if len(stamps) > 1:
+            record["commit_gap_s"] = round(stamps[-1] - stamps[0], 3)
+        for target in committed:
             log(f"  {target}: committed with timer; EOS removes it by itself after {timer_s} s")
         if not faults:
             log("### read-only test: nothing is configured")
@@ -728,16 +828,25 @@ def main():
         check("test ran to the end", False, f"{type(err).__name__}: {err}")
     finally:
         log("### remove the fault" if faults else "### after")
-        for target, _ in reversed(faults):
+        aborted, failed, a_stamps = [], [], []
+        for target, _ in reversed(faults):   # back to back too (rekey: the rollback path)
             try:
                 lab.run(target, [f"configure session {session} abort"])
-                log(f"  {target}: aborted {session}" + ("" if target in committed else " (never committed)"))
+                aborted.append(target)
+                a_stamps.append(time.monotonic())
             except Exception as err:
-                log(f"  {target}: abort failed ({err}); waiting for EOS's timer instead")
-                wait("timer", lambda: not lab.pending(target), timer_s + 30, poll=5)
+                failed.append((target, err))
+        if a_stamps:
+            record["abort_at_monotonic"] = a_stamps[-1]
+            record["abort_gap_s"] = round(a_stamps[-1] - a_stamps[0], 3)
+        for target in aborted:
+            log(f"  {target}: aborted {session}" + ("" if target in committed else " (never committed)"))
+        for target, err in failed:
+            log(f"  {target}: abort failed ({err}); waiting for EOS's timer instead")
+            wait("timer", lambda: not lab.pending(target), timer_s + 30, poll=5)
         if faults:
             try:
-                recover(lab, test, n)
+                recover(lab, test, n, extra)
             except Exception as err:
                 log(f"  recovery step failed: {type(err).__name__}: {err}")
         t = wait("recovery", lambda: all(v == "Established" for v in lab.established().values()), RECOVER_S, poll=2)
