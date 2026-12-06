@@ -23,7 +23,7 @@ What runs on a host (all of it undone exactly by the undo):
   udhcpc                          one per VLAN, without -q, so it stays running, renews at
                                   50 % and releases on SIGTERM (-R) (BusyBox finding, §5.11)
 
-Policy routing (decided 2026-12-06): each lease adds `from <address> table 1000+<vid>`
+Policy routing (decided 2026-12-06): each lease adds `from <address> table 300+<vid>`
 and 10.0.0.0/8 via that VLAN's gateway in that table, so a renew, a release or a ping
 from VLAN 20's address leaves by VLAN 20. Never a default route through the data plane:
 the management default via eth0 is never touched (host-LAN rule).
@@ -50,7 +50,8 @@ MAIN_FILE = f"{RUN}/main"
 DATA_ROUTE = "10.0.0.0/8"
 DATA_PLANE = ipaddress.ip_network("10.0.0.0/8")
 MGMT_NET = ipaddress.ip_network("10.255.0.0/16")
-TABLE_BASE = 1000
+TABLE_BASE = 300        # table and priority 300+<vid>: 310-555 for VLANs 10-255 (see below)
+VID_MIN, VID_MAX = 10, 255   # the routed VLANs (handover §3); 300+255 stays under BusyBox's 1023
 VLAN_IFACE = re.compile(r"^eth1\.(\d{1,4})$")
 STOP_WAIT_S = 10
 GREEN, RED, GREY = "green", "red", "grey"
@@ -139,6 +140,10 @@ def derive(name: str, role: str, get=None) -> DhcpHostIntent:
         if not m:
             raise h.IntentError(f"{name} {i['name']}: a child of {PARENT} must be named {PARENT}.<vid>")
         vid = int(m.group(1))
+        if not VID_MIN <= vid <= VID_MAX:
+            # BusyBox `ip` refuses routing tables above 1023 (found 2026-12-06), and 253-255 are
+            # the kernel's own; the lab routes VLANs 10-255 only, so table 300+vid is 310-555
+            raise h.IntentError(f"{name} {i['name']}: VLAN {vid} is outside the routed VLANs {VID_MIN}-{VID_MAX}")
         if vid not in tagged:
             raise h.IntentError(f"{name} {i['name']}: VLAN {vid} is not tagged on {router} {port.get('name')}")
         addrs = h._ipv4(i)

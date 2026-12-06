@@ -65,7 +65,7 @@ V10, V20 = INTENT.vlans
 def test_intent_comes_from_nautobot():
     assert (INTENT.router, INTENT.router_port, INTENT.main) == ("br1-rtr-01", "Ethernet3", "eth1.10")
     assert V10 == d.Vlan("eth1.10", 10, "10.1.10.10/24", "10.1.10.1", CID10, "eth1-10.br1-host-01")
-    assert (V20.gateway, V20.table, V10.table) == ("10.1.20.1", 1020, 1010)
+    assert (V20.gateway, V20.table, V10.table) == ("10.1.20.1", 320, 310)
     assert INTENT.ip == "10.1.10.10"
 
 
@@ -83,6 +83,7 @@ def test_branch_hosts_are_in_the_default_run_and_get_dhcp_intent():
     ({"child_ips": {"eth1.10": ["10.255.1.11/16"], "eth1.20": ["10.1.20.10/24"]}}, "not a data-plane address"),
     ({"svi20": "10.1.21.1/24"}, "is not another address in"),
     ({"child_names": ("eth1.10", "vlan20")}, "must be named eth1.<vid>"),
+    ({"child_names": ("eth1.10", "eth1.998"), "tagged": (10, 998)}, "outside the routed VLANs 10-255"),
 ])
 def test_intent_that_is_not_safe_is_refused(kw, words):
     with pytest.raises(h.IntentError, match=words):
@@ -111,7 +112,7 @@ def host_text(vlans=(), clients=(), leases=None, rules=None, tables=None, main_r
     lines += ["## rule", "0:\tfrom all lookup local "]
     for i, l in leases.items():
         if rules is None or i in rules:
-            t = 1000 + int(i.split(".")[1])
+            t = 300 + int(i.split(".")[1])
             lines.append(f"{t}:\tfrom {l[0]} lookup {t} ")
     lines += ["32766:\tfrom all lookup main ", "32767:\tfrom all lookup default ",
               "## route", f"default via 10.255.255.254 dev {default_dev} ", "10.255.0.0/16 dev eth0 scope link  src 10.255.1.10 "]
@@ -143,8 +144,8 @@ def test_busybox_output_parses():
     s = on(vlans=ALL, clients=ALL, leases=GOOD)
     assert s["links"]["eth1.10"] == {"parent": "eth1", "up": True} and s["links"]["eth1"]["parent"] == "if222"
     assert s["addrs"]["eth1.20"] == ["10.1.20.10/24"] and s["addrs"]["eth0"] == ["10.255.1.10/16"]
-    assert {"pref": 1010, "from": "10.1.10.10", "table": "1010"} in s["rules"] and len(s["rules"]) == 2
-    assert s["tables"][1020]["10.0.0.0/8"] == {"via": "10.1.20.1", "dev": "eth1.20"}
+    assert {"pref": 310, "from": "10.1.10.10", "table": "310"} in s["rules"] and len(s["rules"]) == 2
+    assert s["tables"][320]["10.0.0.0/8"] == {"via": "10.1.20.1", "dev": "eth1.20"}
     assert s["clients"]["eth1.10"]["alive"] and s["leases"]["eth1.20"]["server"] == "10.0.30.10"
     assert s["routes"]["default"]["dev"] == "eth0" and s["main"] == "eth1.10" and s["up"]
 
@@ -225,8 +226,8 @@ def test_apply_sends_the_script_on_stdin_starts_clients_detached_and_undo_revers
 @pytest.mark.parametrize("kw, check, words", [
     ({"leases": {**GOOD, "eth1.20": ("10.1.20.150", "10.1.20.1")}}, "eth1.20", "reservation is 10.1.20.10"),
     ({"leases": {**GOOD, "eth1.20": ("10.1.20.10", "10.1.20.254")}}, "eth1.20", "gateway is 10.1.20.1"),
-    ({"leases": GOOD, "rules": ("eth1.10",)}, "eth1.20", "no rule from 10.1.20.10"),
-    ({"leases": GOOD, "tables": ("eth1.10",)}, "eth1.20", "table 1020 lacks"),
+    ({"leases": GOOD, "rules": ("eth1.10",)}, "eth1.20", "no rule from 10.1.20.10 table 320"),
+    ({"leases": GOOD, "tables": ("eth1.10",)}, "eth1.20", "table 320 lacks"),
     ({"leases": GOOD, "main_route": False}, "main route", "no 10.0.0.0/8"),
     ({"leases": {"eth1.10": GOOD["eth1.10"]}}, "eth1.20", "no lease"),
 ])
@@ -309,6 +310,9 @@ def run_script(tmp_path, event, **env):
     bin_.mkdir(exist_ok=True)
     log = tmp_path / "ip.log"
     (bin_ / "ip").write_text('#!/bin/sh\necho "$*" >> "$IPLOG"\n'
+                             '# BusyBox ip refuses routing tables above 1023 (found live 2026-12-06)\n'
+                             'n=; for a in "$@"; do [ "$n" = t ] && [ "$a" -gt 1023 ] 2>/dev/null && exit 1; '
+                             '[ "$a" = table ] && n=t || n=; done\n'
                              'case "$*" in "rule del"*) [ -e "$IPLOG.ruledel" ] && exit 2; : > "$IPLOG.ruledel";; esac\n'
                              'exit 0\n')
     (bin_ / "ip").chmod(0o755)
@@ -329,8 +333,8 @@ LEASE_ENV = {"interface": "eth1.20", "ip": "10.1.20.10", "mask": "24", "router":
 def test_script_bound_places_address_rule_and_table_route_and_writes_the_record(tmp_path):
     ip, run_dir = run_script(tmp_path, "bound", **LEASE_ENV)
     assert "-4 addr add 10.1.20.10/24 dev eth1.20" in ip
-    assert "rule add from 10.1.20.10 table 1020 pref 1020" in ip
-    assert "-4 route replace 10.0.0.0/8 via 10.1.20.1 dev eth1.20 table 1020" in ip
+    assert "rule add from 10.1.20.10 table 320 pref 320" in ip
+    assert "-4 route replace 10.0.0.0/8 via 10.1.20.1 dev eth1.20 table 320" in ip
     assert not any("default" in l or "eth0" in l for l in ip)
     assert not any(l.startswith("-4 route replace 10.0.0.0/8") and "table" not in l for l in ip)   # not the main VLAN
     rec = (run_dir / "eth1.20.lease").read_text().split()
@@ -349,5 +353,13 @@ def test_script_renew_with_the_same_address_keeps_it_and_deconfig_clears_everyth
     ip, run_dir = run_script(tmp_path, "renew", **LEASE_ENV)
     assert not any("addr add" in l or "addr flush" in l for l in ip)
     ip, run_dir = run_script(tmp_path, "deconfig", interface="eth1.20")
-    assert "rule del pref 1020" in ip and "-4 route flush table 1020" in ip and "-4 addr flush dev eth1.20" in ip
+    assert "rule del pref 320" in ip and "-4 route flush table 320" in ip and "-4 addr flush dev eth1.20" in ip
     assert not (run_dir / "eth1.20.lease").exists()
+
+
+def test_script_tables_stay_within_busybox_limit_for_every_routed_vlan(tmp_path):
+    """BusyBox ip refuses tables above 1023: the live run on 2026-12-06 (R20261206T131611Z)
+    got every lease right but no rule or table route on VLANs 30-200 (tables 1030-1200)."""
+    ip, _ = run_script(tmp_path, "bound", **{**LEASE_ENV, "interface": "eth1.255", "ip": "10.1.255.10", "router": "10.1.255.1"})
+    assert "rule add from 10.1.255.10 table 555 pref 555" in ip
+    assert "-4 route replace 10.0.0.0/8 via 10.1.255.1 dev eth1.255 table 555" in ip

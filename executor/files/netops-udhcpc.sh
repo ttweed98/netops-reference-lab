@@ -4,7 +4,7 @@
 # BusyBox udhcpc per eth1.<vid> runs it. The lease decides the address and the gateway (Kea,
 # from Nautobot); this script only puts them in place:
 #   address  on the VLAN interface
-#   rule     from <address> lookup table 1000+<vid>, priority 1000+<vid>: traffic from this
+#   rule     from <address> lookup table 300+<vid>, priority 300+<vid>: traffic from this
 #            VLAN's address leaves by this VLAN (renews, releases, pings, later DNS)
 #   route    10.0.0.0/8 via the lease's router, in that table
 #   main     10.0.0.0/8 via the lease's router in the main table, only on the interface named
@@ -14,7 +14,7 @@
 #   <address> <prefix length> <router> <server id> <lease seconds> <unix time>
 RUN=${NETOPS_DHCP_RUN:-/run/netops-dhcp}   # overridable only for the offline test
 vid=${interface##*.}
-table=$((1000 + vid))
+table=$((300 + vid))     # 310-555 for VLANs 10-255: BusyBox ip refuses tables above 1023
 rec=$RUN/$interface.lease
 gw=${router%% *}
 
