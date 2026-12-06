@@ -11,3 +11,7 @@ path "pki_int/sign/router-mgmt" { capabilities = ["update"] }
 # 2136 updates to each hidden primary and zone reads from it. Never a transfer key.
 path "secret/data/lab/dns/mgmt-executor" { capabilities = ["read"] }
 path "secret/data/lab/dns/data-executor" { capabilities = ["read"] }
+
+# A short-lived client certificate from the Kea CA (docs/02 §5.11): the only kind of
+# client the Kea servers' API and HA listeners accept besides each other.
+path "pki_kea/issue/kea-executor" { capabilities = ["update"] }

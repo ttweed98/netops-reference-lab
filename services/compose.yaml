@@ -7,6 +7,10 @@
 # server nodes' network namespaces: start the lab first, and after `containerlab
 # redeploy` recreate them (docker compose up -d --force-recreate dns-dc-ns-01 dns-dc-srv-01
 # dns-dc-srv-02).
+# The Kea DHCP HA pair (kea-dc-srv-01, kea-dc-srv-02; docs/02 §5.11) runs the same way, inside
+# dc-srv-01 and dc-srv-02: it needs `python -m executor kea render` run once and the servers'
+# data-plane addresses (orchestrator hosts) before it starts, and the same recreate after a
+# redeploy (docker compose up -d --force-recreate kea-dc-srv-01 kea-dc-srv-02).
 # Start the lab first: these join containerlab's netops-mgmt network.
 # Run from this folder: docker compose up -d --build
 
@@ -43,6 +47,15 @@ x-dns: &dns
   environment: &dns-env
     DNS_PLANE: mgmt
     DNS_ALLOW_QUERY: 10.255.0.0/16
+
+x-kea: &kea
+  build: ./kea
+  image: netops-kea:3.0.3
+  tmpfs:
+    - /run/kea         # the server certificate and the Kea CA: memory only
+  environment: &kea-env
+    KEA_ROLE_ID: ${KEA_ROLE_ID}
+    KEA_SECRET_ID: ${KEA_SECRET_ID}
 
 services:
   tacacs-01:
@@ -208,10 +221,43 @@ services:
       - ./dns/rendered/data:/etc/bind/rendered:ro
       - dns-dc-srv-02-data:/var/lib/bind
 
+  # Kea DHCP, HA primary, inside containerlab node dc-srv-01's network namespace: DHCP on
+  # 10.0.30.10 (relayed from the branch gateways), HA listener https://10.0.30.10:8005/,
+  # API for the executor https://10.255.0.10:8004/ (docs/02 §5.11).
+  kea-dc-srv-01:
+    <<: *kea
+    network_mode: "container:clab-netops-ref-dc-srv-01"
+    environment:
+      <<: *kea-env
+      KEA_NAME: dc-srv-01
+    volumes:
+      - ./vault/tls/ca.pem:/etc/kea-tls/lab-root.pem:ro
+      - ./kea/rendered:/etc/kea/rendered:ro
+      - kea-dc-srv-01-leases:/var/lib/kea
+      - kea-dc-srv-01-tls:/var/lib/kea-tls
+
+  # Kea DHCP, HA standby, inside dc-srv-02: DHCP on 10.0.31.11, HA https://10.0.31.11:8005/,
+  # API https://10.255.0.11:8004/ (docs/02 §5.11).
+  kea-dc-srv-02:
+    <<: *kea
+    network_mode: "container:clab-netops-ref-dc-srv-02"
+    environment:
+      <<: *kea-env
+      KEA_NAME: dc-srv-02
+    volumes:
+      - ./vault/tls/ca.pem:/etc/kea-tls/lab-root.pem:ro
+      - ./kea/rendered:/etc/kea/rendered:ro
+      - kea-dc-srv-02-leases:/var/lib/kea
+      - kea-dc-srv-02-tls:/var/lib/kea-tls
+
 volumes:
   dns-dc-ns-01-data:
   dns-dc-srv-01-data:
   dns-dc-srv-02-data:
+  kea-dc-srv-01-leases:
+  kea-dc-srv-01-tls:
+  kea-dc-srv-02-leases:
+  kea-dc-srv-02-tls:
   ns-mgmt-pri-data:
   ns-mgmt-01-data:
   ns-mgmt-02-data:
