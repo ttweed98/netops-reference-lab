@@ -38,7 +38,7 @@ aaa:
 
 ntp:                       # standard G; NSA §6.3, §6.4
   servers: [10.255.100.31, 10.255.100.32]
-  key_id: 1
+  key_id: 2                # rotated 2026-12-06 (docs/02 5.14); the NTP servers' NTP_KEY_ID matches
   key_algorithm: sha1
   secrets_group: lab-ntp
 
@@ -55,7 +55,7 @@ logging:                   # NSA §6; DISA ARST-ND-000790, ARST-ND-000850 (docs/
   timestamp: high-resolution
 
 dns:
-  enabled: false           # Phase 5 turns this on once the management name servers exist
+  enabled: true            # on since step g (docs/02 5.14): the management name servers exist (5.10)
   domain: mgmt.netops.internal
   servers: [10.255.100.61, 10.255.100.62]
 
