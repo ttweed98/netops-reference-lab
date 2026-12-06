@@ -162,6 +162,11 @@
       }
     },
     "dhcp": {
+      "ddns": {
+        "generated_prefix": "dhcp",
+        "pool_subdomain": "dyn",
+        "ttl_seconds": 1800
+      },
       "lease_seconds": 3600,
       "relay": {
         "roles": [
@@ -175,7 +180,7 @@
     },
     "dns": {
       "domain": "mgmt.netops.internal",
-      "enabled": false,
+      "enabled": true,
       "servers": [
         "10.255.100.61",
         "10.255.100.62"
@@ -253,7 +258,7 @@
     },
     "ntp": {
       "key_algorithm": "sha1",
-      "key_id": 1,
+      "key_id": 2,
       "secrets_group": "lab-ntp",
       "servers": [
         "10.255.100.31",
