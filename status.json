@@ -14,6 +14,12 @@
   ],
   "log": [
     {
+      "date": "2026-12-06",
+      "phase": 5,
+      "title": "DHCP: a Kea pair that hands over, built from Nautobot",
+      "body": "Two Kea DHCP servers now run as a hot-standby pair, one in each half of the data center. Their whole configuration is generated from Nautobot: every branch network the routers relay, its gateway, its address pool, and a reservation for each branch host keyed by the host's name rather than its hardware address, which changes whenever the lab is rebuilt. The two servers and the automation talk to each other only over TLS with certificates from a certificate authority that signs nothing else, so even a router's certificate is refused. Tested end to end: a branch host asked for an address through its router and got its reservation from the primary; the lease was copied to the standby and released from both. With the primary stopped, the standby took over in about a minute and handed out the same address; when the primary came back, both were in step again in under half a minute. Next: DHCP clients register their own names in DNS."
+    },
+    {
       "date": "2026-12-05",
       "phase": 5,
       "title": "Names for both networks, published from Nautobot",
