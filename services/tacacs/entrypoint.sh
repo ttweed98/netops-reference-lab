@@ -4,6 +4,8 @@
 #
 # Inputs (from services/.env through compose.yaml):
 #   TACACS_KEY                  shared secret between the devices and this server
+#   TACACS_KEY_OLD              optional, during a key rotation only: the previous key,
+#                               still accepted, every use logged (docs/02 5.14)
 #   TACACS_NETOPS_PASSWORD      people (full access)
 #   TACACS_EXECUTOR_PASSWORD    Nornir change executor (full access)
 #   TACACS_COLLECTOR_PASSWORD   collectors (read only)
@@ -34,8 +36,20 @@ END
 )
 export NETOPS_HASH EXECUTOR_HASH COLLECTOR_HASH
 
+# Key rotation (docs/02 5.14): the previous key, accepted with a warning per use.
+TACACS_KEY_OLD_LINE=""
+if [ -n "${TACACS_KEY_OLD:-}" ]; then
+    if [ "$TACACS_KEY_OLD" = "$TACACS_KEY" ]; then
+        echo "entrypoint: TACACS_KEY_OLD equals TACACS_KEY" >&2
+        exit 1
+    fi
+    TACACS_KEY_OLD_LINE="		key warn = \"$TACACS_KEY_OLD\""
+    echo "entrypoint: key rotation: the previous key is still accepted (every use logged)" >&2
+fi
+export TACACS_KEY_OLD_LINE
+
 # Only these variables are replaced; any other "$" in the file is left alone.
-envsubst '${TACACS_KEY} ${NETOPS_HASH} ${EXECUTOR_HASH} ${COLLECTOR_HASH}' \
+envsubst '${TACACS_KEY} ${TACACS_KEY_OLD_LINE} ${NETOPS_HASH} ${EXECUTOR_HASH} ${COLLECTOR_HASH}' \
     < /etc/tac_plus-ng/tac_plus-ng.cfg.template > /run/tac_plus-ng.cfg
 chmod 600 /run/tac_plus-ng.cfg
 

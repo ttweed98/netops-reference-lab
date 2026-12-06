@@ -27,10 +27,13 @@ id = tac_plus-ng {
 	connection log = stderr
 
 	# Only devices on the out-of-band management network may ask, and only
-	# with the shared key. Everything else is refused.
+	# with the shared key. Everything else is refused. During a key rotation the
+	# previous key is accepted too, with a warning logged for every use ("key warn",
+	# docs/02 5.14); the line below is empty otherwise.
 	device lab-mgmt {
 		address = 10.255.0.0/16
 		key = "${TACACS_KEY}"
+${TACACS_KEY_OLD_LINE}
 	}
 
 	# Full access: people and the change executor (Nornir).

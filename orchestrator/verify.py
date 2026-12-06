@@ -11,6 +11,10 @@ Three levels:
                a peer not yet pushed is expected down (grey, not blocking, never green)
   service      svc-executor logs in at privilege 15 through TACACS+; NTP synchronised;
                a syslog message sent now arrives at both receivers over TLS (docs/05 §7);
+               once the DNS client is on (config context dns.enabled, docs/02 5.14), the
+               router resolves its own <hostname>.<dns.domain> to its management address
+               through the management name servers (a ping in VRF MGMT names the address
+               it resolved; the ping's answer itself is not judged);
                hosts reach their gateway: not applicable until Phase 5 (no host addresses
                before DHCP), shown grey, not blocking
 
@@ -21,6 +25,7 @@ replies from the last round (ports, BGP, NTP, privilege; never the config) for t
 rollback. Unknown is never green: anything unreadable is grey and blocks.
 """
 
+import re
 import time
 
 from executor.accounts import Phase
@@ -114,6 +119,35 @@ def check_syslog(found: dict, sent: bool, error: str = "") -> list[dict]:
     return out
 
 
+def dns_command(sot: dict) -> tuple[str, str, str] | None:
+    """(command, name, expected address) when the DNS client is on, else None."""
+    cc = sot.get("config_context") or {}
+    d = cc.get("dns") or {}
+    if not d.get("enabled"):
+        return None
+    vrf = (cc.get("management") or {}).get("vrf", "MGMT")
+    name = f"{sot['hostname']}.{d['domain']}"
+    return f"ping vrf {vrf} {name} repeat 1 timeout 2", name, sot["primary_ip4"]["host"]
+
+
+def check_dns(name: str, expected: str, reply: dict) -> dict:
+    """The address EOS resolved the name to, from the first line of its ping output
+    ("PING <name> (<address>) ..."). Unknown host is red; an unreadable reply is grey."""
+    if not reply.get("ok"):
+        err = str(reply.get("error", ""))
+        if "unknown host" in err.lower() or "name or service not known" in err.lower():
+            return c("dns", RED, f"{name}: not resolved ({err[:120]})")
+        return c("dns", GREY, f"{name}: could not ask ({err[:120]})")
+    text = reply["results"][0].get("output", "") if reply.get("results") else ""
+    m = re.search(r"\((\d+\.\d+\.\d+\.\d+)\)", text)
+    if not m:
+        bad = "unknown host" in text.lower() or "name or service not known" in text.lower()
+        return c("dns", RED if bad else GREY, f"{name}: no address in the reply: {text.strip()[:120]!r}")
+    got = m.group(1)
+    return c("dns", GREEN if got == expected else RED,
+             f"{name} resolves to {got}" + ("" if got == expected else f", intent is {expected}"))
+
+
 # ---------- the loop ----------
 
 def verify(client, record, deadline: float) -> dict:
@@ -175,6 +209,10 @@ def _round(client, sot, peer_status, pushed, markers, sent, raw) -> list[dict]:
     checks += check_bgp(sot.get("bgp_routing_instances") or [], peer_status, bgp)
     checks.append(check_ntp(ntp))
     checks.append(check_tacacs(priv, reads.get("account", "?")))
+    dns = dns_command(sot)
+    if dns:
+        cmd, name, expected = dns
+        checks.append(check_dns(name, expected, client.collect(Phase.PENDING, [cmd], "text")))
     found = found_any(sot["primary_ip4"]["host"], markers) if markers else {}
     checks += check_syslog(found, bool(markers), sent.get("error", ""))
     checks.append(c("hosts reach gateway", GREY, "not applicable until Phase 5: hosts get addresses from DHCP",

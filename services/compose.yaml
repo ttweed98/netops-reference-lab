@@ -23,6 +23,7 @@ x-tacacs: &tacacs
   image: netops-tacacs:08019e2
   environment:
     TACACS_KEY: ${TACACS_KEY}
+    TACACS_KEY_OLD: ${TACACS_KEY_OLD:-}        # only during a key rotation (docs/02 5.14)
     TACACS_NETOPS_PASSWORD: ${TACACS_NETOPS_PASSWORD}
     TACACS_EXECUTOR_PASSWORD: ${TACACS_EXECUTOR_PASSWORD}
     TACACS_COLLECTOR_PASSWORD: ${TACACS_COLLECTOR_PASSWORD}
@@ -32,6 +33,9 @@ x-ntp: &ntp
   image: netops-ntp:4.9
   environment:
     NTP_KEY: ${NTP_KEY}
+    NTP_KEY_ID: ${NTP_KEY_ID:-1}
+    NTP_KEY_OLD: ${NTP_KEY_OLD:-}              # only during a key rotation (docs/02 5.14)
+    NTP_KEY_OLD_ID: ${NTP_KEY_OLD_ID:-}
 
 x-syslog: &syslog
   build: ./syslog

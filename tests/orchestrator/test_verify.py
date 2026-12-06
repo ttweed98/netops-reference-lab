@@ -46,6 +46,9 @@ class Client:
         assert phase.value == "pending"
         if commands == ["show running-config"]:
             return {"ok": True, "results": [{"output": self.running}]}
+        if commands[0].startswith("ping vrf"):
+            self.pinged = commands[0]
+            return getattr(self, "dns_reply", {"ok": True, "results": [{"output": ""}]})
         r = self.rounds[min(self.n, len(self.rounds) - 1)]
         self.n += 1
         if r is None:
@@ -165,3 +168,46 @@ def test_tacacs_login_below_privilege_15_blocks(env):
 def test_raw_replies_are_kept_for_the_record_but_never_the_config(env):
     r = run(Client([reads()]))
     assert set(r["raw"]) == set(v.READS) and "Secret123" not in json.dumps(r) and "0A0B" not in json.dumps(r)
+
+
+# ---------- DNS client (docs/02 5.14): only when config context turns it on ----------
+
+def dns_on(monkeypatch, sot=SOT):
+    on = json.loads(json.dumps(sot))
+    on["config_context"]["dns"]["enabled"] = True
+    monkeypatch.setattr(intent, "sotagg", lambda d: on)
+    return on
+
+
+def ping_out(addr):
+    return {"ok": True, "results": [{"output": f"PING br1-rtr-01.mgmt.netops.internal ({addr}) 72(100) bytes of data.\n"
+                                                "80 bytes from {addr}: icmp_seq=1 ttl=64 time=0.05 ms\n"}]}
+
+
+def test_dns_check_is_absent_while_the_client_is_off(env):
+    client = Client([reads(b=bgp("Established", "Established"))])
+    r = run(client)
+    assert "dns" not in by(r) and not hasattr(client, "pinged")
+
+
+def test_dns_green_when_the_router_resolves_its_own_name_to_its_management_address(env, monkeypatch):
+    on = dns_on(monkeypatch)
+    client = Client([reads(b=bgp("Established", "Established"))])
+    client.dns_reply = ping_out(on["primary_ip4"]["host"])
+    r = run(client)
+    assert by(r)["dns"] == "green" and client.pinged == "ping vrf MGMT br1-rtr-01.mgmt.netops.internal repeat 1 timeout 2"
+
+
+@pytest.mark.parametrize("reply, status", [
+    (ping_out("10.255.9.9"), "red"),
+    ({"ok": False, "error": "ping: unknown host br1-rtr-01.mgmt.netops.internal"}, "red"),
+    ({"ok": True, "results": [{"output": "ping: br1-rtr-01.mgmt.netops.internal: Name or service not known"}]}, "red"),
+    ({"ok": False, "error": "eAPI not serving yet (HTTP 404)"}, "grey"),
+    ({"ok": True, "results": [{"output": ""}]}, "grey"),
+])
+def test_dns_wrong_address_or_no_answer_blocks(env, monkeypatch, reply, status):
+    dns_on(monkeypatch)
+    client = Client([reads(b=bgp("Established", "Established"))])
+    client.dns_reply = reply
+    r = run(client, deadline_in=31)    # until = deadline - 2 x 15 s margin: about one round
+    assert by(r)["dns"] == status and not r["ok"]
