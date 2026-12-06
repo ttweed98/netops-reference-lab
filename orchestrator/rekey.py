@@ -208,6 +208,7 @@ def _steps(asn, h, names, rec, state, client_factory, intent, verify, read, writ
             raise Stop("refused", f"{n}: candidate did not load cleanly")
         state["sessions"][n] = loaded["session"]
         diffs[n] = loaded.get("diff", "")
+        rec.set(diffs=diffs)                  # kept before the scope check (redacted), so a refusal shows why
         changed, outside = keydiff.scope(diffs[n], set(h[n]["neighbors"]))
         changed_all[n] = sorted(changed)
         if outside:

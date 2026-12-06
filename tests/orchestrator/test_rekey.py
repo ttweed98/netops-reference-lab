@@ -25,11 +25,15 @@ def sot(name):
     return json.loads((FIX / f"{name}.json").read_text())
 
 
-def key_diff(asn, nbrs, extra=""):
-    body = "--- system:/running-config\n+++ session:/s-session-config\n"
-    body += "-tacacs-server key 7 <redacted>\n+tacacs-server key 7 <redacted>\n"   # EOS re-encodes it
-    body += f"router bgp {asn}\n"
+def key_diff(asn, nbrs, extra="", context=" "):
+    """A redacted diff as the executor keeps it: context lines carry one leading space
+    (" router bgp 65001"), as NAPALM returns EOS's diff (br1, 2026-12-06). context="" gives
+    the unmarked form EOS's own command can print; the parser reads both."""
+    body = "-tacacs-server key 7 <redacted>\n+tacacs-server key 7 <redacted>\n"   # EOS re-encodes it
+    body += "-ntp authentication-key 2 sha1 7 <redacted>\n+ntp authentication-key 2 sha1 7 <redacted>\n"
+    body += f"{context}router bgp {asn}\n"
     for n in nbrs:
+        body += f"{context}   neighbor {n} remote-as 65000\n"
         body += f"-   neighbor {n} password 7 <redacted>\n+   neighbor {n} password 7 <redacted>\n"
     return body + extra
 
@@ -236,7 +240,7 @@ def test_no_key_change_in_the_diffs_means_no_change_and_every_session_aborted(tm
 
 
 def test_a_diff_with_more_than_the_keys_is_refused_before_anything_is_committed(tmp_path, clock):
-    extra = "interface Ethernet3\n+   description changed\n"
+    extra = " interface Ethernet3\n+   description changed\n"
     over = {"dc-core-02": {"load": {"status": GREEN, "session": "s", "diff": key_diff(65000, ["10.1.1.3"], extra)}}}
     rec, _, lab, _ = go(tmp_path, clock, over=over)
     assert rec.data["outcome"] == "refused" and "dc-core-02" in rec.data["reason"]
@@ -244,7 +248,7 @@ def test_a_diff_with_more_than_the_keys_is_refused_before_anything_is_committed(
 
 
 def test_management0_lldp_lines_and_reencoded_keys_are_allowed_in_the_diff(tmp_path, clock):
-    extra = "interface Management0\n+   no lldp transmit\n+   no lldp receive\n"
+    extra = " interface Management0\n+   no lldp transmit\n+   no lldp receive\n"
     over = {"dc-core-01": {"load": {"status": GREEN, "session": "s", "diff": key_diff(65000, ["10.1.1.1"], extra)}}}
     rec, _, _, _ = go(tmp_path, clock, over=over)
     assert rec.data["outcome"] == "confirmed", rec.data.get("reason")
@@ -380,3 +384,28 @@ def test_push_refuses_to_change_an_existing_bgp_key(tmp_path):
 def test_push_with_bgp_key_repairs_a_router_and_records_the_override(tmp_path):
     rec, client = push(tmp_path, allow=True)
     assert rec.data["outcome"] == "confirmed" and rec.data["bgp_key_override"] == ["10.1.1.0"]
+
+
+def test_both_context_forms_read_the_key_lines_under_router_bgp():
+    for ctx in (" ", ""):
+        diff = key_diff(65001, ["10.1.1.0", "10.1.1.2"], context=ctx)
+        assert keydiff.scope(diff, {"10.1.1.0", "10.1.1.2"}) == ({"10.1.1.0", "10.1.1.2"}, []), repr(ctx)
+
+
+def test_the_br1_diff_that_was_refused_on_2026_12_06_is_in_scope():
+    """The shape of br1's first live rekey diff (R20261206T184744Z-as65001-d6cc): NTP's key line
+    is the last top-level line before ' router bgp 65001', which the parser then missed."""
+    diff = ("-tacacs-server key 7 <redacted>\n+tacacs-server key 7 <redacted>\n"
+            "-ntp authentication-key 2 sha1 7 <redacted>\n+ntp authentication-key 2 sha1 7 <redacted>\n"
+            " router bgp 65001\n"
+            "-   neighbor 10.1.1.0 password 7 <redacted>\n+   neighbor 10.1.1.0 password 7 <redacted>\n"
+            "    neighbor 10.1.1.0 send-community\n"
+            "-   neighbor 10.1.1.2 password 7 <redacted>\n+   neighbor 10.1.1.2 password 7 <redacted>\n")
+    assert keydiff.scope(diff, {"10.1.1.0", "10.1.1.2"}) == ({"10.1.1.0", "10.1.1.2"}, [])
+
+
+def test_a_refused_run_keeps_the_diff_that_caused_it(tmp_path, clock):
+    extra = " interface Ethernet3\n+   description changed\n"
+    over = {"dc-core-02": {"load": {"status": GREEN, "session": "s", "diff": key_diff(65000, ["10.1.1.3"], extra)}}}
+    rec, _, _, _ = go(tmp_path, clock, over=over)
+    assert "description changed" in rec.data["diffs"]["dc-core-02"]

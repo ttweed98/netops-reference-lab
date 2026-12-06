@@ -26,9 +26,17 @@ def _lines(diff: str):
     for line in diff.splitlines():
         if line.startswith(("+++", "---")):
             continue
-        # EOS's "show session-config named <s> diffs" writes context lines as they are,
-        # with no leading mark: "router bgp 65001", "   neighbor ..."
-        mark, text = (line[0], line[1:]) if line[:1] in "+-" else (" ", line)
+        if line.startswith("@@"):
+            continue
+        # The diff the executor keeps (NAPALM's compare_config) marks context lines with one
+        # leading space, unified style: " router bgp 65001" (seen on br1, 2026-12-06; the first
+        # rekey run refused its own key lines because this parser took that line for a child).
+        # EOS's own text can also show a context line with no mark at all. Dropping one leading
+        # space reads both: "router bgp ..." is top level, "   neighbor ..." stays a child.
+        if line[:1] in "+-":
+            mark, text = line[0], line[1:]
+        else:
+            mark, text = " ", line[1:] if line.startswith(" ") else line
         if not text.strip() or text.strip().startswith("!"):
             continue
         if not text.startswith(" "):
