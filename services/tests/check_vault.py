@@ -5,6 +5,8 @@ Checks:
   - an unauthenticated read is refused
   - the executor and collector AppRoles log in and read only their own paths
   - a wrong secret ID is refused
+  - the Kea CA (pki_kea, docs/02 §5.11) is its own CA, not the lab CA; the executor may get
+    a client certificate from it and may not sign a Kea server's; the collector may do neither
   - the audit log is being written
 It also proves that hvac 1.0.x, the newest version nautobot-secrets-providers
 allows, works with this Vault release (AppRole login + KV v2 read).
@@ -56,6 +58,14 @@ def can_read(client, path):
         return False
 
 
+def can_write(client, path, data):
+    try:
+        client.adapter.post(f"/v1/{path}", json=data)
+        return True
+    except Forbidden:
+        return False
+
+
 def main():
     env = load_env()
     url, ca = env["VAULT_ADDR"], str(ROOT / env["VAULT_CACERT"])
@@ -77,6 +87,29 @@ def main():
             checks.append((f"{role} may read secret/{p}", can_read(client, p), True))
         for p in NOT_OWN[role]:
             checks.append((f"{role} may not read secret/{p}", can_read(client, p), False))
+
+    kea_ca = requests.get(f"{url}/v1/pki_kea/ca/pem", verify=ca, timeout=5)
+    lab_ca = Path(ca).read_text()
+    checks.append(("Kea CA (pki_kea) exists and is not the lab CA",
+                   kea_ca.status_code == 200 and "BEGIN CERTIFICATE" in kea_ca.text
+                   and kea_ca.text.strip() not in lab_ca, True))
+    issue = {"common_name": "executor.kea.netops.internal", "ttl": "5m"}
+    sign = {"csr": "x", "common_name": "dc-srv-01.mgmt.netops.internal"}
+    for role in ("executor", "collector"):
+        R = role.upper()
+        client = hvac.Client(url=url, verify=ca, timeout=5)
+        client.auth.approle.login(role_id=env[f"{R}_ROLE_ID"], secret_id=env[f"{R}_SECRET_ID"])
+        may = "may" if role == "executor" else "may not"
+        checks.append((f"{role} {may} get a Kea client certificate (pki_kea/issue/kea-executor)",
+                       can_write(client, "pki_kea/issue/kea-executor", issue), role == "executor"))
+        try:
+            client.adapter.post("/v1/pki_kea/sign/kea-server", json=sign)
+            signed = True
+        except Forbidden:
+            signed = False
+        except InvalidRequest:   # allowed through, then refused for the dummy CSR: the policy let it in
+            signed = True
+        checks.append((f"{role} may not sign a Kea server certificate (pki_kea/sign/kea-server)", signed, False))
 
     bad = hvac.Client(url=url, verify=ca, timeout=5)
     try:

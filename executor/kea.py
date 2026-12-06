@@ -206,6 +206,11 @@ def config(me: Server, pair: list[Server], subs: list[Subnet], dns_servers: list
             {"library": "libdhcp_ha.so", "parameters": {"high-availability": [{
                 "this-server-name": me.name,
                 "mode": "hot-standby",
+                # Take over as soon as the partner stops answering heartbeats (after
+                # max-response-delay), without first counting unanswered clients: the
+                # default waits for more than 10 distinct clients, and this lab has 4
+                # branch hosts, so the standby would never take over (docs/02 §5.11).
+                "max-unacked-clients": 0,
                 "multi-threading": {"enable-multi-threading": True, "http-dedicated-listener": True,
                                     "http-listener-threads": 0, "http-client-threads": 0},
                 **TLS, "require-client-certs": True,

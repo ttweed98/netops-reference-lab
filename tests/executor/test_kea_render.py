@@ -89,6 +89,7 @@ def test_render_builds_the_pair_and_the_scopes_from_intent(tmp_path):
     assert [h["library"] for h in c["hooks-libraries"]] == ["libdhcp_lease_cmds.so", "libdhcp_ha.so"]
     ha = c["hooks-libraries"][1]["parameters"]["high-availability"][0]
     assert ha["this-server-name"] == "dc-srv-01" and ha["mode"] == "hot-standby" and ha["require-client-certs"]
+    assert ha["max-unacked-clients"] == 0   # 4 branch hosts can never exceed Kea's default of 10
     assert ha["peers"] == [{"name": "dc-srv-01", "url": "https://10.0.30.10:8005/", "role": "primary"},
                            {"name": "dc-srv-02", "url": "https://10.0.31.11:8005/", "role": "standby"}]
     s = c["subnet4"]
