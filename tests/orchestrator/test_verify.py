@@ -48,7 +48,10 @@ class Client:
             return {"ok": True, "results": [{"output": self.running}]}
         if commands[0].startswith("ping vrf"):
             self.pinged = commands[0]
-            return getattr(self, "dns_reply", {"ok": True, "results": [{"output": ""}]})
+            # the fixture has dns.enabled (step g, 1784f7b): by default the router resolves its own
+            # name to its management address, as EOS's ping prints it
+            ok = f"PING {SOT['hostname']}.mgmt.netops.internal ({SOT['primary_ip4']['host']}) 72(100) bytes of data."
+            return getattr(self, "dns_reply", {"ok": True, "results": [{"output": ok}]})
         r = self.rounds[min(self.n, len(self.rounds) - 1)]
         self.n += 1
         if r is None:
@@ -184,7 +187,10 @@ def ping_out(addr):
                                                 "80 bytes from {addr}: icmp_seq=1 ttl=64 time=0.05 ms\n"}]}
 
 
-def test_dns_check_is_absent_while_the_client_is_off(env):
+def test_dns_check_is_absent_while_the_client_is_off(env, monkeypatch):
+    off = json.loads(json.dumps(SOT))      # the fixtures have it on since step g: turn it off here
+    off["config_context"]["dns"]["enabled"] = False
+    monkeypatch.setattr(intent, "sotagg", lambda d: off)
     client = Client([reads(b=bgp("Established", "Established"))])
     r = run(client)
     assert "dns" not in by(r) and not hasattr(client, "pinged")

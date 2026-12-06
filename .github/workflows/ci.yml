@@ -16,6 +16,9 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
+    # The whole job takes well under a minute. Without a limit GitHub allows 6 hours: after
+    # 1784f7b the verify tests looped for minutes each (a fake router gave no DNS answer).
+    timeout-minutes: 15
     steps:
       - name: Check out (full history, for the secret scan)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
