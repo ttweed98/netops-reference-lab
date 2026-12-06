@@ -15,8 +15,11 @@ Three levels:
                router resolves its own <hostname>.<dns.domain> to its management address
                through the management name servers (a ping in VRF MGMT names the address
                it resolved; the ping's answer itself is not judged);
-               hosts reach their gateway: not applicable until Phase 5 (no host addresses
-               before DHCP), shown grey, not blocking
+  hosts        (docs/02 5.16, h6, P1-P2; orchestrator/hostcheck.py) every DC server and branch
+               host cabled to the router holds its data-plane intent and reaches its gateway
+               (a branch host: every VLAN, its names on both secondaries); on a router that
+               runs 802.1X, each such host's supplicant is AUTHENTICATED and the router's
+               port is Authorized. All blocking: a push that strands a host is rolled back
 
 The checks repeat every POLL_S seconds (convergence, step 7) until every blocking check
 is green or time runs out, leaving time to confirm before the commit timer ends.
@@ -32,9 +35,10 @@ from executor.accounts import Phase
 from executor.candidate import drift
 from executor.commit import CONFIRM_MARGIN
 from executor.precheck import GREEN, GREY, RED
-from orchestrator import intent, receivers
+from orchestrator import hostcheck, intent, receivers
 
 POLL_S = 5.0
+HOSTS = hostcheck.Executor     # the executor's host reads; tests put a fake here
 READS = ["show interfaces status", "show ip bgp summary", "show ntp status", "show privilege"]
 
 
@@ -157,6 +161,8 @@ def verify(client, record, deadline: float) -> dict:
                   for ri in sot.get("bgp_routing_instances") or [] for ep in ri["endpoints"]}
     peer_status = {n: intent.device_status(n) for n in peer_names}
     pushed = client.postprocessed_config()            # held in memory only
+    reader = HOSTS()
+    hosts = hostcheck.prepare(sot, reader)
     marker = f"netops-lab-verify-{record.run_id}"
     sent = client.send_log(Phase.PENDING, marker)
     # A fresh message each round until both receivers hold one: EOS sends nothing to a receiver
@@ -168,7 +174,7 @@ def verify(client, record, deadline: float) -> dict:
     raw: dict = {}
     while True:
         attempts += 1
-        checks = _round(client, sot, peer_status, pushed, markers, sent, raw)
+        checks = _round(client, sot, peer_status, pushed, markers, sent, raw, hosts, reader)
         blocking = [x for x in checks if x["blocking"] and x["status"] != GREEN]
         if not blocking or time.monotonic() + POLL_S >= until:
             break
@@ -195,7 +201,7 @@ def found_any(ip: str, markers: list[str]) -> dict:
     return out
 
 
-def _round(client, sot, peer_status, pushed, markers, sent, raw) -> list[dict]:
+def _round(client, sot, peer_status, pushed, markers, sent, raw, hosts=None, reader=None) -> list[dict]:
     run = client.collect(Phase.PENDING, ["show running-config"], "text")
     reads = client.collect(Phase.PENDING, READS)
     if not run.get("ok") or not reads.get("ok"):
@@ -215,6 +221,6 @@ def _round(client, sot, peer_status, pushed, markers, sent, raw) -> list[dict]:
         checks.append(check_dns(name, expected, client.collect(Phase.PENDING, [cmd], "text")))
     found = found_any(sot["primary_ip4"]["host"], markers) if markers else {}
     checks += check_syslog(found, bool(markers), sent.get("error", ""))
-    checks.append(c("hosts reach gateway", GREY, "not applicable until Phase 5: hosts get addresses from DHCP",
-                    blocking=False))
+    if hosts is not None:
+        checks += hostcheck.checks(client, hosts, reader)
     return checks

@@ -12,6 +12,8 @@ from orchestrator import intent, receivers
 from orchestrator import verify as v
 
 SOT = json.loads(Path("tests/fixtures/br1-rtr-01.json").read_text())
+# The tests set 802.1X themselves (off here, on in dot1x_on), whatever the fixture holds now.
+SOT["config_context"]["dot1x"]["enabled"] = False
 PUSHED = "! device: x\nhostname br1-rtr-01\ntacacs-server key 0 Secret123\nend\n"
 RUNNING = "! Command: show running-config\n! device: br1-rtr-01 (cEOSLab)\nhostname br1-rtr-01\ntacacs-server key 7 0A0B\nend\n"
 
@@ -59,6 +61,25 @@ class Client:
         return {"ok": True, "account": "svc-executor", "results": r}
 
 
+class Hosts:
+    """The executor's host reads, simulated: every attached host green unless told otherwise."""
+    red: set = set()
+    unreadable: set = set()
+    pae = "AUTHENTICATED"
+
+    def intent(self, name):
+        if name in self.unreadable:
+            raise ConnectionError("Nautobot unreachable")
+        return name
+
+    def host_checks(self, h):
+        st = "red" if h in self.red else "green"
+        return [{"check": "eth1.10 gateway", "status": st, "detail": "10.1.10.1 from 10.1.10.10"}]
+
+    def supplicant(self, name):
+        return {"pae": self.pae, "running": True}
+
+
 def reads(st=None, b=None, ntp="synchronised", priv=15):
     return [st or statuses(), b or bgp(), {"status": ntp, "ntpServer": "10.255.100.31"}, {"privilegeLevel": priv}]
 
@@ -68,6 +89,8 @@ def env(monkeypatch):
     peers = {"dc-core-01": "Staged", "dc-core-02": "Staged"}
     got = {"syslog-01": [True], "syslog-02": [True]}
     monkeypatch.setattr(v, "POLL_S", 0)
+    Hosts.red, Hosts.unreadable, Hosts.pae = set(), set(), "AUTHENTICATED"
+    monkeypatch.setattr(v, "HOSTS", Hosts)
     monkeypatch.setattr(intent, "sotagg", lambda d: SOT)
     monkeypatch.setattr(intent, "device_status", lambda n: peers[n])
     monkeypatch.setattr(receivers, "check_all", lambda ip, text: {
@@ -90,7 +113,7 @@ def test_first_branch_push_passes_with_core_sessions_expected_down(env):
     s = by(r)
     assert s["config"] == s["ntp"] == s["tacacs login"] == s["syslog syslog-01"] == s["syslog syslog-02"] == "green"
     assert s["port Ethernet1"] == s["port Ethernet2"] == s["port Ethernet3"] == "green"
-    assert s["bgp 10.1.1.0 (dc-core-01, Staged)"] == "grey" and s["hosts reach gateway"] == "grey"
+    assert s["bgp 10.1.1.0 (dc-core-01, Staged)"] == "grey" and s["br1-host-01 eth1.10 gateway"] == "green"
     assert all(not x["blocking"] for x in r["checks"] if x["status"] == "grey")
     assert r["status"] == "green"
 
@@ -217,3 +240,92 @@ def test_dns_wrong_address_or_no_answer_blocks(env, monkeypatch, reply, status):
     client.dns_reply = reply
     r = run(client, deadline_in=31)    # until = deadline - 2 x 15 s margin: about one round
     assert by(r)["dns"] == status and not r["ok"]
+
+
+# --- the hosts behind the router (docs/02 5.16, h6, P1-P2) -----------------------------------
+
+def test_a_host_that_loses_its_gateway_blocks(env):
+    Hosts.red = {"br1-host-01"}
+    r = run(Client([reads()]), deadline_in=30)
+    assert not r["ok"] and by(r)["br1-host-01 eth1.10 gateway"] == "red"
+
+
+def test_an_unreadable_host_intent_is_grey_and_blocks(env):
+    Hosts.unreadable = {"br1-host-01"}
+    r = run(Client([reads()]), deadline_in=30)
+    assert not r["ok"] and by(r)["br1-host-01 intent"] == "grey" and r["status"] == "grey"
+
+
+def dot1x_on(monkeypatch):
+    import copy
+    on = copy.deepcopy(SOT)
+    on["config_context"]["dot1x"]["enabled"] = True
+    monkeypatch.setattr(intent, "sotagg", lambda d: on)
+
+
+class Dot1xClient(Client):
+    def __init__(self, rounds, port_states):
+        super().__init__(rounds)
+        self.port_states = list(port_states)
+
+    def collect(self, phase, commands, fmt="json"):
+        if commands[0].startswith("show dot1x interface"):
+            self.asked = commands[0]
+            st = self.port_states.pop(0) if len(self.port_states) > 1 else self.port_states[0]
+            return {"ok": True, "results": [{"output": f"Dot1X Authenticator Client\n\nPort status: {st}\n"}]}
+        return super().collect(phase, commands, fmt)
+
+
+def test_8021x_router_needs_the_host_authenticated_and_the_port_authorised(env, monkeypatch):
+    dot1x_on(monkeypatch)
+    cl = Dot1xClient([reads()], ["Unauthorized", "Authorized"])     # authenticates on the second round
+    r = run(cl)
+    assert r["ok"] and r["attempts"] == 2, r["checks"]
+    s = by(r)
+    assert s["br1-host-01 802.1X supplicant"] == "green" and s["Ethernet3 802.1X port"] == "green"
+    assert cl.asked == "show dot1x interface Ethernet3 details"
+
+
+def test_8021x_port_never_authorised_blocks(env, monkeypatch):
+    dot1x_on(monkeypatch)
+    r = run(Dot1xClient([reads()], ["Unauthorized"]), deadline_in=30)
+    assert not r["ok"] and by(r)["Ethernet3 802.1X port"] == "red"
+
+
+def test_8021x_supplicant_not_authenticated_blocks(env, monkeypatch):
+    dot1x_on(monkeypatch)
+    Hosts.pae = "CONNECTING"
+    r = run(Dot1xClient([reads()], ["Authorized"]), deadline_in=30)
+    assert not r["ok"] and by(r)["br1-host-01 802.1X supplicant"] == "red"
+
+
+def test_no_8021x_checks_while_the_flag_is_off(env):
+    r = run(Client([reads()]))
+    assert not any("802.1X" in x["check"] for x in r["checks"])
+
+
+def test_cores_check_their_servers_and_never_8021x():
+    core = json.loads(Path("tests/fixtures/dc-core-01.json").read_text())
+    core["config_context"]["dot1x"]["enabled"] = True
+    from orchestrator import hostcheck
+    edge = hostcheck.attached(core)
+    assert {(n, r) for _, n, r in edge} == {("dc-srv-01", "server"), ("dc-ns-01", "server")}
+    assert hostcheck.dot1x_ports(core, edge) == {}
+
+
+def test_branch_router_8021x_ports_are_its_host_ports_only():
+    from orchestrator import hostcheck
+    br = json.loads(Path("tests/fixtures/br3-rtr-01.json").read_text())
+    edge = hostcheck.attached(br)
+    assert edge == [("Ethernet3", "br3-host-01", "host")]
+    br["config_context"]["dot1x"]["enabled"] = False
+    assert hostcheck.dot1x_ports(br, edge) == {}
+    br["config_context"]["dot1x"]["enabled"] = True
+    assert hostcheck.dot1x_ports(br, edge) == {"Ethernet3": "br3-host-01"}
+
+
+def test_port_status_reads_the_line_not_the_settings():
+    from orchestrator import hostcheck
+    text = ("Unauthorized access VLAN egress: No\nDot1X Authenticator Client\n\nPort status: Authorized\n")
+    assert hostcheck.port_status(text) == "authorized"
+    assert hostcheck.port_status("Unauthorized access VLAN egress: No\n") == "none"
