@@ -16,6 +16,12 @@
     {
       "date": "2026-12-06",
       "phase": 5,
+      "title": "DHCP clients register their own names, and only their own",
+      "body": "When a branch host gets its address from Kea, its name is now published in DNS within a second, forward and reverse, on both name servers, and removed again within seconds of the host letting the address go. The name comes from Nautobot (the host's interface and device), never from the host itself, so no device can claim another's name. Each Kea server has its own DNS update service holding its own signing key from Vault, and the hidden primary name server lets those keys change only DHCP clients' names, while the automation's own key may no longer touch them: each name has exactly one owner. Tested end to end, including a router name and a gateway's reverse entry that the DHCP keys were refused, and a take-over in which the standby server registered the name. Next: the branch hosts run DHCP clients for every network."
+    },
+    {
+      "date": "2026-12-06",
+      "phase": 5,
       "title": "DHCP: a Kea pair that hands over, built from Nautobot",
       "body": "Two Kea DHCP servers now run as a hot-standby pair, one in each half of the data center. Their whole configuration is generated from Nautobot: every branch network the routers relay, its gateway, its address pool, and a reservation for each branch host keyed by the host's name rather than its hardware address, which changes whenever the lab is rebuilt. The two servers and the automation talk to each other only over TLS with certificates from a certificate authority that signs nothing else, so even a router's certificate is refused. Tested end to end: a branch host asked for an address through its router and got its reservation from the primary; the lease was copied to the standby and released from both. With the primary stopped, the standby took over in about a minute and handed out the same address; when the primary came back, both were in step again in under half a minute. Next: DHCP clients register their own names in DNS."
     },

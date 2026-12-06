@@ -38,6 +38,7 @@ Last reviewed: 2026-12-03
 | Syslog receiver (rsyslog) | 8.2610.0-r1 (Alpine v3.24 packages `rsyslog`, `rsyslog-openssl`) | 4 | Pinned | On alpine:3.24.4; image netops-syslog:8.2610.0; TLS (RFC 5425) with the OpenSSL driver (docs/05-syslog-design.md) |
 | BIND 9 (name servers) | 9.20.30-r0 (Alpine v3.24 `bind`, `bind-tools`) | 5 | Pinned | On alpine:3.24.4; image netops-bind:9.20.30; ISC extended support version (docs/02 §5.10) |
 | Kea DHCPv4 | 3.0.3-r0 (Alpine v3.24 `kea-dhcp4`, `kea-hook-ha`, `kea-hook-lease-cmds`) | 5 | Chosen | ISC's first long-term support line; the image is built in step (d) (docs/02 §5.11). 3.0.4 exists (maintenance, no security fix, not in Alpine v3.24). No `kea-ctrl-agent`: deprecated in 3.0, removed in 3.2 |
+| Kea DHCP-DDNS (D2) | 3.0.3-r0 (Alpine v3.24 `kea-dhcp-ddns`), same image `netops-kea:3.0.3` | 5 | Chosen | Step (e) (docs/02 §5.12): one D2 per Kea server, TSIG key from a `secret-file` in tmpfs (Kea 3.1 refuses an inline secret) |
 | gnmic | - | 7 | Target | |
 | Prometheus | - | 7 | Target | |
 | Grafana | - | 7 | Target | |

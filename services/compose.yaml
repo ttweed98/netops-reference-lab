@@ -11,6 +11,8 @@
 # dc-srv-01 and dc-srv-02: it needs `python -m executor kea render` run once and the servers'
 # data-plane addresses (orchestrator hosts) before it starts, and the same recreate after a
 # redeploy (docker compose up -d --force-recreate kea-dc-srv-01 kea-dc-srv-02).
+# Each Kea server's DDNS daemon (d2-dc-srv-01, d2-dc-srv-02; docs/02 §5.12) runs beside it in
+# the same node, from the same image, and is recreated with it.
 # Start the lab first: these join containerlab's netops-mgmt network.
 # Run from this folder: docker compose up -d --build
 
@@ -56,6 +58,19 @@ x-kea: &kea
   environment: &kea-env
     KEA_ROLE_ID: ${KEA_ROLE_ID}
     KEA_SECRET_ID: ${KEA_SECRET_ID}
+
+x-d2: &d2
+  image: netops-kea:3.0.3            # built by the kea services (same image, its own entrypoint)
+  entrypoint: ["/usr/local/bin/d2-entrypoint.sh"]
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/d2-healthcheck.sh"]
+    interval: 30s
+    timeout: 10s
+    start_period: 20s
+    retries: 3
+  tmpfs:
+    - /run/kea         # pid file
+    - /run/kea-ddns    # the TSIG key: memory only
 
 services:
   tacacs-01:
@@ -249,6 +264,33 @@ services:
       - ./kea/rendered:/etc/kea/rendered:ro
       - kea-dc-srv-02-leases:/var/lib/kea
       - kea-dc-srv-02-tls:/var/lib/kea-tls
+
+  # Kea DDNS (D2) beside the primary, in dc-srv-01: takes name-change requests from
+  # kea-dc-srv-01 on 127.0.0.1:53001 only and sends RFC 2136 updates, signed with key
+  # data-ddns-dc-srv-01, to the hidden primary 10.0.30.12 (docs/02 §5.12).
+  d2-dc-srv-01:
+    <<: *d2
+    network_mode: "container:clab-netops-ref-dc-srv-01"
+    environment:
+      D2_NAME: dc-srv-01
+      D2_ROLE_ID: ${DDNS_DC_SRV_01_ROLE_ID}
+      D2_SECRET_ID: ${DDNS_DC_SRV_01_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/kea-tls/lab-root.pem:ro
+      - ./kea/rendered:/etc/kea/rendered:ro
+
+  # Kea DDNS (D2) beside the standby, in dc-srv-02: key data-ddns-dc-srv-02; its updates
+  # cross the cores to 10.0.30.12 (docs/02 §5.12).
+  d2-dc-srv-02:
+    <<: *d2
+    network_mode: "container:clab-netops-ref-dc-srv-02"
+    environment:
+      D2_NAME: dc-srv-02
+      D2_ROLE_ID: ${DDNS_DC_SRV_02_ROLE_ID}
+      D2_SECRET_ID: ${DDNS_DC_SRV_02_SECRET_ID}
+    volumes:
+      - ./vault/tls/ca.pem:/etc/kea-tls/lab-root.pem:ro
+      - ./kea/rendered:/etc/kea/rendered:ro
 
 volumes:
   dns-dc-ns-01-data:

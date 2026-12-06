@@ -5,7 +5,8 @@
 #      start if this server's own address does not have the role it was given.
 #   2. Log in to Vault with this role's AppRole (bound to this address), read the
 #      TSIG keys the role may read, write them to tmpfs, and revoke the token.
-#        primary:   <plane>-xfr (transfers, NOTIFY) and <plane>-executor (updates)
+#        primary:   <plane>-xfr (transfers, NOTIFY) and <plane>-executor (updates), and
+#                   on the data plane each Kea server's DDNS key (ddns-keys.txt, §5.12)
 #        secondary: <plane>-xfr only
 #   3. Write named.conf: authoritative only, recursion off, queries only from the
 #      plane's clients (DNS_ALLOW_QUERY), version hidden, no transfers and no updates
@@ -14,7 +15,10 @@
 #      executor publishes and checks without any route into the data plane.
 #        primary:   each zone is dynamic; update-policy lets the executor key change
 #                   it; transfers only with the transfer or executor key; NOTIFY
-#                   signed to the secondaries
+#                   signed to the secondaries. Where Kea DDNS owns names in a zone
+#                   (policy.<zone>, rendered from Nautobot), those rules come first
+#                   (BIND: first match wins): the DDNS keys may change only DHCP
+#                   clients' names, the executor may not change them
 #        secondary: each zone is pulled from the primary with the transfer key
 #   4. Primary only: a zone with no copy on the volume starts from its rendered
 #      first-start file (SOA, NS, in-zone name servers). An existing copy and its
@@ -45,7 +49,13 @@ SECONDARIES=$(awk '$1 == "secondary" {print $2}' "$R/servers.txt")
 case "$DNS_ROLE" in
     primary)
         [ "$DNS_IP" = "$PRIMARY" ] || { echo "entrypoint: $DNS_IP is not the primary in intent ($PRIMARY)" >&2; exit 1; }
-        KEYS="$DNS_PLANE-xfr $DNS_PLANE-executor" ;;
+        KEYS="$DNS_PLANE-xfr $DNS_PLANE-executor"
+        if [ -s "$R/ddns-keys.txt" ]; then
+            for k in $(cat "$R/ddns-keys.txt"); do
+                case "$k" in "$DNS_PLANE"-ddns-[a-z0-9-]*) KEYS="$KEYS $k" ;;
+                    *) echo "entrypoint: unexpected DDNS key name $k in $R/ddns-keys.txt" >&2; exit 1 ;; esac
+            done
+        fi ;;
     secondary)
         echo "$SECONDARIES" | grep -Fqx "$DNS_IP" \
             || { echo "entrypoint: $DNS_IP is not a secondary in intent ($SECONDARIES)" >&2; exit 1; }
@@ -114,11 +124,20 @@ for z in $ZONES; do
     if [ "$DNS_ROLE" = primary ]; then
         notify=""
         for s in $SECONDARIES; do notify="$notify $s key $XFR;"; done
+        ddns=""
+        if [ -s "$R/policy.$z" ]; then
+            ddns=$(sed 's/^/        /' "$R/policy.$z")
+            echo "entrypoint: $z: $(grep -c . "$R/policy.$z") DDNS rules before the executor's grant" >&2   # to the log, not into named.conf
+        fi
         cat <<CONF_END
 zone "$z" {
     type primary;
     file "$DATA/db.$z";
-    update-policy { grant $EXE zonesub ANY; };   // the executor publishes Nautobot's records (RFC 2136)
+    update-policy {
+        // Kea DDNS's names first (docs/02 §5.12; rendered from Nautobot; first match wins)
+$ddns
+        grant $EXE zonesub ANY;                   // the executor publishes Nautobot's records (RFC 2136)
+    };
     allow-transfer { key $XFR; key $EXE; };       // the secondaries, and the executor reading the zone
     notify explicit;
     also-notify {$notify };
@@ -151,7 +170,7 @@ fi
 chown -R named:named "$DATA"
 
 rm -f "$RUN/named.pid"   # a container restarted after power loss keeps its old /run
-named-checkconf -z "$CONF" >/dev/null   # stop here with the reason if the config or a zone is wrong
+named-checkconf -z "$CONF" >/dev/null 2>&1 || { named-checkconf -z "$CONF" >&2; exit 1; }   # stop here, with the reason
 echo "entrypoint: $DNS_NAME ($DNS_ROLE, $DNS_IP) serves: $(echo $ZONES)"
 # -g: foreground, every message to stderr (the container log), including errors raised
 # before the logging statement is read; with -f those went to a syslog that isn't there.
