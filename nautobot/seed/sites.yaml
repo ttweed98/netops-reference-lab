@@ -54,7 +54,7 @@ l2_vlans:
 # IPAM (10.255.0.0/16) and gives it an A and a PTR record in the management zones below.
 # Every service address a config context names (lab-services: TACACS+, NTP, syslog, DNS
 # servers) must be listed here: tests/validate_config_contexts.py checks it in CI, so an
-# address has one declaration. Telemetry (.41-.43) and RADIUS (.81/.82) join when built.
+# address has one declaration. Telemetry (.41-.43) joins when built.
 services:
   nautobot: 10.255.100.10
   nautobot-worker: 10.255.100.11
@@ -68,6 +68,8 @@ services:
   ns-mgmt-02: 10.255.100.62
   syslog-01: 10.255.100.71
   syslog-02: 10.255.100.72
+  radius-01: 10.255.100.81
+  radius-02: 10.255.100.82
 
 # DNS intent (docs/02 §5.3, §5.10), loaded into Nautobot's DNS Models app. One named view
 # per plane: the planes never route to each other, and each has its own name servers.

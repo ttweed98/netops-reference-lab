@@ -37,6 +37,11 @@
         domain) and write both Kea HA servers' configurations to services/kea/rendered/
         (design doc §5.11). No Kea server is contacted.
 
+    uv run python -m executor radius render
+        Read the RADIUS clients (every router's management address) and the 802.1X hosts
+        (every device with role host) from Nautobot and write services/radius/rendered/
+        (design doc §5.16). No RADIUS server is contacted.
+
 Each prints one line per router (or node) and writes the evidence records to
 /mnt/c/Users/tonyt/Downloads/<command>-<UTC time>.json. The exit code is 0 only if
 every router is green.
@@ -47,7 +52,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import dns, eapi, hosts, inventory, kea, vault
+from executor import dns, eapi, hosts, inventory, kea, radius, vault
 from executor.accounts import read_accounts
 from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
@@ -93,7 +98,7 @@ def report(command: str, results) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns", "kea"):
+    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns", "kea", "radius"):
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
@@ -118,6 +123,16 @@ def main(argv: list[str]) -> int:
             rec = {"device": "kea", "status": "red", "checks": [{"check": "intent", "status": "red",
                                                                  "detail": str(err)}]}
         return report("kea-render", {"kea": _Done(rec)})
+    if command == "radius":
+        if args != ["render"]:
+            print("radius: only `radius render` here")
+            return 2
+        try:
+            rec = radius.render()
+        except (radius.RadiusIntentError, ValueError) as err:
+            rec = {"device": "radius", "status": "red", "checks": [{"check": "intent", "status": "red",
+                                                                    "detail": str(err)}]}
+        return report("radius-render", {"radius": _Done(rec)})
     if command == "hosts":
         if "--check" not in args:
             print("hosts: only --check here; changes go through `python -m orchestrator hosts`")

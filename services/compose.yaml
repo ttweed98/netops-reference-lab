@@ -45,6 +45,15 @@ x-syslog: &syslog
     SYSLOG_SECRET_ID: ${SYSLOG_SECRET_ID}
     SYSLOG_RETENTION_DAYS: "90"
 
+x-radius: &radius
+  build: ./radius
+  image: netops-radius:3.2.11
+  tmpfs:
+    - /run/radius-tls  # the certificates, the key copy and the test client's secret: memory only
+  environment: &radius-env
+    RADIUS_ROLE_ID: ${RADIUS_ROLE_ID}
+    RADIUS_SECRET_ID: ${RADIUS_SECRET_ID}
+
 x-dns: &dns
   build: ./dns
   image: netops-bind:9.20.30
@@ -296,6 +305,37 @@ services:
       - ./vault/tls/ca.pem:/etc/kea-tls/lab-root.pem:ro
       - ./kea/rendered:/etc/kea/rendered:ro
 
+  # RADIUS servers (docs/02 §5.16, step h): RADIUS/TLS on TCP 2083 from the routers,
+  # EAP-TLS for the branch hosts. Clients and hosts come from Nautobot
+  # (python -m executor radius render, before the first start and after any change).
+  radius-01:
+    <<: *radius
+    environment:
+      <<: *radius-env
+      RADIUS_NAME: radius-01
+      RADIUS_IP: 10.255.100.81
+    volumes:
+      - ./vault/tls/ca.pem:/etc/radius-tls/lab-root.pem:ro
+      - ./radius/rendered:/etc/raddb/rendered:ro
+      - radius-01-tls:/var/lib/radius-tls
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.81
+
+  radius-02:
+    <<: *radius
+    environment:
+      <<: *radius-env
+      RADIUS_NAME: radius-02
+      RADIUS_IP: 10.255.100.82
+    volumes:
+      - ./vault/tls/ca.pem:/etc/radius-tls/lab-root.pem:ro
+      - ./radius/rendered:/etc/raddb/rendered:ro
+      - radius-02-tls:/var/lib/radius-tls
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.82
+
 volumes:
   dns-dc-ns-01-data:
   dns-dc-srv-01-data:
@@ -307,6 +347,8 @@ volumes:
   ns-mgmt-pri-data:
   ns-mgmt-01-data:
   ns-mgmt-02-data:
+  radius-01-tls:
+  radius-02-tls:
   syslog-01-tls:
   syslog-01-logs:
   syslog-02-tls:

@@ -23,6 +23,8 @@ topology/.stage-*.clab.yml
 services/dns/rendered/
 # Kea HA servers' configuration rendered from Nautobot (python -m executor kea render)
 services/kea/rendered/
+# RADIUS servers' clients and hosts rendered from Nautobot (python -m executor radius render)
+services/radius/rendered/
 *.bak
 
 # Python
