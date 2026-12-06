@@ -15,3 +15,8 @@ path "secret/data/lab/dns/data-executor" { capabilities = ["read"] }
 # A short-lived client certificate from the Kea CA (docs/02 §5.11): the only kind of
 # client the Kea servers' API and HA listeners accept besides each other.
 path "pki_kea/issue/kea-executor" { capabilities = ["update"] }
+
+# Signs the branch hosts' 802.1X certificates from CSRs generated on each host (keys never
+# leave the host; docs/02 §5.16, R4). The 802.1X CA trusts nothing else, and the role allows
+# only br<N>-host-01.netops.internal, client auth.
+path "pki_8021x/sign/host-8021x" { capabilities = ["update"] }

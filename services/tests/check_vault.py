@@ -7,6 +7,9 @@ Checks:
   - a wrong secret ID is refused
   - the Kea CA (pki_kea, docs/02 §5.11) is its own CA, not the lab CA; the executor may get
     a client certificate from it and may not sign a Kea server's; the collector may do neither
+  - the 802.1X CA (pki_8021x, docs/02 §5.16) is its own CA, neither the lab CA nor the Kea CA;
+    the executor may sign a host's 802.1X certificate and may not sign a RADIUS server's; the
+    collector may do neither
   - the audit log is being written
 It also proves that hvac 1.0.x, the newest version nautobot-secrets-providers
 allows, works with this Vault release (AppRole login + KV v2 read).
@@ -67,6 +70,18 @@ def can_write(client, path, data):
         return False
 
 
+def policy_lets_in(client, path, data):
+    """True if the policy lets the request through. A dummy CSR is then refused by the PKI
+    itself (InvalidRequest), so nothing is ever signed by this check."""
+    try:
+        client.adapter.post(f"/v1/{path}", json=data)
+        return True
+    except Forbidden:
+        return False
+    except InvalidRequest:
+        return True
+
+
 def main():
     env = load_env()
     url, ca = env["VAULT_ADDR"], str(ROOT / env["VAULT_CACERT"])
@@ -111,6 +126,22 @@ def main():
         except InvalidRequest:   # allowed through, then refused for the dummy CSR: the policy let it in
             signed = True
         checks.append((f"{role} may not sign a Kea server certificate (pki_kea/sign/kea-server)", signed, False))
+
+    dot1x_ca = requests.get(f"{url}/v1/pki_8021x/ca/pem", verify=ca, timeout=5)
+    checks.append(("802.1X CA (pki_8021x) exists and is neither the lab CA nor the Kea CA",
+                   dot1x_ca.status_code == 200 and "BEGIN CERTIFICATE" in dot1x_ca.text
+                   and dot1x_ca.text.strip() not in lab_ca and dot1x_ca.text.strip() != kea_ca.text.strip(), True))
+    host_csr = {"csr": "x", "common_name": "br1-host-01.netops.internal"}
+    server_csr = {"csr": "x", "common_name": "radius-01.mgmt.netops.internal"}
+    for role in ("executor", "collector"):
+        R = role.upper()
+        client = hvac.Client(url=url, verify=ca, timeout=5)
+        client.auth.approle.login(role_id=env[f"{R}_ROLE_ID"], secret_id=env[f"{R}_SECRET_ID"])
+        may = "may" if role == "executor" else "may not"
+        checks.append((f"{role} {may} sign a host's 802.1X certificate (pki_8021x/sign/host-8021x)",
+                       policy_lets_in(client, "pki_8021x/sign/host-8021x", host_csr), role == "executor"))
+        checks.append((f"{role} may not sign a RADIUS server certificate (pki_int/sign/radius-server)",
+                       policy_lets_in(client, "pki_int/sign/radius-server", server_csr), False))
 
     bad = hvac.Client(url=url, verify=ca, timeout=5)
     try:
