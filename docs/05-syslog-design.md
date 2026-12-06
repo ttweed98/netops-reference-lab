@@ -83,7 +83,7 @@ If cEOS accepts the TLS lines but cannot hold a TLS session in practice (the con
 
 - **Phase 7:** the log files feed the evidence view (Grafana), next to telemetry and compliance. A log shipper or Loki remains a v2 decision.
 - **Phase 5:** `logging format hostname fqdn` once DNS exists; the RADIUS and DHCP servers log here too.
-- Receiver certificates: each receiver keeps its key and gets a new 30-day certificate from Vault **at every start**. The healthcheck turns unhealthy when fewer than 7 days remain, so today a restart renews it; a scheduled restart (or renewal job) comes with the Phase 6 scheduling work.
+- Receiver certificates: each receiver keeps its key and gets a new 30-day certificate from Vault **at every start**. The healthcheck turns unhealthy when fewer than 7 days remain. Since 2026-12-05 the scheduled renewal (docs/02 §4.13, standing approval SA-001, daily) restarts a receiver when its certificate has 10 or fewer days left, one receiver at a time, only while the other is healthy.
 
 ## Sources
 

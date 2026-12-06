@@ -1,6 +1,7 @@
 # Every 15 minutes, for netops-clock-watch.service (DV-10, docs/04).
-# Windows syncs from time.windows.com every 15 minutes (SpecialPollInterval 900), so a
-# watch at the same rate catches a missed sync or WSL lagging Windows within one cycle.
+# Windows syncs from time.windows.com about every 17 minutes (SpecialPollInterval 900,
+# raised by Windows to its 1024 s minimum), so a watch every 15 minutes catches a missed
+# sync or WSL lagging Windows within about one cycle.
 # Minutes 04, 19, 34 and 49: off the quarter hours, and never at 05:47, when the
 # certificate renewal runs (both would start a container on the management network).
 # No Persistent=: a missed watch has nothing to catch up on; the next one measures now.

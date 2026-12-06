@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "phases": [
     { "n": 0, "name": "Repo, design and standards", "status": "done" },
     { "n": 1, "name": "Topology in containerlab", "status": "done" },
@@ -13,6 +13,12 @@
     { "n": 8, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
+    {
+      "date": "2026-12-05",
+      "phase": 5,
+      "title": "Names for both networks, published from Nautobot",
+      "body": "The three data center servers now hold their addresses from Nautobot, applied with the same approval, verification and run record as a router change. Each of the lab's two networks has its own DNS: a hidden primary that only the lab's automation updates, and two secondaries that answer, authoritative only, with recursion off, zone transfers signed and every update signed (NIST SP 800-81r3). Every name comes from Nautobot: routers, their interfaces (so a traceroute reads as names), servers and services, forward and reverse, published as signed updates and checked on both secondaries. The data network's name servers run inside the server nodes, and the automation reaches them only on their management addresses, so the two networks still never route to each other. Next is DHCP: two Kea servers as a hot-standby pair."
+    },
     {
       "date": "2026-12-05",
       "phase": 5,

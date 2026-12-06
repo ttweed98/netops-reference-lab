@@ -136,6 +136,8 @@ def main():
             "one DHCP relay server instead of the HA pair": lambda d: d["dhcp"]["relay"]["servers"].pop(),
             "three DHCP relay servers": lambda d: d["dhcp"]["relay"]["servers"].append("10.0.30.12"),
             "DHCP relay without roles": lambda d: d["dhcp"]["relay"].pop("roles"),
+            "a DHCP lease of 60 seconds": lambda d: d["dhcp"].update(lease_seconds=60),
+            "no DHCP lease time": lambda d: d["dhcp"].pop("lease_seconds"),
         },
         ("lab-bgp.yml", "lab-bgp"): {
             "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),

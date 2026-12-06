@@ -1,0 +1,145 @@
+"""executor/kea.py render with Nautobot simulated.
+
+What must hold: the HA pair is the relay's two addresses, in order, each a server's data
+address, reached on its management address; the subnets are exactly the relayed routers'
+VLAN interfaces, with the gateway, a stable ID and Nautobot's pool; every Linux address in
+a subnet is a reservation by a name-based client identifier, outside the pool; DNS
+servers and domain come from the data-plane view; the two configurations differ only in
+the server's own name and API address. Anything inconsistent is refused.
+"""
+
+import json
+
+import pytest
+
+from executor import kea
+from executor.dns import Zone
+from executor.hosts import HostIntent
+
+SERVERS = [HostIntent("dc-srv-01", "server", "10.0.30.10/24", "10.0.30.1", "dc-core-01 Vlan30"),
+           HostIntent("dc-srv-02", "server", "10.0.31.11/24", "10.0.31.1", "dc-core-02 Vlan31"),
+           HostIntent("dc-ns-01", "server", "10.0.30.12/24", "10.0.30.1", "dc-core-01 Vlan30")]
+ZONES = [Zone("0.10.in-addr.arpa", 3600, "dc-ns-01.netops.internal", "hostmaster@netops.internal", 3600, 600,
+              1209600, 3600, ns=["dc-srv-01.netops.internal", "dc-srv-02.netops.internal"]),
+         Zone("netops.internal", 3600, "dc-ns-01.netops.internal", "hostmaster@netops.internal", 3600, 600,
+              1209600, 3600, ns=["dc-srv-01.netops.internal", "dc-srv-02.netops.internal"],
+              a={"dc-ns-01": "10.0.30.12", "dc-srv-01": "10.0.30.10", "dc-srv-02": "10.0.31.11"})]
+
+
+def nautobot(relay=("10.0.30.10", "10.0.31.11"), lease=3600, pools=None, host_ip="10.1.10.10/24",
+             svi="10.1.10.1/24", extra_svi=None):
+    pools = {"10.1.10.0/24": ["10.1.10.128/26"], "10.1.20.0/24": ["10.1.20.128/26"]} if pools is None else pools
+    devices = [
+        {"name": "br1-rtr-01", "role": {"name": "branch-router"}, "platform": {"name": "arista_eos"}},
+        {"name": "br1-host-01", "role": {"name": "host"}, "platform": {"name": "linux"}},
+        {"name": "dc-core-01", "role": {"name": "dc-core"}, "platform": {"name": "arista_eos"}},
+        {"name": "dc-srv-01", "role": {"name": "server"}, "platform": {"name": "linux"},
+         "primary_ip4": {"address": "10.255.0.10/16"}},
+        {"name": "dc-srv-02", "role": {"name": "server"}, "platform": {"name": "linux"},
+         "primary_ip4": {"address": "10.255.0.11/16"}},
+    ]
+    ifaces = {
+        "br1-rtr-01": [{"name": "Ethernet1", "ip_addresses": [{"address": "10.1.1.1/31"}]},
+                       {"name": "Vlan10", "description": "DATA gateway", "ip_addresses": [{"address": svi}]},
+                       {"name": "Vlan20", "description": "PRINTERS gateway",
+                        "ip_addresses": [{"address": "10.1.20.1/24"}]}] + (extra_svi or []),
+        "br1-host-01": [{"name": "eth0", "ip_addresses": [{"address": "10.255.1.10/16"}]},
+                        {"name": "eth1.10", "ip_addresses": [{"address": host_ip}]},
+                        {"name": "eth1.20", "ip_addresses": [{"address": "10.1.20.10/24"}]}],
+        "dc-srv-01": [{"name": "eth1", "ip_addresses": [{"address": "10.0.30.10/24"}]}],
+        "dc-srv-02": [{"name": "eth1", "ip_addresses": [{"address": "10.0.31.11/24"}]}],
+    }
+
+    def get(path, params=None):
+        params = params or {}
+        if path == "/api/extras/config-contexts/":
+            assert params["name"] == "lab-services"
+            dhcp = {"relay": {"roles": ["branch-router"], "servers": list(relay)}}
+            if lease is not None:
+                dhcp["lease_seconds"] = lease
+            return {"results": [{"data": {"dhcp": dhcp}}]}
+        if path == "/api/dcim/devices/":
+            return {"results": devices}
+        if path == "/api/dcim/interfaces/":
+            return {"results": ifaces.get(params["device"], [])}
+        if path == "/api/ipam/prefixes/":
+            assert params["type"] == "pool"
+            return {"results": [{"prefix": p} for p in pools.get(params["within"], [])]}
+        raise AssertionError(f"unexpected GET {path} {params}")
+    return get
+
+
+def render(tmp_path, **kw):
+    return kea.render(nautobot(**kw), tmp_path, host_intents=SERVERS, zones=ZONES)
+
+
+def test_render_builds_the_pair_and_the_scopes_from_intent(tmp_path):
+    rec = render(tmp_path)
+    assert rec["status"] == "green"
+    assert (tmp_path / "servers.txt").read_text() == ("primary dc-srv-01 10.0.30.10 10.255.0.10\n"
+                                                      "standby dc-srv-02 10.0.31.11 10.255.0.11\n")
+    c = json.loads((tmp_path / "kea-dhcp4-dc-srv-01.json").read_text())["Dhcp4"]
+    assert c["interfaces-config"] == {"interfaces": ["eth1/10.0.30.10"], "dhcp-socket-type": "udp"}
+    sock = c["control-sockets"][0]
+    assert (sock["socket-type"], sock["socket-address"], sock["socket-port"], sock["cert-required"]) == \
+           ("https", "10.255.0.10", 8004, True)
+    assert c["valid-lifetime"] == 3600 and c["host-reservation-identifiers"] == ["client-id"]
+    assert {o["name"]: o["data"] for o in c["option-data"]} == {"domain-name-servers": "10.0.30.10, 10.0.31.11",
+                                                                "domain-name": "netops.internal"}
+    assert [h["library"] for h in c["hooks-libraries"]] == ["libdhcp_lease_cmds.so", "libdhcp_ha.so"]
+    ha = c["hooks-libraries"][1]["parameters"]["high-availability"][0]
+    assert ha["this-server-name"] == "dc-srv-01" and ha["mode"] == "hot-standby" and ha["require-client-certs"]
+    assert ha["peers"] == [{"name": "dc-srv-01", "url": "https://10.0.30.10:8005/", "role": "primary"},
+                           {"name": "dc-srv-02", "url": "https://10.0.31.11:8005/", "role": "standby"}]
+    s = c["subnet4"]
+    assert [(x["id"], x["subnet"]) for x in s] == [(1010, "10.1.10.0/24"), (1020, "10.1.20.0/24")]
+    assert s[0]["pools"] == [{"pool": "10.1.10.128/26"}]
+    assert s[0]["option-data"] == [{"name": "routers", "data": "10.1.10.1"}]
+    assert s[0]["reservations"][0]["ip-address"] == "10.1.10.10"
+    assert bytes.fromhex(s[0]["reservations"][0]["client-id"].replace(":", "")) == b"\x00br1-host-01/eth1.10"
+
+
+def test_the_two_servers_differ_only_in_their_own_name_and_api_address(tmp_path):
+    render(tmp_path)
+    one = json.loads((tmp_path / "kea-dhcp4-dc-srv-01.json").read_text())["Dhcp4"]
+    two = json.loads((tmp_path / "kea-dhcp4-dc-srv-02.json").read_text())["Dhcp4"]
+    assert two["control-sockets"][0]["socket-address"] == "10.255.0.11"
+    assert two["interfaces-config"]["interfaces"] == ["eth1/10.0.31.11"]
+    ha2 = two["hooks-libraries"][1]["parameters"]["high-availability"][0]
+    assert ha2["this-server-name"] == "dc-srv-02"
+    for c in (one, two):
+        c.pop("control-sockets"), c.pop("interfaces-config")
+        c["hooks-libraries"][1]["parameters"]["high-availability"][0].pop("this-server-name")
+    assert one == two
+
+
+def test_no_secret_value_is_written(tmp_path):
+    render(tmp_path)
+    text = (tmp_path / "kea-dhcp4-dc-srv-01.json").read_text()
+    assert "BEGIN" not in text and "password" not in text
+    assert '"key-file": "/var/lib/kea-tls/kea.key"' in text   # a path only
+
+
+@pytest.mark.parametrize("kw, words", [
+    ({"relay": ("10.0.30.10", "10.0.99.9")}, "not the eth1 address of any server"),
+    ({"lease": None}, "lease_seconds is missing"),
+    ({"pools": {"10.1.20.0/24": ["10.1.20.128/26"]}}, "has no prefix of type pool"),
+    ({"pools": {"10.1.10.0/24": ["10.1.10.0/26"], "10.1.20.0/24": ["10.1.20.128/26"]}}, "holds the gateway"),
+    ({"host_ip": "10.1.10.130/24"}, "inside a pool"),
+    ({"host_ip": "10.1.10.1/24"}, "holds the gateway address"),
+    ({"svi": "10.1.11.1/24"}, "not 10.<site>.<vid>.x/24"),
+    ({"extra_svi": [{"name": "Vlan30", "ip_addresses": [{"address": "10.1.30.1/23"}]}]}, "not 10.<site>.<vid>.x/24"),
+])
+def test_inconsistent_intent_is_refused(tmp_path, kw, words):
+    with pytest.raises(kea.KeaIntentError, match=words.replace(".", r"\.")):
+        render(tmp_path, **kw)
+
+
+def test_one_server_twice_is_not_a_pair(tmp_path):
+    two = [SERVERS[0], HostIntent("dc-srv-01", "server", "10.0.30.11/24", "10.0.30.1", "x")]
+    with pytest.raises(kea.KeaIntentError, match="needs two servers"):
+        kea.render(nautobot(relay=("10.0.30.10", "10.0.30.11")), tmp_path, host_intents=two, zones=ZONES)
+
+
+def test_client_id_is_type_0_and_the_name():
+    assert kea.client_id("br1-host-01", "eth1.10").startswith("00:62:72:31")

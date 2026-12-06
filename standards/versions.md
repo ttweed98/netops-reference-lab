@@ -17,6 +17,7 @@ Last reviewed: 2026-12-03
 | Python (project) | 3.13.15 | Pinned | .python-version pins 3.13 (patch updates allowed); system Python  3.10 (EOL) is not used |
 | Jinja2 (dev) | 3.1.6 | Pinned | Same as the Nautobot image, so CI renders with Golden Config's engine |
 | jsonschema (dev) | 4.26.0 | Pinned | Same as Nautobot; config context validation |
+| dnspython (main) | 2.9.2 | Pinned | Signed RFC 2136 updates and keyed zone reads (`orchestrator dns`, docs/02 §5.10) |
 | yamllint (dev) | 1.38.0 | Pinned | CI and local |
 | pre-commit (dev) | 4.7.0 | Pinned | Runs the gitleaks hook |
 | gitleaks | 8.30.1 | Pinned | `tests/gitleaks.sh`; release tarball sha256:551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb |
@@ -35,7 +36,8 @@ Last reviewed: 2026-12-03
 | HashiCorp Vault | 2.2.2 | 4 | Pinned | hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 |
 | Nautobot (lab image) | `netops-nautobot:3.2.10-lab2` | 4 | Pinned | Built locally from the Nautobot image above plus the apps below; `lab1` kept as rollback |
 | Syslog receiver (rsyslog) | 8.2610.0-r1 (Alpine v3.24 packages `rsyslog`, `rsyslog-openssl`) | 4 | Pinned | On alpine:3.24.4; image netops-syslog:8.2610.0; TLS (RFC 5425) with the OpenSSL driver (docs/05-syslog-design.md) |
-| Kea, BIND 9 | - | 5 | Target | |
+| BIND 9 (name servers) | 9.20.30-r0 (Alpine v3.24 `bind`, `bind-tools`) | 5 | Pinned | On alpine:3.24.4; image netops-bind:9.20.30; ISC extended support version (docs/02 §5.10) |
+| Kea DHCPv4 | 3.0.3-r0 (Alpine v3.24 `kea-dhcp4`, `kea-hook-ha`, `kea-hook-lease-cmds`) | 5 | Chosen | ISC's first long-term support line; the image is built in step (d) (docs/02 §5.11). 3.0.4 exists (maintenance, no security fix, not in Alpine v3.24). No `kea-ctrl-agent`: deprecated in 3.0, removed in 3.2 |
 | gnmic | - | 7 | Target | |
 | Prometheus | - | 7 | Target | |
 | Grafana | - | 7 | Target | |

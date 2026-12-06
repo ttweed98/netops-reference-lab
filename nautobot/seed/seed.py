@@ -211,6 +211,10 @@ def derive(cfg):
         for vid in vids:
             out["interfaces"].append(iface(rtr, f"Vlan{vid}", create_type="virtual", ips=[f"10.{n}.{vid}.1/24"],
                                            description=f"{branch_vlans[vid]} gateway"))
+            # DHCP pool for Kea (docs/02 5.11): .128-.191; the host's reservation (.10) and the
+            # gateway (.1) stay outside it
+            out["prefixes"].append({"prefix": f"10.{n}.{vid}.128/26", "type": "pool",
+                                    "description": f"{b['name']} VLAN {vid} {branch_vlans[vid]} DHCP pool"})
         out["interfaces"] += [
             iface(host, "eth0", ips=[f"10.255.{n}.10/16"]),
             iface(host, "eth1", enabled=True, description=f"to {rtr} Ethernet3 (trunk)"),

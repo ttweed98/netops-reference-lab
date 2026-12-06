@@ -28,6 +28,12 @@
         doc §5.10): the zone list, the primary and secondaries, and each zone's SOA,
         NS and in-zone name-server addresses. No name server is contacted.
 
+    uv run python -m executor kea render
+        Read the DHCP intent from Nautobot (relay servers and roles, every relayed
+        VLAN's subnet, gateway, pool and reservations, the data-plane DNS servers and
+        domain) and write both Kea HA servers' configurations to services/kea/rendered/
+        (design doc §5.11). No Kea server is contacted.
+
 Each prints one line per router (or node) and writes the evidence records to
 /mnt/c/Users/tonyt/Downloads/<command>-<UTC time>.json. The exit code is 0 only if
 every router is green.
@@ -38,7 +44,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import dns, eapi, hosts, inventory, vault
+from executor import dns, eapi, hosts, inventory, kea, vault
 from executor.accounts import read_accounts
 from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
@@ -84,7 +90,7 @@ def report(command: str, results) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns"):
+    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns", "kea"):
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
@@ -99,6 +105,16 @@ def main(argv: list[str]) -> int:
             rec = {"device": f"dns view {view}", "status": "red", "checks": [{"check": "intent", "status": "red",
                                                                                "detail": str(err)}]}
         return report("dns-render", {view: _Done(rec)})
+    if command == "kea":
+        if args != ["render"]:
+            print("kea: only `kea render` here")
+            return 2
+        try:
+            rec = kea.render()
+        except (kea.KeaIntentError, hosts.IntentError, dns.DNSIntentError) as err:
+            rec = {"device": "kea", "status": "red", "checks": [{"check": "intent", "status": "red",
+                                                                 "detail": str(err)}]}
+        return report("kea-render", {"kea": _Done(rec)})
     if command == "hosts":
         if "--check" not in args:
             print("hosts: only --check here; changes go through `python -m orchestrator hosts`")

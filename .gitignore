@@ -21,6 +21,8 @@ topology/startup/
 topology/.stage-*.clab.yml
 # DNS first-start files rendered from Nautobot (python -m executor dns render)
 services/dns/rendered/
+# Kea HA servers' configuration rendered from Nautobot (python -m executor kea render)
+services/kea/rendered/
 *.bak
 
 # Python

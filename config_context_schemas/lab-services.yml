@@ -164,8 +164,13 @@ data_schema:
     dhcp:
       type: object
       additionalProperties: false
-      required: [relay]
+      required: [relay, lease_seconds]
       properties:
+        lease_seconds:
+          # Kea valid-lifetime (docs/02 5.11): from 10 minutes to a day
+          type: integer
+          minimum: 600
+          maximum: 86400
         relay:
           type: object
           additionalProperties: false

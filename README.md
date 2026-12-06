@@ -134,7 +134,9 @@ w32tm /resync /force
 
 The third line matters as much as the first two. A stand-alone Windows PC syncs on a
 fixed interval (`time.windows.com,0x9`), and this one's was 32768 s (9.1 hours): the NUC
-drifted about 0.75 s between syncs (2026-12-06). 900 s is every 15 minutes.
+drifted about 0.75 s between syncs (2026-12-06). Windows then reports
+`SpecialPollInterval: 1024`: it never polls more often than 2^`MinPollInterval` (10), so the
+clock is synced about every 17 minutes, which keeps this NUC within about 15 ms.
 
 To see drift as it happens rather than at the next push, the lab measures the clock every
 15 minutes from a systemd timer (`ops/systemd/netops-clock-watch.*`, `ops/clock-watch.sh`):
