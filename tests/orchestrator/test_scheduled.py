@@ -134,6 +134,8 @@ class Docker:
         self.restart_fails, self.new_days = restart_fails, new_days
         self.ha = {KEA1: "hot-standby true", KEA2: "hot-standby true", **(ha or {})}
         self.ha_after_restart = ha_after_restart
+        self.serial = {KEA1: "01", KEA2: "02"}
+        self.new_serial = True
 
     def __call__(self, *args, timeout=60):
         self.calls.append(args)
@@ -142,6 +144,8 @@ class Docker:
             return out(json.dumps({"sealed": self.sealed}), 2 if self.sealed else 0)
         if args[0] == "exec" and args[2] == "sh":       # a Kea server's status-get
             return out(self.ha[args[1]] + "\n")
+        if args[0] == "exec" and "-serial" in args:
+            return out(f"serial={self.serial[args[1]]}\n")
         if args[0] == "exec":
             return out(enddate(self.days[args[1]]))
         if args[0] == "inspect":
@@ -152,6 +156,8 @@ class Docker:
             self.days[args[1]] = self.new_days
             if args[1] in self.ha:
                 self.ha[args[1]] = self.ha_after_restart
+                if self.new_serial:
+                    self.serial[args[1]] += "ff"
             return out(args[1])
         raise AssertionError(args)
 
@@ -314,6 +320,10 @@ def test_a_proof_run_can_treat_a_kea_certificate_as_due_but_needs_a_newer_one():
     status, detail = scheduled.renew_kea(PAIR[0], PAIR[1], store, docker, sleep=lambda s: None, due_at=40)
     assert status == GREEN and docker.restarts() == [KEA2] and "29.0 -> 30.0" in detail
     assert store.saved[0]["proof"] is True and store.saved[0]["scheduled"] is False and store.saved[0]["approval"] is None
-    docker = Docker(new_days=29)
+    docker = Docker(new_days=29)                         # the same days left, as on the day of a recreate:
     status, detail = scheduled.renew_kea(PAIR[0], PAIR[1], RStore(), docker, sleep=lambda s: None, due_at=40)
-    assert status == RED and "not a new one" in detail
+    assert status == GREEN                               # the serial, not the days, proves the new certificate
+    docker = Docker()
+    docker.new_serial = False
+    status, detail = scheduled.renew_kea(PAIR[0], PAIR[1], RStore(), docker, sleep=lambda s: None, due_at=40)
+    assert status == RED and "no new certificate" in detail

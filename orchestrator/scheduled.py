@@ -143,6 +143,13 @@ def renew_receiver(name: str, container: str, other: str, store, run=docker, sle
 
 # --- Kea servers ----------------------------------------------------------------------
 
+def cert_serial(container: str, cert: str, run=docker) -> str | None:
+    """The certificate's serial number, or None: a new certificate always has a new serial,
+    whereas its days left can read the same twice on one day."""
+    r = run("exec", container, "openssl", "x509", "-serial", "-noout", "-in", cert)
+    return r.stdout.strip().split("=", 1)[1] if r.returncode == 0 and "serial=" in r.stdout else None
+
+
 def kea_servers(path: Path = KEA_SERVERS) -> list[dict]:
     """The HA pair from the rendered intent, in renewal order: standby first."""
     out = []
@@ -176,8 +183,9 @@ def renew_kea(server: dict, partner: dict, store, run=docker, sleep=time.sleep, 
     if days > due_at:
         return GREEN, f"no change: {days} days left"
     rec = RunRecord(server["name"], "renew-kea")
+    serial_before = cert_serial(server["container"], KEA_CERT, run)
     rec.set(scheduled=approval is not None, proof=due_at != MIN_DAYS, role=server["role"], days_left_before=days,
-            approval=sa.decision(approval) if approval else None)
+            serial_before=serial_before, approval=sa.decision(approval) if approval else None)
     try:
         rec.step(1, "due", GREEN, f"{days} days left; due at {due_at} or fewer")
         mine, theirs = kea_state(server, run), kea_state(partner, run)
@@ -215,9 +223,12 @@ def renew_kea(server: dict, partner: dict, store, run=docker, sleep=time.sleep, 
             settled += poll_s
         rec.step(6, "both hot-standby again", GREEN, f"about {waited + settled:.0f} s after the restart")
         after = receiver_days_left(server["container"], run, cert=KEA_CERT)
-        if after is None or after <= MIN_DAYS or after <= days:
-            raise _Stop("failed", f"healthy, but the certificate has {after} days left (before: {days}): not a new one")
-        rec.step(7, "new certificate", GREEN, f"{after} days left")
+        serial = cert_serial(server["container"], KEA_CERT, run)
+        if after is None or after <= MIN_DAYS or serial is None or serial == serial_before:
+            raise _Stop("failed", f"healthy, but no new certificate: {after} days left, serial "
+                                  f"{serial} (before {serial_before})")
+        rec.set(serial_after=serial)
+        rec.step(7, "new certificate", GREEN, f"{after} days left, serial {serial} (was {serial_before})")
         rec.finish("renewed", f"{days} -> {after} days left")
     except _Stop as stop:
         rec.finish(stop.outcome, stop.reason)
