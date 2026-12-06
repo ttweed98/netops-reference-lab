@@ -16,7 +16,9 @@ RUN apk add --no-cache "wpa_supplicant=${WPA_SUPPLICANT_VERSION}" openssl \
  && chmod 700 /var/lib/supplicant
 COPY --chmod=755 entrypoint.sh /usr/local/bin/
 # Healthy only while wpa_supplicant runs AND the certificate has more than 7 days left: no
-# certificate yet, or one about to expire, shows as unhealthy, never as green.
+# certificate yet, or one about to expire, shows as unhealthy, never as green. The scheduled
+# renewal replaces the certificate at 10 days left, so this is red only if it did not
+# (docs/02 §5.16 h7, SA-001 hosts_8021x).
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD pidof wpa_supplicant >/dev/null \
      && openssl x509 -checkend 604800 -noout -in /var/lib/supplicant/host.crt

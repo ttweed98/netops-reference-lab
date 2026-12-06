@@ -25,12 +25,31 @@
 #     hot-standby in about 24 s, leases and names intact
 #   - the standby first, and never while HA is not settled, so one server always serves;
 #     while the primary restarts new clients wait about 25 s, leased clients are unaffected
+#
+# Amended 2026-12-06 (Tony's decision, h7 E1-E4): the RADIUS servers and the branch hosts'
+# 802.1X certificates (docs/02 §5.16).
+# Why the RADIUS servers' renewal qualifies:
+#   - no configuration change: each server gets a new 30-day certificate from Vault
+#     (pki_int role radius-server) at every start; a restart is the whole change
+#   - each server alone is enough (h5: radius-01 alone 4.2 s, radius-02 alone 22.8 s), so one
+#     at a time, and never while the other is not healthy: the routers fail closed (R8)
+#   - radius-02 first, because the routers ask radius-01 first
+#   - done only when the certificate has a new serial and one EAP-TLS login against that
+#     server alone succeeds with the new certificate presented
+# Why the hosts' renewal qualifies:
+#   - the key is kept (made in the sidecar, never leaves it); only the certificate changes,
+#     signed by the 802.1X CA for the same name
+#   - one host at a time, only from a working host (AUTHENTICATED, its port Authorized) and
+#     only once both RADIUS servers are green in the same run
+#   - a proven undo: the previous certificate (still valid, about 10 days left) goes back
+#     when the new one is not proven in use: new serial, AUTHENTICATED, port Authorized, a
+#     RADIUS "Login OK" since the install, the data plane as before
 
 id: SA-001
 title: Scheduled renewal of lab certificates, same key, when due
 approved_by: Boyd Tweed
 approved_on: 2026-12-05
-amended_on: 2026-12-06         # Kea servers added (option A); same review date
+amended_on: 2026-12-06         # Kea servers added (option A); RADIUS servers and 802.1X hosts added (h7); same review date
 review_by: 2027-12-05          # one year, the same as the yearly key change in §4.13
 reference: docs/02-phase4-5-design.md §4.13
 
@@ -51,6 +70,22 @@ covers:
     order: standby-first         # the primary only once the standby is back with its new certificate
     ha: hot-standby              # both servers hot-standby and in touch, before and after each restart
     vault: unsealed              # a server started while Vault is sealed exits; never restart then
+  radius_servers:
+    action: restart              # each gets a new certificate from Vault at start (docs/02 §5.16 R2)
+    when: due                    # 10 or fewer days left (the healthcheck turns red at fewer than 7)
+    one_at_a_time: true
+    order: radius-02-first       # the routers ask radius-01 first
+    other: healthy               # never restart while the other one is not healthy (fail closed, R8)
+    vault: unsealed
+    proof: new-serial-and-eap-tls-login
+  hosts_8021x:
+    action: renew                # a new certificate from the 802.1X CA for the same name
+    key: kept                    # the key stays in the sidecar; a new key always needs a typed run ID
+    when: due                    # 10 or fewer days left, and no other certificate problem
+    one_at_a_time: true
+    radius: both-green           # both RADIUS servers green earlier in the same run
+    before: authenticated        # the host AUTHENTICATED and its router port Authorized
+    proof: new-serial-authenticated-port-authorized-radius-login
 
 not_covered:
   - a new router key
@@ -58,3 +93,4 @@ not_covered:
   - a certificate that fails any check other than its time left
   - Staged or Planned routers
   - any configuration change
+  - an 802.1X host that is not authenticated, or whose router does not enforce 802.1X

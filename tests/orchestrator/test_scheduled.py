@@ -129,12 +129,12 @@ class Docker:
                  ha_after_restart="hot-standby true"):
         self.sealed, self.calls = sealed, []
         self.days = {"netops-services-syslog-01-1": 29, "netops-services-syslog-02-1": 28,
-                     KEA1: 29, KEA2: 29, **(days or {})}
+                     KEA1: 29, KEA2: 29, RAD1: 29, RAD2: 29, **(days or {})}
         self.health = health or {}
         self.restart_fails, self.new_days = restart_fails, new_days
         self.ha = {KEA1: "hot-standby true", KEA2: "hot-standby true", **(ha or {})}
         self.ha_after_restart = ha_after_restart
-        self.serial = {KEA1: "01", KEA2: "02"}
+        self.serial = {KEA1: "01", KEA2: "02", RAD1: "0A", RAD2: "0B"}
         self.new_serial = True
 
     def __call__(self, *args, timeout=60):
@@ -156,8 +156,8 @@ class Docker:
             self.days[args[1]] = self.new_days
             if args[1] in self.ha:
                 self.ha[args[1]] = self.ha_after_restart
-                if self.new_serial:
-                    self.serial[args[1]] += "ff"
+            if args[1] in self.serial and self.new_serial:
+                self.serial[args[1]] += "FF"
             return out(args[1])
         raise AssertionError(args)
 
@@ -170,11 +170,13 @@ class RStore(Store):
 
 
 KEA1, KEA2 = "netops-services-kea-dc-srv-01-1", "netops-services-kea-dc-srv-02-1"
+RAD1, RAD2 = "netops-services-radius-01-1", "netops-services-radius-02-1"
 PAIR = [{"name": "dc-srv-02", "role": "standby", "mgmt": "10.255.0.11", "container": KEA2},
         {"name": "dc-srv-01", "role": "primary", "mgmt": "10.255.0.10", "container": KEA1}]
 
 
-def sched(tmp_path, routers=None, renew_out=None, docker=None, approval=None, clock=(GREEN, "PASS"), store=None):
+def sched(tmp_path, routers=None, renew_out=None, docker=None, approval=None, clock=(GREEN, "PASS"), store=None,
+          radius_fn=None, hosts=(), host_out=None):
     seen = []
 
     def renew_fn(name, approval_):
@@ -186,11 +188,34 @@ def sched(tmp_path, routers=None, renew_out=None, docker=None, approval=None, cl
             raise approval
         return approval or APPROVAL
     docker = docker or Docker()
+
+    def default_radius(name, other, store_, run, sleep, approval=None):
+        return scheduled.renew_radius(name, other, store_, run, sleep, approval=approval,
+                                      probe=Probe(docker), identity_fn=lambda: "br1-host-01.netops.internal")
+
+    def host_fn(name, approval_, store_):
+        seen.append((name, approval_["id"]))
+        return (host_out or {}).get(name, (GREEN, "applied: renewed"))
     overall, lines = scheduled.run_scheduled(
         lambda: routers if routers is not None else [R("br1-rtr-01"), R("dc-core-02")],
         renew_fn, store or RStore(), approval_fn=approval_fn, run=docker, clock=lambda: clock,
-        write=lambda *_: None, downloads=tmp_path, sleep=lambda s: None, kea_fn=lambda: PAIR)
+        write=lambda *_: None, downloads=tmp_path, sleep=lambda s: None, kea_fn=lambda: PAIR,
+        radius_fn=radius_fn or default_radius, hosts_fn=lambda: list(hosts), host_fn=host_fn)
     return overall, lines, seen, docker
+
+
+class Probe:
+    """eap_probe against the fake docker: logs in, and presents the server's current file."""
+
+    def __init__(self, docker, ok=True, stale=False):
+        self.docker, self.ok, self.stale, self.calls = docker, ok, stale, []
+
+    def __call__(self, server, identity):
+        self.calls.append((server, identity))
+        c = f"netops-services-{server}-1"
+        served = self.docker.serial[c][:2] if self.stale else self.docker.serial[c]
+        return {"ok": self.ok, "served_serial": served,
+                "detail": f"EAP-TLS {identity.split('.')[0]}: {'SUCCESS' if self.ok else 'FAILURE'}; served certificate serial {served}"}
 
 
 def test_nothing_due_is_green_and_leaves_no_file(tmp_path):
@@ -327,3 +352,116 @@ def test_a_proof_run_can_treat_a_kea_certificate_as_due_but_needs_a_newer_one():
     docker.new_serial = False
     status, detail = scheduled.renew_kea(PAIR[0], PAIR[1], RStore(), docker, sleep=lambda s: None, due_at=40)
     assert status == RED and "no new certificate" in detail
+
+
+# --- step h7: RADIUS servers and 802.1X hosts (E1-E4) ----------------------------------------
+
+def test_repo_approval_covers_the_radius_servers_and_the_8021x_hosts():
+    data = sa.load(today=datetime.date(2026, 12, 6), commit_of=lambda p: "c")
+    assert data["covers"]["radius_servers"]["order"] == "radius-02-first"
+    assert data["covers"]["hosts_8021x"]["key"] == "kept" and data["covers"]["hosts_8021x"]["before"] == "authenticated"
+
+
+def test_radius_not_due_is_not_touched_and_writes_no_record(tmp_path):
+    store = RStore()
+    overall, lines, _, docker = sched(tmp_path, store=store)
+    assert overall == GREEN and docker.restarts() == [] and store.saved == []
+    assert "no change" in dict((i, d) for i, _, d in lines)["radius-02"]
+
+
+def test_due_radius_pair_is_renewed_radius02_first_and_proven_by_a_login(tmp_path):
+    store = RStore()
+    docker = Docker(days={RAD1: 9, RAD2: 9})
+    overall, lines, _, docker = sched(tmp_path, docker=docker, store=store)
+    assert overall == GREEN, lines
+    assert docker.restarts() == [RAD2, RAD1]
+    rec = store.saved[0]
+    assert rec["mode"] == "renew-radius" and rec["outcome"] == "renewed"
+    assert rec["serial_before"] == "0B" and rec["serial_after"] == "0BFF"
+    assert rec["approval"]["standing_approval"]["id"] == "SA-001"
+    assert any(st["name"] == "EAP-TLS login with the new certificate" for st in rec["steps"])
+
+
+def test_radius_not_restarted_while_the_other_is_unhealthy(tmp_path):
+    docker = Docker(days={RAD1: 9, RAD2: 9}, health={RAD1: "unhealthy"})
+    overall, lines, _, docker = sched(tmp_path, docker=docker)
+    assert overall == RED and docker.restarts() == []
+    assert ("radius-01", GREY) in [(i, s) for i, s, _ in lines]
+
+
+def test_radius_with_no_new_serial_is_red_and_the_second_is_left_alone(tmp_path):
+    docker = Docker(days={RAD1: 9, RAD2: 9}, new_days=29)
+    docker.new_serial = False
+    overall, lines, _, docker = sched(tmp_path, docker=docker)
+    assert overall == RED and docker.restarts() == [RAD2]
+    assert "no new certificate" in dict((i, d) for i, _, d in lines)["radius-02"]
+
+
+@pytest.mark.parametrize("probe_kw, why", [({"ok": False}, "FAILURE"), ({"stale": True}, "probe login says")])
+def test_radius_probe_must_log_in_with_the_new_certificate(tmp_path, probe_kw, why):
+    docker = Docker(days={RAD1: 9, RAD2: 9})
+
+    def radius_fn(name, other, store_, run, sleep, approval=None):
+        return scheduled.renew_radius(name, other, store_, run, sleep, approval=approval,
+                                      probe=Probe(docker, **probe_kw), identity_fn=lambda: "br1-host-01.netops.internal")
+    overall, lines, _, _ = sched(tmp_path, docker=docker, radius_fn=radius_fn)
+    assert overall == RED and docker.restarts() == [RAD2]
+    assert why in dict((i, d) for i, _, d in lines)["radius-02"]
+
+
+def test_radius_proof_run_types_the_run_id_and_needs_no_due_date():
+    docker = Docker()
+    store, asked = RStore(), []
+
+    def read(prompt):
+        asked.append(prompt)
+        return store_run_id[0]
+    store_run_id = [None]
+    real_init = scheduled.RunRecord.__init__
+
+    def init(self, *a, **kw):
+        real_init(self, *a, **kw)
+        store_run_id[0] = self.run_id
+    scheduled.RunRecord.__init__ = init
+    try:
+        status, detail = scheduled.renew_radius("radius-02", "radius-01", store, docker, sleep=lambda s: None,
+                                                due_at=40, probe=Probe(docker), read=read, write=lambda *_: None,
+                                                identity_fn=lambda: "br1-host-01.netops.internal")
+    finally:
+        scheduled.RunRecord.__init__ = real_init
+    assert status == GREEN and asked and docker.restarts() == [RAD2]
+    assert store.saved[0]["proof"] is True and store.saved[0]["scheduled"] is False
+
+
+def test_radius_without_any_approval_is_refused():
+    docker = Docker()
+    status, detail = scheduled.renew_radius("radius-02", "radius-01", RStore(), docker, sleep=lambda s: None,
+                                            due_at=40, probe=Probe(docker))
+    assert status == RED and "no approval" in detail and docker.restarts() == []
+
+
+def test_due_hosts_are_renewed_one_at_a_time_and_stop_at_the_first_red(tmp_path):
+    hosts = [("br1-host-01", 30.0), ("br2-host-01", 9.0), ("br3-host-01", 8.0), ("br4-host-01", 7.0)]
+    overall, lines, seen, _ = sched(tmp_path, hosts=hosts, host_out={"br3-host-01": (RED, "rolled back: no login")})
+    assert overall == RED
+    assert [n for n, _ in seen if n.endswith("host-01")] == ["br2-host-01", "br3-host-01"]
+    got = {i: (st, d) for i, st, d in lines}
+    assert got["br1-host-01"][0] == GREEN and "no change" in got["br1-host-01"][1]
+    assert got["br4-host-01"][0] == GREY
+
+
+def test_hosts_wait_for_both_radius_servers(tmp_path):
+    docker = Docker(days={RAD1: 9, RAD2: 9}, restart_fails=True)
+    overall, lines, seen, _ = sched(tmp_path, docker=docker, hosts=[("br1-host-01", 5.0)])
+    assert overall == RED and not [n for n, _ in seen if n.endswith("host-01")]
+    assert ("br1-host-01", GREY) in [(i, s) for i, s, _ in lines]
+
+
+def test_an_unreadable_host_certificate_is_red(tmp_path):
+    overall, lines, seen, _ = sched(tmp_path, hosts=[("br1-host-01", None), ("br2-host-01", 5.0)])
+    assert overall == RED and not [n for n, _ in seen if n.endswith("host-01")]
+
+
+def test_hex_compares_openssl_and_cryptography_serials():
+    assert scheduled._hex("0A1B") == scheduled._hex("A1B") == "A1B"
+    assert scheduled._hex("0a:1b") == "A1B" and scheduled._hex(None) is None

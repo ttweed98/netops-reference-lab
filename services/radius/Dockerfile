@@ -54,7 +54,9 @@ COPY radiusd.conf /etc/raddb/radiusd.conf
 COPY --chmod=755 entrypoint.sh /usr/local/bin/
 EXPOSE 2083/tcp
 # Healthy only while radiusd listens on 2083 AND its certificate has more than 7 days left:
-# an expiring certificate shows as unhealthy, never as green (a restart renews it).
+# an expiring certificate shows as unhealthy, never as green (a restart renews it). The
+# scheduled renewal restarts each server at 10 days left, so this is red only if it did not
+# (docs/02 §5.16 h7, SA-001 radius_servers).
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD netstat -ltn | grep -q ':2083 ' \
      && openssl x509 -checkend 604800 -noout -in /run/radius-tls/server-chain.pem

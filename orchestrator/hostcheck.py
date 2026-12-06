@@ -19,12 +19,9 @@ grey. The orchestrator itself touches nothing: the reads are the executor's (doc
 on the host containers; eAPI through the executor client for the router).
 """
 
-import re
-
 from executor.accounts import Phase
 from executor.precheck import GREEN, GREY, RED
-
-PORT_STATUS = re.compile(r"^\s*Port status:\s*(\S+)", re.M | re.I)
+from executor.supplicants import port_status  # noqa: F401  (one parser for P2 and the host checks)
 
 
 def _c(name, status, detail):
@@ -50,11 +47,6 @@ def dot1x_ports(sot: dict, edge: list[tuple[str, str, str]]) -> dict[str, str]:
     if not d.get("enabled") or role not in (d.get("roles") or []):
         return {}
     return {port: name for port, name, r in edge if r in (d.get("port_peer_roles") or [])}
-
-
-def port_status(text: str) -> str:
-    m = PORT_STATUS.search(text or "")
-    return m.group(1).lower() if m else "none"
 
 
 class Executor:

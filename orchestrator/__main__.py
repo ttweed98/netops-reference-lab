@@ -2,10 +2,12 @@
 
     uv run python -m orchestrator push <router> [--rehearse] [--timer SECONDS]
     uv run python -m orchestrator renew <router> [--early]
+    uv run python -m orchestrator renew radius-01|radius-02 --early
     uv run python -m orchestrator renew --scheduled
     uv run python -m orchestrator topology
     uv run python -m orchestrator hosts [node ...]
     uv run python -m orchestrator supplicants [host ...]
+    uv run python -m orchestrator supplicants --early <host>
     uv run python -m orchestrator dns [view]
     uv run python -m orchestrator rekey <asn>
 
@@ -16,9 +18,13 @@
                    only to repair a router a rekey run left on the old key
     renew        renew the router's management certificate, keeping its key (§4.13);
                  due at 10 or fewer days left
-      --early      renew a certificate that is not due yet
+      --early      renew a certificate that is not due yet; with radius-01 or radius-02,
+                   restart that RADIUS server for a new certificate (a proof run, §5.16 h7:
+                   typed run ID, only while the other is healthy, proven by its new serial
+                   and an EAP-TLS login against it alone)
       --scheduled  every Active router, then both syslog receivers, then the Kea pair
-                   (standby first), each only when due,
+                   (standby first), then the RADIUS servers (radius-02 first), then the
+                   branch hosts' 802.1X certificates (one at a time), each only when due,
                    approved by standing approval SA-001 (approvals/certificate-renewal.yml);
                    never asks; run daily by the netops-cert-renewal systemd timer
     topology     add the next node of topology/lab.clab.yml to the running lab, one per run
@@ -29,6 +35,9 @@
     supplicants  give each branch host's 802.1X sidecar a certificate from Vault's 802.1X CA
                  (§5.16 h4): CSR from the host's key in the sidecar, name checked, signed,
                  installed; every branch host if none named; typed run-ID approval; undone if red
+      --early      renew one named host's good certificate, same key (a proof run, §5.16 h7):
+                   only from a working host; proven by a new serial, AUTHENTICATED, the port
+                   Authorized and a RADIUS login; the previous certificate back if not
     dns          publish Nautobot's A, PTR and NS records for one DNS view (default mgmt) to its
                  hidden primary as signed RFC 2136 updates (§5.10); verified on both secondaries;
                  typed run-ID approval; inverse update if verify is red
@@ -81,7 +90,8 @@ def main(argv: list[str]) -> int:
         return 0 if rec.data["outcome"] in ("applied", "no change") else 1
     if args[:1] == ["supplicants"]:
         from orchestrator.supplicants import run_supplicants
-        rec = run_supplicants(args[1:], Store)
+        names = [a for a in args[1:] if a != "--early"]
+        rec = run_supplicants(names, Store, early="--early" in args)
         return 0 if rec.data["outcome"] in ("applied", "no change") else 1
     if args[:1] == ["rekey"]:
         if len(args) != 2 or not args[1].isdigit():
@@ -111,6 +121,14 @@ def main(argv: list[str]) -> int:
         if len(names) != 1:
             print("renew: exactly one router per run")
             return 2
+        if names[0] in scheduled.RADIUS_ORDER:
+            if "--early" not in args:
+                print("renew radius-0N: only as a proof run with --early; the scheduled run renews them when due")
+                return 2
+            other = [n for n in scheduled.RADIUS_ORDER if n != names[0]][0]
+            status, detail = scheduled.renew_radius(names[0], other, Store, due_at=float("inf"), read=input)
+            print(f"{status}  {names[0]}  {detail}")
+            return 0 if status == "green" else 1
         rec = run_renewal(names[0], ExecutorClient, Store, early="--early" in args)
         return 0 if rec.data["outcome"] in ("renewed", "no change") else 1
     rehearse = "--rehearse" in args

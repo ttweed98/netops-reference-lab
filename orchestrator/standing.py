@@ -24,6 +24,11 @@ RENEWAL_SCOPE = {
     "receivers": {"action": "restart", "when": "due", "one_at_a_time": True, "vault": "unsealed"},
     "kea_servers": {"action": "restart", "when": "due", "order": "standby-first", "ha": "hot-standby",
                     "vault": "unsealed"},
+    "radius_servers": {"action": "restart", "when": "due", "one_at_a_time": True, "order": "radius-02-first",
+                       "other": "healthy", "vault": "unsealed", "proof": "new-serial-and-eap-tls-login"},
+    "hosts_8021x": {"action": "renew", "key": "kept", "when": "due", "one_at_a_time": True,
+                    "radius": "both-green", "before": "authenticated",
+                    "proof": "new-serial-authenticated-port-authorized-radius-login"},
 }
 
 

@@ -17,6 +17,17 @@ else is approved. In order:
      when due and only while both servers report hot-standby; done when the server is
      healthy, both are hot-standby again and the certificate is new. While the primary
      restarts (about 25 s) new clients wait; clients holding a lease keep it
+  7  the two RADIUS servers (docs/02 §5.16 h7, E1-E3), radius-02 first (the routers try
+     radius-01 first): each gets a new certificate from Vault at every start, so renewal is a
+     restart, made only when due and only while the other is healthy; done when the server is
+     healthy, its certificate has a new serial, and one EAP-TLS login against it alone
+     succeeds with that certificate presented (eapol_test -o)
+  8  the branch hosts' 802.1X certificates (E1, E4), one host at a time, only once both
+     RADIUS servers are green here: a certificate due (10 or fewer days) and with no other
+     problem is renewed with the same key by orchestrator/supplicants.py under the standing
+     approval; done when it is new, the host AUTHENTICATED, the router's port Authorized, a
+     RADIUS "Login OK" since the install and the data plane as before; otherwise the previous
+     certificate is put back
 
 Every router renewal and every receiver restart gets a run record; a router that was
 not due ("no change") gets only a line in the summary, so the backups repo holds
@@ -46,6 +57,7 @@ KEA_CERT = "/run/kea/tls/kea.crt"                      # written at every start 
 KEA_SERVERS = ROOT / "services" / "kea" / "rendered" / "servers.txt"
 HA_WAIT_S = 180                                       # both back in hot-standby: 23-24 s measured (docs/02 §5.11)
 ROUTER_OK = ("renewed", "no change")
+RADIUS_ORDER = ("radius-02", "radius-01")             # the routers ask radius-01 first: restart it last
 
 
 def docker(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -239,6 +251,124 @@ def renew_kea(server: dict, partner: dict, store, run=docker, sleep=time.sleep, 
     return status, f"{rec.data['outcome']}: {rec.data['reason']} (record {saved.get('file')})"
 
 
+# --- RADIUS servers (docs/02 §5.16 h7) ---------------------------------------------------
+
+def probe_identity() -> str:
+    """A branch host's EAP identity from Nautobot, for the probe login (the servers accept only
+    Nautobot's hosts)."""
+    from executor import supplicants
+    hosts = supplicants.intents()
+    if not hosts:
+        raise ValueError("no branch host (role host) in Nautobot")
+    return hosts[0].identity
+
+
+def renew_radius(name: str, other: str, store, run=docker, sleep=time.sleep, wait_s: int = HEALTHY_WAIT_S,
+                 poll_s: float = 5, approval: dict | None = None, due_at: float = MIN_DAYS,
+                 probe=None, identity_fn=probe_identity, read=None, write=print) -> tuple[str, str]:
+    """Restart one RADIUS server when its certificate is due (due_at days or fewer left; a
+    person's proof run sets more and types the run ID through read). Returns (status, detail)."""
+    from executor import radius as ex_radius
+    probe = probe or ex_radius.eap_probe
+    container, other_c = ex_radius.container(name), ex_radius.container(other)
+    days = receiver_days_left(container, run, cert=ex_radius.LEAF)
+    if days is None:
+        return RED, "certificate unreadable (is the server running?)"
+    if days > due_at:
+        return GREEN, f"no change: {days} days left"
+    rec = RunRecord(name, "renew-radius")
+    serial_before = cert_serial(container, ex_radius.LEAF, run)
+    rec.set(scheduled=approval is not None, proof=due_at != MIN_DAYS, days_left_before=days,
+            serial_before=serial_before)
+    try:
+        if approval is not None:
+            rec.set(approval=sa.decision(approval))
+        elif read is not None:
+            from orchestrator import approval as typed
+            write(f"Run {rec.run_id}: restart {name} for a new certificate ({days} days left, serial {serial_before}); "
+                  f"{other} answers alone meanwhile")
+            decision = typed.ask(rec.run_id, read)
+            rec.set(approval=decision)
+            if not decision["approved"]:
+                raise _Stop("cancelled", "not approved")
+        else:
+            raise _Stop("refused", "no approval: a standing approval, or a person typing the run ID")
+        rec.step(1, "due", GREEN, f"{days} days left; due at {due_at} or fewer")
+        other_health = health(other_c, run)
+        if other_health != "healthy":
+            raise _Stop("refused", f"{other} is {other_health}: never restart both (the routers fail closed, R8)")
+        rec.step(2, "other server healthy", GREEN, other)
+        ok, detail = vault_unsealed(run)
+        if not ok:
+            raise _Stop("refused", f"Vault: {detail}")
+        rec.step(3, "Vault unsealed", GREEN, detail)
+        r = run("restart", container, timeout=120)
+        if r.returncode:
+            raise _Stop("failed", f"docker restart: {r.stderr.strip()[:200]}")
+        rec.step(4, "restart", GREEN, container)
+        waited, state = 0.0, "unknown"
+        while waited < wait_s:
+            sleep(poll_s)
+            waited += poll_s
+            state = health(container, run)
+            if state == "healthy":
+                break
+        if state != "healthy":
+            raise _Stop("failed", f"{container} is {state} {waited:.0f} s after the restart: check it before anything else")
+        rec.step(5, "healthy", GREEN, f"after about {waited:.0f} s")
+        after = receiver_days_left(container, run, cert=ex_radius.LEAF)
+        serial = cert_serial(container, ex_radius.LEAF, run)
+        if after is None or after <= MIN_DAYS or serial is None or serial == serial_before:
+            raise _Stop("failed", f"healthy, but no new certificate: {after} days left, serial "
+                                  f"{serial} (before {serial_before})")
+        rec.set(serial_after=serial)
+        rec.step(6, "new certificate", GREEN, f"{after} days left, serial {serial} (was {serial_before})")
+        try:
+            identity = identity_fn()
+        except Exception as err:
+            raise _Stop("failed", f"no host identity for the probe: {type(err).__name__}: {err}")
+        res = probe(name, identity)
+        served = res.get("served_serial")
+        if not res.get("ok") or _hex(served) != _hex(serial):
+            raise _Stop("failed", f"new certificate on disk, but the probe login says: {res.get('detail')} "
+                                  f"(file serial {serial}): run check_radius.py")
+        rec.step(7, "EAP-TLS login with the new certificate", GREEN, res.get("detail", ""))
+        rec.finish("renewed", f"{days} -> {after} days left, serial {serial_before} -> {serial}")
+    except _Stop as stop:
+        rec.finish(stop.outcome, stop.reason)
+    except Exception as err:
+        rec.finish("failed", f"{type(err).__name__}: {err}")
+    saved = store.save(rec)
+    status = GREEN if rec.data["outcome"] == "renewed" else RED
+    return status, f"{rec.data['outcome']}: {rec.data['reason']} (record {saved.get('file')})"
+
+
+def _hex(serial) -> str | None:
+    """openssl's serial (hex, maybe colons, maybe leading zeros) and cryptography's, compared."""
+    if not serial:
+        return None
+    try:
+        return format(int(str(serial).replace(":", ""), 16), "X")
+    except ValueError:
+        return None
+
+
+# --- branch hosts' 802.1X certificates (docs/02 §5.16 h7) -----------------------------------
+
+def host_days() -> list[tuple[str, float | None]]:
+    """(host, days left on its 802.1X certificate) for every branch host in Nautobot."""
+    from executor import supplicants
+    return [(s.name, supplicants.days_left(supplicants.read_state(s))) for s in supplicants.intents()]
+
+
+def renew_host(name: str, approval: dict, store) -> tuple[str, str]:
+    """One host through orchestrator/supplicants.py with the standing approval (never asks)."""
+    from orchestrator.supplicants import run_supplicants
+    rec = run_supplicants([name], store, standing=approval, read=never_asked, write=lambda *_: None)
+    outcome = rec.data["outcome"]
+    return (GREEN if outcome in ("applied", "no change") else RED), f"{outcome}: {rec.data.get('reason', '')}"
+
+
 class _Stop(Exception):
     def __init__(self, outcome: str, reason: str):
         super().__init__(reason)
@@ -248,7 +378,8 @@ class _Stop(Exception):
 # --- the run -------------------------------------------------------------------------
 
 def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, clock=host_clock,
-                  write=print, downloads: Path = DOWNLOADS, sleep=time.sleep, kea_fn=kea_servers) -> tuple[str, list]:
+                  write=print, downloads: Path = DOWNLOADS, sleep=time.sleep, kea_fn=kea_servers,
+                  radius_fn=renew_radius, hosts_fn=host_days, host_fn=renew_host) -> tuple[str, list]:
     """Returns (overall status, [(item, status, detail)]). Never asks for input."""
     started = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines: list[tuple[str, str, str]] = []
@@ -311,6 +442,39 @@ def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, 
         if status != GREEN:
             for rest in pair[i + 1:]:
                 note(f"kea {rest['name']}", GREY, "not checked: Kea servers stop at the first one that is not green")
+            break
+
+    radius_green = True
+    for i, name in enumerate(RADIUS_ORDER):
+        status, detail = radius_fn(name, RADIUS_ORDER[1 - i], store, run, sleep, approval=approval)
+        note(name, status, detail)
+        if status != GREEN:
+            radius_green = False
+            for rest in RADIUS_ORDER[i + 1:]:
+                note(rest, GREY, "not checked: RADIUS servers stop at the first one that is not green")
+            break
+
+    try:
+        hosts = hosts_fn()
+    except Exception as err:
+        note("802.1X hosts", RED, f"unknown, not checked: {type(err).__name__}: {err}")
+        hosts = []
+    for i, (name, days) in enumerate(hosts):
+        if not radius_green:
+            note(name, GREY, "not checked: a host renewal needs both RADIUS servers green here")
+            continue
+        if days is None:
+            note(name, RED, "802.1X certificate unreadable: run executor supplicants --check")
+            status = RED
+        elif days > MIN_DAYS:
+            note(name, GREEN, f"no change: {days} days left")
+            continue
+        else:
+            status, detail = host_fn(name, approval, store)
+            note(name, status, detail)
+        if status != GREEN:
+            for rest, _ in hosts[i + 1:]:
+                note(rest, GREY, "not checked: hosts stop at the first one that is not green")
             break
     return _finish(started, lines, write, downloads)
 

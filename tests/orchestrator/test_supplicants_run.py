@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from executor import supplicants as real
-from executor.precheck import GREEN, RED
+from executor.precheck import GREEN, GREY, RED
 from orchestrator import supplicants as orch
 
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -144,13 +144,40 @@ def signer(days=30):
     return sign
 
 
-class Ex:
-    """executor.supplicants bound to the fake docker; Nautobot and the data plane in memory."""
-    plan = staticmethod(real.plan)
+NOT_ENFORCED = {"enforced": False, "router": "br1-rtr-01", "port": "Ethernet3", "why": "dot1x.enabled is off"}
 
-    def __init__(self, docker, hosts=("br1-host-01", "br2-host-01"), dataplane=None, worse_after_apply=()):
+
+class Ex:
+    """executor.supplicants bound to the fake docker; Nautobot, the routers' ports, the RADIUS
+    servers and the data plane in memory. enforced=True: the routers run 802.1X (after h6), the
+    port follows the supplicant's PAE state, and an authentication after an install logs in."""
+    plan = staticmethod(real.plan)
+    serial = staticmethod(real.serial)
+
+    def __init__(self, docker, hosts=("br1-host-01", "br2-host-01"), dataplane=None, worse_after_apply=(),
+                 enforced=False, radius=None, port=None, login=True):
         self.docker, self.hosts = docker, list(hosts)
         self.dataplane, self.worse, self.applied = dataplane or {}, set(worse_after_apply), set()
+        self.enforced, self.port, self.login = enforced, port, login
+        self.radius = radius or {"radius-01": "healthy", "radius-02": "healthy"}
+        self.since = None
+
+    def dot1x_state(self, s):
+        if self.enforced is None:
+            return {"enforced": None, "error": "Nautobot unreachable"}
+        if not self.enforced:
+            return dict(NOT_ENFORCED)
+        pae = ((self.read_state(s).get("wpa")) or {}).get("Supplicant PAE state")
+        ps = self.port or ("authorized" if pae == "AUTHENTICATED" else "unauthorized")
+        return {"enforced": True, "router": s.name.replace("host", "rtr"), "port": "Ethernet3",
+                "port_status": ps, "port_error": None}
+
+    def radius_health(self):
+        return dict(self.radius)
+
+    def logins_since(self, identity, since):
+        self.since = since
+        return ["radius-01"] if self.login else []
 
     def intents(self, names):
         return real.intents(names, nodes_fn=lambda: [(h, "host") for h in self.hosts] + [("dc-srv-01", "server")])
@@ -158,8 +185,8 @@ class Ex:
     def read_state(self, s):
         return real.read_state(s, run=self.docker)
 
-    def conformance(self, s, st, ca):
-        return real.conformance(s, st, ca)
+    def conformance(self, s, st, ca, dot1x=None):
+        return real.conformance(s, st, ca, dot1x=dot1x)
 
     def apply(self, s, actions, sign):
         self.applied.add(s.name)
@@ -201,12 +228,15 @@ def typed_run_id(monkeypatch):
     yield
 
 
-def run(ex, tmp, names=None, sign=None, ca=lambda: CA_PEM, store=None):
+def run(ex, tmp, names=None, sign=None, ca=lambda: CA_PEM, store=None, **kw):
     store, out = store or Store(), []
     rec = orch.run_supplicants(names or [], store, ex=ex, ca=ca, sign=sign or signer(), read=lambda p: RUN_ID[0],
                                write=out.append, lock_root=tmp, sleep=lambda s: None,
-                               clock=iter(range(0, 10_000, 10)).__next__, window_s=30)
+                               clock=iter(range(0, 10_000, 10)).__next__, window_s=30, **kw)
     return rec, out, store
+
+
+AUTH = "bssid=01:80:c2:00:00:03\nSupplicant PAE state=AUTHENTICATED\nsuppPortStatus=Authorized\nEAP state=SUCCESS\n"
 
 
 def steps(rec, n):
@@ -254,13 +284,83 @@ def test_a_stopped_sidecar_or_one_without_a_key_is_a_problem_not_a_plan():
     assert "no key yet" in real.plan(s, st, CA_PEM)[1][0]
 
 
-def test_check_8021x_state_is_shown_but_not_blocking_before_h6():
+def test_check_8021x_state_is_shown_but_not_blocking_where_the_router_does_not_enforce_it():
     s = real.Supplicant("br1-host-01")
-    rec = real.check(s, CA_PEM, run=Docker(Sidecar("br1-host-01", cert="good")))
+    rec = real.check(s, CA_PEM, run=Docker(Sidecar("br1-host-01", cert="good")), dot1x_fn=lambda s: dict(NOT_ENFORCED))
     assert rec["status"] == GREEN
     pae = [c for c in rec["checks"] if c["check"] == "802.1X state"][0]
-    assert pae["blocking"] is False and "CONNECTING" in pae["detail"]
-    assert real.check(s, CA_PEM, run=Docker(Sidecar("br1-host-01")))["status"] == RED
+    assert pae["blocking"] is False and "CONNECTING" in pae["detail"] and "dot1x.enabled is off" in pae["detail"]
+    assert real.check(s, CA_PEM, run=Docker(Sidecar("br1-host-01")), dot1x_fn=lambda s: dict(NOT_ENFORCED))["status"] == RED
+
+
+def enforced(port_status="authorized", port_error=None):
+    return lambda s: {"enforced": True, "router": "br1-rtr-01", "port": "Ethernet3",
+                      "port_status": port_status, "port_error": port_error}
+
+
+def test_e5_where_the_router_enforces_8021x_the_state_and_the_port_block():
+    s = real.Supplicant("br1-host-01")
+    d = Docker(Sidecar("br1-host-01", cert="good"))
+    d.wpa_cli = AUTH
+    assert real.check(s, CA_PEM, run=d, dot1x_fn=enforced())["status"] == GREEN
+    rec = real.check(s, CA_PEM, run=d, dot1x_fn=enforced("unauthorized"))
+    assert rec["status"] == RED
+    assert [c["status"] for c in rec["checks"] if c["check"] == "br1-rtr-01 Ethernet3 802.1X port"] == [RED]
+    rec = real.check(s, CA_PEM, run=d, dot1x_fn=enforced(None, "eAPI 401"))
+    assert rec["status"] == GREY and any("eAPI 401" in c["detail"] for c in rec["checks"])
+    d.wpa_cli = None                                    # CONNECTING: red, no longer only shown
+    rec = real.check(s, CA_PEM, run=d, dot1x_fn=enforced())
+    pae = [c for c in rec["checks"] if c["check"] == "802.1X state"][0]
+    assert rec["status"] == RED and pae["status"] == RED and pae.get("blocking", True)
+
+
+def test_e5_unknown_enforcement_is_grey_and_blocks():
+    s = real.Supplicant("br1-host-01")
+    d = Docker(Sidecar("br1-host-01", cert="good"))
+    d.wpa_cli = AUTH
+    rec = real.check(s, CA_PEM, run=d, dot1x_fn=lambda s: {"enforced": None, "error": "Nautobot 502"})
+    assert rec["status"] == GREY and any("Nautobot 502" in c["detail"] for c in rec["checks"])
+
+
+def nb(enabled=True, role="branch-router", status="Active", peer_roles=("host",)):
+    """Nautobot for enforcement(): br1-host-01's eth1 cabled to br1-rtr-01 Ethernet3 (dhcp derive
+    is stubbed: only the router record matters here)."""
+    def get(path, params=None):
+        assert path == "/api/dcim/devices/" and params["name"] == "br1-rtr-01"
+        return {"results": [{"name": "br1-rtr-01", "role": {"name": role}, "status": {"name": status},
+                             "config_context": {"dot1x": {"enabled": enabled, "roles": ["branch-router"],
+                                                          "port_peer_roles": list(peer_roles)}}}]}
+    return get
+
+
+@pytest.mark.parametrize("kw, enforced_, why", [
+    ({}, True, None),
+    ({"enabled": False}, False, "dot1x.enabled is off"),
+    ({"role": "dc-core"}, False, "not in dot1x.roles"),
+    ({"peer_roles": ("server",)}, False, "port_peer_roles"),
+    ({"status": "Staged"}, False, "is Staged"),
+])
+def test_enforcement_follows_the_routers_intent(monkeypatch, kw, enforced_, why):
+    from executor import dhcp_hosts
+
+    class H:
+        router, router_port = "br1-rtr-01", "Ethernet3"
+    monkeypatch.setattr(dhcp_hosts, "derive", lambda name, role, get: H)
+    d = real.enforcement(real.Supplicant("br1-host-01"), get=nb(**kw))
+    assert d["enforced"] is enforced_ and (why is None or why in d["why"])
+    assert (d["router"], d["port"]) == ("br1-rtr-01", "Ethernet3")
+
+
+def test_dot1x_state_never_raises():
+    def boom(path, params=None):
+        raise ConnectionError("nautobot down")
+    d = real.dot1x_state(real.Supplicant("br1-host-01"), get=boom)
+    assert d["enforced"] is None and "nautobot down" in d["error"]
+
+
+def test_port_status_reads_only_the_port_status_line():
+    text = "Interface: Ethernet3\nUnauthorized access VLAN egress: Disabled\nPort status: Authorized\n"
+    assert real.port_status(text) == "authorized" and real.port_status("nothing") == "none"
 
 
 def test_apply_refuses_a_csr_naming_another_host():
@@ -386,7 +486,117 @@ def test_running_means_the_process_even_when_wpa_cli_does_not_answer():
     d = Docker(car)
     d.wpa_cli = "Failed to connect to non-global ctrl_ifname: eth1  error: No such file or directory\n"
     s = real.Supplicant("br1-host-01")
-    rec = real.check(s, CA_PEM, run=d)
+    rec = real.check(s, CA_PEM, run=d, dot1x_fn=lambda s: dict(NOT_ENFORCED))
     assert rec["status"] == GREEN
     pae = [c for c in rec["checks"] if c["check"] == "802.1X state"][0]
     assert "did not answer" in pae["detail"] and "Failed to connect" in pae["detail"]
+
+
+# --- step h7: renewal (E1, E4, E6) -----------------------------------------------------------
+
+def working(name="br1-host-01", days=30):
+    """A host that authenticates: a good certificate (days left), AUTHENTICATED."""
+    car = Sidecar(name, cert=lambda c: issue(f"{name}.netops.internal", c.key.public_key(), days=days))
+    d = Docker(car)
+    d.wpa_cli = AUTH
+    return car, d
+
+
+SA = {"id": "SA-001", "approved_by": "Boyd Tweed", "approved_on": dt.date(2026, 12, 5),
+      "review_by": dt.date(2027, 12, 5), "file": "approvals/certificate-renewal.yml", "commit": "abc1234"}
+
+
+def test_early_renews_a_good_certificate_after_the_typed_run_id_and_proves_it_in_use(tmp_path):
+    car, d = working()
+    old = car.crt
+    ex = Ex(d, hosts=["br1-host-01"], enforced=True)
+    rec, out, _ = run(ex, tmp_path, names=["br1-host-01"], early=True)
+    assert rec.data["outcome"] == "applied", rec.data
+    assert car.crt != old and car.prev == old and car.reconfigured == 1
+    checks = {c["check"]: c for c in steps(rec, 6)[0]["evidence"]["checks"]}
+    assert checks["br1-host-01 new certificate"]["status"] == GREEN
+    assert checks["br1-host-01 RADIUS login since the install"]["detail"] == "Login OK on radius-01"
+    assert checks["br1-host-01 br1-rtr-01 Ethernet3 802.1X port"]["status"] == GREEN
+    assert rec.data["early"] is True and rec.data["approval"]["approver"] != "" and "standing" not in str(rec.data["approval"])
+    assert rec.data["serial_before"]["br1-host-01"] != rec.data["serial_after"]["br1-host-01"]
+    assert ex.since is not None and any("reauthenticate" in sc for sc in d.scripts)
+
+
+def test_early_names_exactly_one_host(tmp_path):
+    rec, _, _ = run(Ex(Docker()), tmp_path, early=True)
+    assert rec.data["outcome"] == "refused" and "exactly one" in rec.data["reason"]
+
+
+def test_early_is_never_covered_by_the_standing_approval(tmp_path):
+    car, d = working()
+    rec, _, _ = run(Ex(d, hosts=["br1-host-01"], enforced=True), tmp_path, names=["br1-host-01"], early=True, standing=SA)
+    assert rec.data["outcome"] == "refused" and "never covered" in rec.data["reason"] and car.prev is None
+
+
+def test_standing_renews_a_due_certificate_without_asking(tmp_path):
+    car, d = working(days=8)
+    RUN_ID[0] = "cancel"                      # would cancel if it asked
+    rec, _, _ = run(Ex(d, hosts=["br1-host-01"], enforced=True), tmp_path, names=["br1-host-01"], standing=SA)
+    assert rec.data["outcome"] == "applied", rec.data
+    assert rec.data["approval"]["standing_approval"]["id"] == "SA-001" and rec.data["scheduled"] is True
+
+
+def test_standing_refuses_any_certificate_problem_but_its_days(tmp_path):
+    car = Sidecar("br1-host-01", cert=lambda c: issue("br1-host-01.netops.internal", c.key.public_key(),
+                                                       days=8, ca=(OTHER_KEY, OTHER)))
+    d = Docker(car)
+    d.wpa_cli = AUTH
+    rec, _, _ = run(Ex(d, hosts=["br1-host-01"], enforced=True), tmp_path, names=["br1-host-01"], standing=SA)
+    assert rec.data["outcome"] == "refused" and "not covered" in rec.data["reason"] and car.prev is None
+
+
+@pytest.mark.parametrize("kw, wpa, why", [
+    ({"radius": {"radius-01": "healthy", "radius-02": "unhealthy"}}, AUTH, "radius-02 unhealthy"),
+    ({}, None, "not AUTHENTICATED"),
+    ({"port": "unauthorized"}, AUTH, "Port status unauthorized"),
+    ({"enforced": False}, AUTH, "does not enforce"),
+    ({"enforced": None}, AUTH, "enforcement unknown"),
+])
+def test_a_renewal_starts_only_from_a_working_host(tmp_path, kw, wpa, why):
+    car, d = working(days=8)
+    d.wpa_cli = wpa
+    ex = Ex(d, hosts=["br1-host-01"], **{"enforced": True, **kw})
+    rec, _, _ = run(ex, tmp_path, names=["br1-host-01"], standing=SA)
+    assert rec.data["outcome"] == "refused" and why in rec.data["reason"], rec.data["reason"]
+    assert car.prev is None
+
+
+def test_no_radius_login_after_the_install_puts_the_old_certificate_back(tmp_path):
+    car, d = working()
+    old = car.crt
+    rec, _, _ = run(Ex(d, hosts=["br1-host-01"], enforced=True, login=False), tmp_path, names=["br1-host-01"], early=True)
+    assert rec.data["outcome"] == "rolled back" and car.crt == old
+    checks = {c["check"]: c for c in steps(rec, 6)[0]["evidence"]["checks"]}
+    assert checks["br1-host-01 RADIUS login since the install"]["status"] == RED
+
+
+def test_a_port_left_unauthorized_after_the_install_puts_the_old_certificate_back(tmp_path):
+    car, d = working()
+    old = car.crt
+
+    class Drops(Ex):
+        def dot1x_state(self, s):
+            out = super().dot1x_state(s)
+            if car.prev:                      # after the install the router keeps the port closed
+                out["port_status"] = "unauthorized"
+            return out
+    rec, _, _ = run(Drops(d, hosts=["br1-host-01"], enforced=True), tmp_path, names=["br1-host-01"], early=True)
+    assert rec.data["outcome"] == "rolled back" and car.crt == old
+
+
+def test_the_install_run_for_a_new_host_still_works_where_the_router_enforces(tmp_path):
+    """h4's path: a host with no certificate is not AUTHENTICATED; the install run needs no
+    renewal pre-conditions, and its verify then requires the login like any replacement."""
+    car = Sidecar("br1-host-01")
+    d = Docker(car)
+    rec, _, _ = run(Ex(d, hosts=["br1-host-01"], enforced=True), tmp_path, names=["br1-host-01"])
+    # the fake supplicant stays CONNECTING, so a router that enforces keeps the port closed: red
+    assert rec.data["outcome"] == "rolled back" and car.crt is None
+    d.wpa_cli = AUTH
+    rec, _, _ = run(Ex(d, hosts=["br1-host-01"], enforced=True), tmp_path, names=["br1-host-01"])
+    assert rec.data["outcome"] == "applied", rec.data

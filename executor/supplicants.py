@@ -19,11 +19,16 @@ the host's key and keeps it; it has no Vault access. This module, the only write
            (the entrypoint starts it once a certificate is there)
   undoes   exactly that: the previous certificate back, or none
 
-Before the routers enforce 802.1X (step h6) nothing answers the supplicant's EAPOL, so its PAE
-state is reported but does not block. Nothing here touches the host's addresses or DHCP clients.
+The 802.1X state (E5, step h7): where the host's router enforces 802.1X (its config context
+has dot1x.enabled, its role is in dot1x.roles, the host's role in dot1x.port_peer_roles, and it
+is Active, so it runs the pushed lines), the supplicant's PAE state must be AUTHENTICATED and
+the router's own "Port status" on the cabled port Authorized: both block, as in a push's
+verification (P2). Where the router does not enforce it, nothing answers EAPOL and the state is
+only shown. Unknown is grey and blocks. Nothing here touches the host's addresses or DHCP clients.
 """
 
 import datetime as dt
+import re
 import subprocess
 from dataclasses import dataclass
 
@@ -40,6 +45,14 @@ HOST_DOMAIN = "netops.internal"
 HOST_ROLE = "host"
 RENEW_DAYS = 10                   # the same threshold the routers' certificates use (§4.13)
 CTRL = "wpa_cli -p /run/wpa_supplicant -i eth1"
+PORT_STATUS = re.compile(r"^\s*Port status:\s*(\S+)", re.M | re.I)   # cEOS 4.34.0F wording (h5)
+
+
+def port_status(text: str) -> str:
+    """'authorized', 'unauthorized', ... from `show dot1x interface <port> details`, or 'none'.
+    The text also holds a setting line "Unauthorized access VLAN egress": read only this line."""
+    m = PORT_STATUS.search(text or "")
+    return m.group(1).lower() if m else "none"
 
 
 class IntentError(Exception):
@@ -136,9 +149,11 @@ def cert_checks(s: Supplicant, st: dict, ca_pem: str, now: dt.datetime | None = 
     return out
 
 
-def plan(s: Supplicant, st: dict, ca_pem: str, now=None) -> tuple[list[dict], list[str]]:
+def plan(s: Supplicant, st: dict, ca_pem: str, now=None, early: bool = False) -> tuple[list[dict], list[str]]:
     """-> (actions, problems). A problem stops the run: nothing can be installed until a person
-    (or Compose) fixes it."""
+    (or Compose) fixes it. early: renew a certificate that passes every check (a person's
+    proof run; never the scheduled one). Each action says which checks failed ("only_due":
+    the days left were the one problem, what the standing approval covers)."""
     if not st.get("ok"):
         return [], [st.get("error", "unreadable")]
     if not st.get("public_key"):
@@ -146,8 +161,33 @@ def plan(s: Supplicant, st: dict, ca_pem: str, now=None) -> tuple[list[dict], li
     bad = [c for c in cert_checks(s, st, ca_pem, now) if c["status"] != GREEN]
     if bad:
         why = "; ".join(f"{c['check']}: {c['detail']}" for c in bad)
-        return [{"what": f"install a certificate for {s.identity} ({why})", "kind": "certificate"}], []
+        return [{"what": f"install a certificate for {s.identity} ({why})", "kind": "certificate",
+                 "only_due": [c["check"] for c in bad] == ["days left"]}], []
+    if early:
+        left = [c["detail"] for c in cert_checks(s, st, ca_pem, now) if c["check"] == "days left"][0]
+        return [{"what": f"renew the certificate for {s.identity} early, same key ({left})",
+                 "kind": "certificate", "only_due": False, "early": True}], []
     return [], []
+
+
+def serial(st: dict) -> str | None:
+    """The installed certificate's serial (upper-case hex), or None: proof a certificate is new."""
+    if not st.get("cert"):
+        return None
+    try:
+        return format(x509.load_pem_x509_certificate(st["cert"].encode()).serial_number, "X")
+    except Exception:
+        return None
+
+
+def days_left(st: dict, now: dt.datetime | None = None) -> float | None:
+    if not st.get("cert"):
+        return None
+    try:
+        cert = x509.load_pem_x509_certificate(st["cert"].encode())
+    except Exception:
+        return None
+    return round((cert.not_valid_after_utc - (now or dt.datetime.now(dt.timezone.utc))).total_seconds() / 86400, 1)
 
 
 def apply(s: Supplicant, actions: list[dict], sign, run=subprocess.run) -> dict:
@@ -188,11 +228,16 @@ def undo(s: Supplicant, applied: list[dict], run=subprocess.run) -> dict:
 
 
 def _reconfigure(s: Supplicant, run) -> None:
-    """Have a running wpa_supplicant read its certificate again (renewal, undo)."""
-    docker(s, f"pidof wpa_supplicant >/dev/null && {CTRL} reconfigure >/dev/null; true", run=run)
+    """Have a running wpa_supplicant read its certificate again (renewal, undo), then
+    authenticate with it at once (EAPOL-Start), so verification sees the new certificate in
+    use instead of waiting up to the router's re-authentication period (3600 s, R11)."""
+    docker(s, f"pidof wpa_supplicant >/dev/null && {CTRL} reconfigure >/dev/null "
+              f"&& {CTRL} reauthenticate >/dev/null; true", run=run)
 
 
-def conformance(s: Supplicant, st: dict, ca_pem: str, now=None) -> list[dict]:
+def conformance(s: Supplicant, st: dict, ca_pem: str, now=None, dot1x: dict | None = None) -> list[dict]:
+    """dot1x: dot1x_state(s) (where the router enforces 802.1X and its port status); None is
+    unknown, so the 802.1X state can't be judged and is grey (blocking)."""
     if not st.get("ok"):
         return [{"check": "sidecar", "status": GREY, "detail": st.get("error", "unreadable")}]
     checks = [{"check": "sidecar running", "status": GREEN, "detail": s.container},
@@ -203,18 +248,89 @@ def conformance(s: Supplicant, st: dict, ca_pem: str, now=None) -> list[dict]:
                    "detail": "on eth1" if st.get("wpa_running") else "not running (waiting for a certificate?)"})
     w = st.get("wpa") or {}
     pae = w.get("Supplicant PAE state")
-    # Not blocking until the routers enforce 802.1X (step h6): until then nothing answers EAPOL.
     detail = f"PAE {pae}, EAP {w.get('EAP state')}, port {w.get('suppPortStatus')}"
     if st.get("wpa_running") and not w:
         detail = f"wpa_cli did not answer: {st.get('wpa_said') or 'no output'}"
-    checks.append({"check": "802.1X state", "status": GREEN if pae == "AUTHENTICATED" else GREY,
-                   "detail": detail, "blocking": False})
+    if dot1x is None or dot1x.get("enforced") is None:
+        why = (dot1x or {}).get("error") or "not read"
+        checks.append({"check": "802.1X state", "status": GREY,
+                       "detail": f"{detail}; whether the router enforces 802.1X is unknown ({why})"})
+        return checks
+    if not dot1x["enforced"]:
+        # Nothing answers EAPOL on a router that does not enforce 802.1X: shown, not judged.
+        checks.append({"check": "802.1X state", "status": GREEN if pae == "AUTHENTICATED" else GREY,
+                       "detail": f"{detail}; {dot1x.get('why', 'the router does not enforce 802.1X')}",
+                       "blocking": False})
+        return checks
+    checks.append({"check": "802.1X state", "status": GREEN if pae == "AUTHENTICATED" else RED,
+                   "detail": f"{detail} ({dot1x['router']} enforces 802.1X)"})
+    ps = dot1x.get("port_status")
+    checks.append({"check": f"{dot1x['router']} {dot1x['port']} 802.1X port",
+                   "status": GREY if ps is None else (GREEN if ps == "authorized" else RED),
+                   "detail": f"could not read: {dot1x.get('port_error')}" if ps is None else f"Port status {ps}"})
     return checks
 
 
-def check(s: Supplicant, ca_pem: str, run=subprocess.run) -> dict:
+def enforcement(s: Supplicant, get=None) -> dict:
+    """Whether the host's router enforces 802.1X on the host's port, from Nautobot: {"enforced",
+    "router", "port", "why"}. Raises when Nautobot can't tell (the caller reports unknown)."""
+    from executor import dhcp_hosts
+    get = get or host_intent.nautobot_get
+    h = dhcp_hosts.derive(s.name, HOST_ROLE, get)
+    rows = get("/api/dcim/devices/", {"name": h.router, "depth": 1, "include": "config_context"})["results"]
+    if len(rows) != 1:
+        raise IntentError(f"router {h.router} found {len(rows)} times in Nautobot")
+    r = rows[0]
+    d = (r.get("config_context") or {}).get("dot1x") or {}
+    role, status = (r.get("role") or {}).get("name"), (r.get("status") or {}).get("name")
+    out = {"router": h.router, "port": h.router_port, "enforced": False}
+    if not d.get("enabled"):
+        out["why"] = "dot1x.enabled is off"
+    elif role not in (d.get("roles") or []):
+        out["why"] = f"{h.router}'s role {role} is not in dot1x.roles"
+    elif HOST_ROLE not in (d.get("port_peer_roles") or []):
+        out["why"] = f"role {HOST_ROLE} is not in dot1x.port_peer_roles"
+    elif status != "Active":
+        out["why"] = f"{h.router} is {status}: its pushed config is not in force yet"
+    else:
+        out["enforced"] = True
+    return out
+
+
+def router_port(router: str, port: str) -> tuple[str | None, str | None]:
+    """(port status, error) from the router itself, through the executor's read task."""
+    from executor import inventory
+    from executor.accounts import Phase, read_accounts
+    from executor.reads import collect
+    nr = inventory.nornir_for(inventory.routers([router]))
+    res = nr.run(task=collect, accounts=read_accounts(), phase=Phase.CONFIRMED, on_failed=True,
+                 commands=[f"show dot1x interface {port} details"], fmt="text")[router]
+    if res.exception is not None:
+        return None, f"{type(res.exception).__name__}: {res.exception}"
+    out = res[0].result
+    if not out.get("ok"):
+        return None, out.get("error", "unreadable")
+    return port_status(out["results"][0].get("output", "")), None
+
+
+def dot1x_state(s: Supplicant, get=None, port_fn=router_port) -> dict:
+    """enforcement() plus, where enforced, the router's port status. Never raises: what can't
+    be read is reported (enforced None = unknown)."""
+    try:
+        d = enforcement(s, get)
+    except Exception as err:
+        return {"enforced": None, "error": f"{type(err).__name__}: {err}"}
+    if d["enforced"]:
+        try:
+            d["port_status"], d["port_error"] = port_fn(d["router"], d["port"])
+        except Exception as err:
+            d["port_status"], d["port_error"] = None, f"{type(err).__name__}: {err}"
+    return d
+
+
+def check(s: Supplicant, ca_pem: str, run=subprocess.run, dot1x_fn=dot1x_state) -> dict:
     st = read_state(s, run)
-    checks = conformance(s, st, ca_pem)
+    checks = conformance(s, st, ca_pem, dot1x=dot1x_fn(s))
     blocking = [c for c in checks if c.get("blocking", True) and c["status"] != GREEN]
     status = GREEN if not blocking else (RED if any(c["status"] == RED for c in blocking) else GREY)
     return {"device": s.name, "status": status, "account": "docker exec", "checks": checks}
@@ -226,3 +342,15 @@ def dataplane_problems(name: str) -> list[str]:
     h = host_intent.hosts([name])[0]
     st = host_intent.read_state(h)
     return sorted(f"{c['check']}: {c['status']}" for c in host_intent.conformance(h, st) if c["status"] != GREEN)
+
+
+def radius_health(run=subprocess.run) -> dict:
+    """{server: docker health} for both RADIUS servers: a renewal needs both able to answer."""
+    from executor import radius
+    return {sv: radius.health(sv, run) for sv in radius.SERVERS}
+
+
+def logins_since(identity: str, since: dt.datetime, run=subprocess.run) -> list[str]:
+    """The RADIUS servers that logged "Login OK" for this identity since then."""
+    from executor import radius
+    return radius.logins_since(identity, since, run)
