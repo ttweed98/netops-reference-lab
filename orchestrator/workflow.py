@@ -24,6 +24,7 @@ from executor.accounts import Phase
 from executor.commit import CONFIRM_MARGIN
 from executor.precheck import GREEN, GREY, RED
 from orchestrator import approval
+from orchestrator.keydiff import password_changes
 from orchestrator.lock import Locked, device_lock
 from orchestrator.runrecord import RunRecord
 
@@ -37,7 +38,8 @@ class Stop(Exception):
 
 
 def run_change(device: str, client_factory, intent, store, verify, rehearse: bool = False,
-               timer: int = TIMER_S, read=input, write=print, lock_root=None) -> RunRecord:
+               timer: int = TIMER_S, read=input, write=print, lock_root=None,
+               allow_bgp_key: bool = False) -> RunRecord:
     rec = RunRecord(device, "rehearse" if rehearse else "push")
     write(f"Run {rec.run_id} ({rec.data['mode']}) on {device}")
     problem = store.ready()
@@ -51,7 +53,8 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
     try:
         with device_lock(device, rec.run_id, **lock_kw):
             try:
-                _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write)
+                _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write,
+                       allow_bgp_key)
             except Stop as stop:
                 rec.finish(stop.outcome, stop.reason)
             except Exception as err:   # a bug or an outage in our own code: never leave a commit behind
@@ -67,7 +70,7 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
     return rec
 
 
-def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write):
+def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write, allow_bgp_key=False):
     rec.step(1, "run ID and lock", GREEN, rec.run_id)
     client = state["client"] = client_factory(device)
     rec.set(nautobot_status_before=client.status)
@@ -103,6 +106,16 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
     session = state["session"] = loaded["session"]
     if not loaded.get("diff"):
         raise Stop("no change", "the running config already matches intent")
+    # A BGP key changes on both ends at once or not at all (docs/02 §5.15 K4): a push would
+    # change one end and the session would drop at its hold timer
+    keys = sorted(password_changes(loaded["diff"]))
+    if keys and not allow_bgp_key:
+        rec.step(4, "BGP key change", RED, f"the diff changes the MD5 key of {', '.join(keys)}")
+        raise Stop("refused", "the diff changes an existing BGP key: that is 'orchestrator rekey <asn>' "
+                              "(docs/02 §5.15); '--bgp-key' only to repair a router a rekey left behind")
+    if keys:
+        rec.step(4, "BGP key change", GREEN, f"allowed by --bgp-key: {', '.join(keys)}")
+        rec.set(bgp_key_override=keys)
 
     # 5. approval, then intent re-checked
     approval.present(rec.run_id, device, loaded["summary"], loaded["diff"], write)

@@ -6,10 +6,13 @@
     uv run python -m orchestrator topology
     uv run python -m orchestrator hosts [node ...]
     uv run python -m orchestrator dns [view]
+    uv run python -m orchestrator rekey <asn>
 
     push         one change (design doc §4.7)
       --rehearse   every step, real commit, then always roll back
       --timer      commit-confirm timer; default 120 s, set from br1's measured runs
+      --bgp-key    let the push change an existing BGP MD5 key (refused otherwise, docs/02 §5.15);
+                   only to repair a router a rekey run left on the old key
     renew        renew the router's management certificate, keeping its key (§4.13);
                  due at 10 or fewer days left
       --early      renew a certificate that is not due yet
@@ -25,12 +28,16 @@
     dns          publish Nautobot's A, PTR and NS records for one DNS view (default mgmt) to its
                  hidden primary as signed RFC 2136 updates (§5.10); verified on both secondaries;
                  typed run-ID approval; inverse update if verify is red
+    rekey        rotate one peer AS's BGP MD5 key (65000-65004) on every router holding it, after
+                 load-bgp-keys.sh --rotate: one typed run ID, timed commits back to back, each
+                 router verified, every session watched past its hold time; all confirmed or
+                 all rolled back (§5.15)
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
 "renewed" or "no change"; for renew --scheduled, everything green; for topology,
-"applied" or "applied (push required)", or nothing to add; for hosts, "applied" or "no change"; for dns, "published" or "no change".
+"applied" or "applied (push required)", or nothing to add; for hosts, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change".
 """
 
 import sys
@@ -68,6 +75,15 @@ def main(argv: list[str]) -> int:
         from orchestrator.hosts import run_hosts
         rec = run_hosts(args[1:], Store)
         return 0 if rec.data["outcome"] in ("applied", "no change") else 1
+    if args[:1] == ["rekey"]:
+        if len(args) != 2 or not args[1].isdigit():
+            print("rekey: exactly one AS number, e.g. rekey 65001")
+            return 2
+        from executor import inventory
+        from orchestrator.rekey import run_rekey
+        rec = run_rekey(int(args[1]), ExecutorClient, intent, Store, verify,
+                        lambda: [r.name for r in inventory.routers()])
+        return 0 if rec.data["outcome"] in ("confirmed", "no change") else 1
     if len(args) < 2 or args[0] not in ("push", "renew"):
         print(__doc__)
         return 2
@@ -90,6 +106,7 @@ def main(argv: list[str]) -> int:
         rec = run_renewal(names[0], ExecutorClient, Store, early="--early" in args)
         return 0 if rec.data["outcome"] in ("renewed", "no change") else 1
     rehearse = "--rehearse" in args
+    bgp_key = "--bgp-key" in args
     timer = TIMER_S
     if "--timer" in args:
         i = args.index("--timer")
@@ -99,7 +116,8 @@ def main(argv: list[str]) -> int:
     if len(names) != 1:
         print("push: exactly one router per run (waves are separate runs)")
         return 2
-    rec = run_change(names[0], ExecutorClient, intent, Store, verify, rehearse=rehearse, timer=timer)
+    rec = run_change(names[0], ExecutorClient, intent, Store, verify, rehearse=rehearse, timer=timer,
+                     allow_bgp_key=bgp_key)
     want = "rehearsed" if rehearse else "confirmed"
     return 0 if rec.data["outcome"] == want else 1
 
