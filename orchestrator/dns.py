@@ -9,7 +9,8 @@ reads and updates the zones, signed with its own TSIG key.
   2  run records can be saved; the executor's TSIG key from Vault; lock on the view
   3  read each zone from the hidden primary (zone transfer signed with the executor's
      key) and work out what differs from intent for A, PTR and the apex NS set. Other
-     record types are left alone and reported
+     record types are left alone and reported. Names Kea DDNS owns (data view,
+     docs/02 §5.12) are set aside: counted, never deleted, never reported as stray
   4  approval: every add and delete, per zone; a person types the run ID (skipped when
      nothing differs)
   5  one signed RFC 2136 update per zone to the hidden primary
@@ -51,6 +52,7 @@ def run_dns(view, store, ex=ex_dns, read=input, write=print, lock_root=None, sle
         zones = ex.zones(view)
         srv = ex.servers(zones)
         ctrl = ex.control_addresses(srv)
+        owned = ex.ddns_ownership(view)["zones"]
     except ex.DNSIntentError as err:
         rec.step(1, "intent", RED, str(err))
         rec.finish("refused", f"intent: {err}")
@@ -60,7 +62,8 @@ def run_dns(view, store, ex=ex_dns, read=input, write=print, lock_root=None, sle
     primary, secondaries = ctrl["primary"][1], [ip for _, ip in ctrl["secondaries"]]
     want = {z.name: ex.intended(z) for z in zones}
     rec.set(view=view, primary=srv["primary"], secondaries=srv["secondaries"], control=ctrl,
-            intent={z.name: len(want[z.name]) for z in zones})
+            intent={z.name: len(want[z.name]) for z in zones},
+            ddns_owned={z: e["subdomains"] for z, e in owned.items()})
     rec.step(1, "intent", GREEN, f"{len(zones)} zones, {sum(len(w) for w in want.values())} records; primary "
                                  f"{srv['primary'][0]} {srv['primary'][1]} (reached at {primary}), secondaries "
                                  f"{', '.join(f'{n} {ip}' for n, ip in srv['secondaries'])} "
@@ -80,13 +83,14 @@ def run_dns(view, store, ex=ex_dns, read=input, write=print, lock_root=None, sle
     try:
         with device_lock(f"dns-{view}", rec.run_id, **lock_kw):
             try:
-                _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, clock, window_s, poll_s, sent)
+                _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, clock, window_s, poll_s, sent,
+                       owned)
             except Stop as stop:
                 rec.finish(stop.outcome, stop.reason)
             except Exception as err:
                 reason = f"{type(err).__name__}: {err}"
                 if sent:
-                    outcome, why = _undo(rec, zones, want, primary, key, ex, sent, write)
+                    outcome, why = _undo(rec, zones, want, primary, key, ex, sent, write, owned)
                     reason += f"; {outcome}: {why}"
                 rec.finish("failed", reason)
     except Locked as err:
@@ -102,17 +106,18 @@ def _save(rec, store, write):
     return rec
 
 
-def _read(ex, zone, primary, key):
+def _read(ex, zone, primary, key, owned=None):
     try:
-        return ex.read_live(zone, primary, key)
+        return ex.read_live(zone, primary, key, owned=(owned or {}).get(zone))
     except Exception as err:
         return {"error": f"{type(err).__name__}: {err}"}
 
 
-def _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, clock, window_s, poll_s, sent):
+def _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, clock, window_s, poll_s, sent,
+           owned=None):
     plans, before = {}, {}
     for z in zones:
-        live = _read(ex, z.name, primary, key)
+        live = _read(ex, z.name, primary, key, owned)
         if "error" in live:
             rec.step(3, f"read {z.name}", GREY, live["error"])
             raise Stop("refused", f"{z.name} could not be read from the hidden primary {primary}: {live['error']}")
@@ -120,6 +125,7 @@ def _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, 
         plans[z.name] = ex.diff(want[z.name], live["records"])
         p = plans[z.name]
         rec.step(3, f"plan {z.name}", GREEN, f"serial {live['serial']}: +{len(p['add'])} -{len(p['delete'])}"
+                 + (f"; left alone (DDNS-owned): {live['ddns']} records" if live.get("ddns") else "")
                  + (f"; left alone (not managed here): {live['other']}" if live["other"] else ""))
     rec.set(plan={n: {k: [" ".join(r) for r in v] for k, v in p.items()} for n, p in plans.items()},
             serial_before={n: b["serial"] for n, b in before.items()})
@@ -149,14 +155,14 @@ def _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, 
             rec.step(5, f"update {z.name}", GREEN if ok else RED, f"+{len(p['add'])} -{len(p['delete'])}: {rcode}")
             if not ok:
                 if sent:
-                    outcome, why = _undo(rec, zones, want, primary, key, ex, sent, write)
+                    outcome, why = _undo(rec, zones, want, primary, key, ex, sent, write, owned)
                     raise Stop(outcome, f"update of {z.name} refused ({rcode}); {why}")
                 raise Stop("failed", f"update of {z.name} refused ({rcode}); nothing was changed")
             sent[z.name] = {**p, "before": before[z.name]["records"]}
     else:
         rec.step(4, "approval", GREEN, "nothing differs")
 
-    status, evidence = _verify(zones, want, primary, secondaries, key, ex, sleep, clock, window_s, poll_s)
+    status, evidence = _verify(zones, want, primary, secondaries, key, ex, sleep, clock, window_s, poll_s, owned)
     rec.step(6, "verify", status, evidence=evidence)
     if status == GREEN:
         rec.finish("published" if todo else "no change",
@@ -164,17 +170,17 @@ def _steps(rec, zones, want, primary, secondaries, key, ex, read, write, sleep, 
         return
     if not todo:
         raise Stop("failed", "nothing differs at the primary, but verification is not green: read the checks")
-    outcome, why = _undo(rec, zones, want, primary, key, ex, sent, write)
+    outcome, why = _undo(rec, zones, want, primary, key, ex, sent, write, owned)
     raise Stop(outcome, f"verification not green; {why}")
 
 
-def _verify(zones, want, primary, secondaries, key, ex, sleep, clock, window_s, poll_s):
+def _verify(zones, want, primary, secondaries, key, ex, sleep, clock, window_s, poll_s, owned=None):
     t0, n = clock(), 0
     while True:
         n += 1
         checks = []
         for z in zones:
-            live = _read(ex, z.name, primary, key)
+            live = _read(ex, z.name, primary, key, owned)
             if "error" in live:
                 checks.append({"check": f"{z.name} at the primary", "status": GREY, "detail": live["error"]})
                 continue
@@ -206,14 +212,14 @@ def _verify(zones, want, primary, secondaries, key, ex, sleep, clock, window_s, 
     return status, {"checks": checks}
 
 
-def _undo(rec, zones, want, primary, key, ex, sent, write) -> tuple[str, str]:
+def _undo(rec, zones, want, primary, key, ex, sent, write, owned=None) -> tuple[str, str]:
     """The inverse of what this run sent, zone by zone; proved by reading the zones again:
     each must hold exactly what it held before the run."""
     problems = []
     by_name = {z.name: z for z in zones}
     for name, p in sent.items():
         ok, rcode = ex.send_update(name, primary, key, by_name[name].ttl, p["delete"], p["add"])
-        live = _read(ex, name, primary, key)
+        live = _read(ex, name, primary, key, owned)
         back = "error" not in live and live["records"] == p["before"]
         if not ok:
             problems.append(f"{name}: inverse update refused ({rcode})")

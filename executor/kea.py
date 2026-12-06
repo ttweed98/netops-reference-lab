@@ -4,6 +4,10 @@
                kea-dhcp4-<server>.json   the whole kea-dhcp4 configuration of one HA
                                          server; the two differ only in
                                          this-server-name and their own API address
+               kea-dhcp-ddns-<server>.json  that server's D2 (docs/02 §5.12): name-change
+                                         requests from its own kea-dhcp4 on 127.0.0.1
+                                         only, RFC 2136 updates to the data plane's
+                                         hidden primary signed with its own TSIG key
                servers.txt               "<role> <name> <data address> <management address>"
                                          per server, primary first
              No server is contacted. Secrets are not in these files: the TLS key, the
@@ -31,12 +35,24 @@ Every value comes from Nautobot (ADELL ch. 5: the IPAM owns scopes and allocatio
   DNS servers   the data-plane DNS view's NS set (executor.dns), the two secondaries
   domain        the data-plane view's forward zone
   lease time    lab-services dhcp.lease_seconds (renew and rebind at Kea's 50 % / 87.5 %)
+  DDNS          lab-services dhcp.ddns (docs/02 §5.12): the server names every client
+                (ddns-replace-client-name always), never the client. A reserved client
+                is named from Nautobot, <interface>.<device> with the interface's dots as
+                hyphens (eth1.10 on br1-host-01: eth1-10.br1-host-01.<forward zone>); a
+                pool client gets <generated_prefix>-<a>-<b>-<c>-<d>.<pool_subdomain>.<zone>.
+                TTL dhcp.ddns.ttl_seconds; RFC 4703 conflict resolution (DHCID)
+  DDNS owners   ddns_ownership(): the names D2 may write, per zone of the data view:
+                each reserved device's subdomain and the pool subdomain (forward), each
+                relayed /24's reverse domain (reverse), minus Nautobot's own names inside
+                them (a gateway's PTR). executor.dns renders BIND's update-policy from it
+                and orchestrator dns leaves those names alone (one owner per name)
 
 Anything missing or inconsistent stops the render with the reason; nothing is guessed.
 """
 
 import ipaddress
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,6 +64,10 @@ RENDERED = ROOT / "services" / "kea" / "rendered"
 API_PORT = 8004          # the executor's API listener, on each server's management address
 HA_PORT = 8005           # the HA peers' dedicated listener, on the data plane (a different port, Kea ARM HA+MT)
 DATA_IFACE = "eth1"
+DDNS_VIEW = "data"       # DHCP lives on the data plane; its names go into this DNS view
+D2_PORT = 53001          # kea-dhcp4 -> its own D2, on 127.0.0.1 only (name-change requests carry no signature)
+D2_SECRET_FILE = "/run/kea-ddns/tsig.secret"   # written at start by services/kea/d2-entrypoint.sh (tmpfs)
+LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 # Written at start by services/kea/entrypoint.sh: the Kea CA (pki_kea, Vault), this server's
 # certificate (memory only) and its key (kept on the volume, like the syslog receivers').
 TLS = {"trust-anchor": "/run/kea/tls/kea-ca.pem",
@@ -75,6 +95,7 @@ class Subnet:
     pools: list[str]
     label: str
     reservations: list[dict] = field(default_factory=list)
+    hosts: list[tuple[str, str, str]] = field(default_factory=list)   # (device, interface, address)
 
 
 def _all(get, path: str, params: dict) -> list[dict]:
@@ -84,6 +105,21 @@ def _all(get, path: str, params: dict) -> list[dict]:
 def _ipv4(iface: dict) -> list[str]:
     return [a["address"] for a in iface.get("ip_addresses") or []
             if ipaddress.ip_interface(a["address"]).version == 4]
+
+
+def ddns_key_name(server: str) -> str:
+    """The TSIG key one server's D2 signs with; also its Vault path under lab/dns/."""
+    return f"{DDNS_VIEW}-ddns-{server}"
+
+
+def host_name(device: str, iface: str) -> str:
+    """A reserved client's name relative to the forward zone: <interface>.<device>, the
+    interface's dots as hyphens (a dot can't sit inside a label)."""
+    first = iface.lower().replace(".", "-")
+    for lab in (first, device):
+        if not LABEL.match(lab):
+            raise KeaIntentError(f"{device} {iface}: {lab!r} is not a DNS label (RFC 1035 2.3.1)")
+    return f"{first}.{device}"
 
 
 def client_id(device: str, iface: str) -> str:
@@ -101,6 +137,9 @@ def dhcp_context(get=nautobot_get) -> dict:
         raise KeaIntentError("lab-services dhcp.relay needs two servers and at least one role")
     if not isinstance(dhcp.get("lease_seconds"), int):
         raise KeaIntentError("lab-services dhcp.lease_seconds is missing")
+    ddns = dhcp.get("ddns") or {}
+    if not (isinstance(ddns.get("ttl_seconds"), int) and ddns.get("pool_subdomain") and ddns.get("generated_prefix")):
+        raise KeaIntentError("lab-services dhcp.ddns needs ttl_seconds, pool_subdomain and generated_prefix")
     return dhcp
 
 
@@ -166,6 +205,7 @@ def subnets(relay_roles: list[str], get=nautobot_get) -> list[Subnet]:
                                          "reservations stay out of the pool")
                 s.reservations.append({"client-id": client_id(dev, i["name"]), "ip-address": str(ip.ip),
                                        "user-context": {"nautobot": f"{dev} {i['name']}"}})
+                s.hosts.append((dev, i["name"], str(ip.ip)))
     ids = [s.id for s in out.values()]
     if len(ids) != len(set(ids)):
         raise KeaIntentError("two subnets share one subnet ID")
@@ -177,7 +217,7 @@ def subnets(relay_roles: list[str], get=nautobot_get) -> list[Subnet]:
 def dns_options(get=nautobot_get, zones=None) -> tuple[list[str], str]:
     """(DNS server addresses, domain) from the data-plane DNS view."""
     from executor import dns
-    zs = zones if zones is not None else dns.zones("data", get)
+    zs = zones if zones is not None else dns.zones(DDNS_VIEW, get)
     srv = dns.servers(zs)
     forward = [z.name for z in zs if not z.name.endswith(".in-addr.arpa")]
     if len(forward) != 1:
@@ -185,9 +225,86 @@ def dns_options(get=nautobot_get, zones=None) -> tuple[list[str], str]:
     return [ip for _, ip in srv["secondaries"]], forward[0]
 
 
+def reverse_domain(network: str) -> str:
+    """10.1.10.0/24 -> 10.1.10.in-addr.arpa (the /24's reverse domain)."""
+    o = ipaddress.ip_network(network).network_address.packed
+    return f"{o[2]}.{o[1]}.{o[0]}.in-addr.arpa"
+
+
+def ownership(subs: list[Subnet], zones, domain: str, ddns: dict) -> dict:
+    """Which names DDNS owns, per zone of the data view (docs/02 §5.12):
+    {zone: {"subdomains": [...], "types": "A DHCID" | "PTR DHCID", "keep": [Nautobot names inside]}}.
+    A forward subdomain must hold no Nautobot name (two owners); in a reverse /24 Nautobot's
+    own names (the gateway's PTR) are kept for Nautobot."""
+    from executor import dns
+    by_name = {z.name: z for z in zones}
+    nb = {z.name: {o for o, t, _ in dns.intended(z) if t in ("A", "PTR")} for z in zones}
+    out: dict[str, dict] = {}
+
+    def add(zone: str, sub: str, types: str):
+        e = out.setdefault(zone, {"subdomains": [], "types": types, "keep": []})
+        if sub not in e["subdomains"]:
+            e["subdomains"].append(sub)
+        inside = sorted(n for n in nb[zone] if n == sub or n.endswith("." + sub))
+        e["keep"] = sorted(set(e["keep"]) | set(inside))
+        return inside
+
+    devices = sorted({dev for s in subs for dev, _, _ in s.hosts})
+    for sub in [f"{d}.{domain}" for d in devices] + [f"{ddns['pool_subdomain']}.{domain}"]:
+        inside = add(domain, sub, "A DHCID")
+        if inside:
+            raise KeaIntentError(f"{sub} would be written by DDNS but Nautobot holds {inside[0]}: one owner per name")
+    for s in subs:
+        rev = reverse_domain(s.network)
+        zone = next((z for z in by_name if z.endswith(".in-addr.arpa") and (rev == z or rev.endswith("." + z))), None)
+        if zone is None:
+            raise KeaIntentError(f"{s.network}: no reverse zone of the {DDNS_VIEW} view holds {rev}")
+        add(zone, rev, "PTR DHCID")
+    for e in out.values():
+        e["subdomains"].sort()
+    return out
+
+
+def ddns_ownership(get=nautobot_get, zones=None, host_intents=None) -> dict:
+    """For executor.dns (BIND's update-policy) and orchestrator dns (names it leaves alone):
+    {"keys": the D2 TSIG key names, "zones": ownership()}. Read from Nautobot each time."""
+    from executor import hosts
+    dhcp = dhcp_context(get)
+    hi = host_intents if host_intents is not None else hosts.hosts(None, get)
+    pair = servers(dhcp["relay"]["servers"], hi, get)
+    subs = subnets(dhcp["relay"]["roles"], get)
+    _, domain = dns_options(get, zones)
+    from executor import dns
+    zs = zones if zones is not None else dns.zones(DDNS_VIEW, get)
+    return {"keys": [ddns_key_name(s.name) for s in pair], "zones": ownership(subs, zs, domain, dhcp["ddns"])}
+
+
+def d2_config(me: Server, primary_ip: str, domain: str, reverse_zones: list[str]) -> dict:
+    """kea-dhcp-ddns for one server: requests only from its own kea-dhcp4 on 127.0.0.1,
+    every update to the data plane's hidden primary, signed with this server's key."""
+    key = ddns_key_name(me.name)
+    dom = lambda z: {"name": z + ".", "key-name": key, "dns-servers": [{"ip-address": primary_ip}]}  # noqa: E731
+    return {"DhcpDdns": {
+        "ip-address": "127.0.0.1",
+        "port": D2_PORT,
+        "dns-server-timeout": 1000,          # ms; dc-srv-02 reaches the primary across the cores
+        "ncr-protocol": "UDP",
+        "ncr-format": "JSON",
+        "tsig-keys": [{"name": key, "algorithm": "HMAC-SHA256", "secret-file": D2_SECRET_FILE}],
+        "forward-ddns": {"ddns-domains": [dom(domain)]},
+        "reverse-ddns": {"ddns-domains": [dom(z) for z in reverse_zones]},
+        "loggers": [{"name": "kea-dhcp-ddns", "output-options": [{"output": "stdout"}], "severity": "INFO"}],
+    }}
+
+
 def config(me: Server, pair: list[Server], subs: list[Subnet], dns_servers: list[str], domain: str,
-           lease: int) -> dict:
+           lease: int, ddns: dict) -> dict:
     """The kea-dhcp4 configuration for one server of the pair."""
+    for s in subs:
+        named = {(ip): host_name(dev, iface) for dev, iface, ip in s.hosts}
+        for r in s.reservations:
+            # Ends in a dot: Kea uses it as it is and never appends the pool subdomain
+            r["hostname"] = f"{named[r['ip-address']]}.{domain}."
     peers = [{"name": s.name, "url": f"https://{s.data_ip}:{HA_PORT}/", "role": s.role} for s in pair]
     return {"Dhcp4": {
         "interfaces-config": {"interfaces": [f"{DATA_IFACE}/{me.data_ip}"],
@@ -199,6 +316,19 @@ def config(me: Server, pair: list[Server], subs: list[Subnet], dns_servers: list
         "calculate-tee-times": True,
         "host-reservation-identifiers": ["client-id"],
         "reservations-out-of-pool": True,
+        # DDNS (docs/02 §5.12): the server names every client, the client never does;
+        # requests go to this server's own D2 on 127.0.0.1
+        "dhcp-ddns": {"enable-updates": True, "server-ip": "127.0.0.1", "server-port": D2_PORT,
+                      "ncr-protocol": "UDP", "ncr-format": "JSON"},
+        "ddns-send-updates": True,
+        "ddns-override-client-update": True,
+        "ddns-override-no-update": True,
+        "ddns-replace-client-name": "always",
+        "ddns-generated-prefix": ddns["generated_prefix"],
+        "ddns-qualifying-suffix": f"{ddns['pool_subdomain']}.{domain}.",
+        "ddns-update-on-renew": False,
+        "ddns-conflict-resolution-mode": "check-with-dhcid",    # RFC 4703
+        "ddns-ttl": ddns["ttl_seconds"],                         # NIST SP 800-81r3 §3.7.1
         "option-data": [{"name": "domain-name-servers", "data": ", ".join(dns_servers)},
                         {"name": "domain-name", "data": domain}],
         "hooks-libraries": [
@@ -232,10 +362,17 @@ def render(get=nautobot_get, out: Path = RENDERED, host_intents=None, zones=None
     pair = servers(dhcp["relay"]["servers"], hi, get)
     subs = subnets(dhcp["relay"]["roles"], get)
     dns_servers, domain = dns_options(get, zones)
+    from executor import dns
+    zs = zones if zones is not None else dns.zones(DDNS_VIEW, get)
+    owned = ownership(subs, zs, domain, dhcp["ddns"])
+    primary_ip = dns.servers(zs)["primary"][1]
+    reverse = sorted(z for z in owned if z != domain)
     out.mkdir(parents=True, exist_ok=True)
     files = {f"kea-dhcp4-{s.name}.json": json.dumps(config(s, pair, subs, dns_servers, domain,
-                                                           dhcp["lease_seconds"]), indent=2) + "\n"
+                                                           dhcp["lease_seconds"], dhcp["ddns"]), indent=2) + "\n"
              for s in pair}
+    files |= {f"kea-dhcp-ddns-{s.name}.json": json.dumps(d2_config(s, primary_ip, domain, reverse), indent=2) + "\n"
+              for s in pair}
     files["servers.txt"] = "".join(f"{s.role} {s.name} {s.data_ip} {s.mgmt_ip}\n" for s in pair)
     for name, text in files.items():
         (out / name).write_text(text)
@@ -244,5 +381,9 @@ def render(get=nautobot_get, out: Path = RENDERED, host_intents=None, zones=None
             "checks": [{"check": "rendered", "status": "green",
                         "detail": f"{len(subs)} subnets, {nres} reservations; primary {pair[0].name} "
                                   f"{pair[0].data_ip}, standby {pair[1].name} {pair[1].data_ip}; DNS "
-                                  f"{', '.join(dns_servers)}, domain {domain}, lease {dhcp['lease_seconds']} s"}],
+                                  f"{', '.join(dns_servers)}, domain {domain}, lease {dhcp['lease_seconds']} s"},
+                       {"check": "DDNS", "status": "green",
+                        "detail": f"D2 per server to {primary_ip}, keys {', '.join(ddns_key_name(s.name) for s in pair)}, "
+                                  f"TTL {dhcp['ddns']['ttl_seconds']} s; owns "
+                                  + "; ".join(f"{z}: {len(e['subdomains'])}" for z, e in sorted(owned.items()))}],
             "actions": [f"wrote {out / n}" for n in files]}

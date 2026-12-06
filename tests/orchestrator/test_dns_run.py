@@ -40,9 +40,10 @@ class Ex:
     diff = staticmethod(real.diff)
 
     def __init__(self, bootstrapped=True, published=False, unreadable=False, refuse=(), propagate=True,
-                 key_error=False, intent_error=None, undo_refused=False):
+                 key_error=False, intent_error=None, undo_refused=False, owned=None):
         self.calls, self.refuse, self.propagate = [], refuse, propagate
         self.unreadable, self.key_error, self.intent_error, self.undo_refused = unreadable, key_error, intent_error, undo_refused
+        self.owned = owned or {}
         self.primary, self.serial = {}, {}
         for z in ZONES:
             full = real.intended(z)
@@ -69,10 +70,15 @@ class Ex:
             raise PermissionError("permission denied")
         return Key
 
-    def read_live(self, zone_name, primary, key):
+    def ddns_ownership(self, view):
+        return {"keys": ["data-ddns-dc-srv-01"] if self.owned else [], "zones": self.owned}
+
+    def read_live(self, zone_name, primary, key, owned=None):
         if self.unreadable:
             raise ConnectionRefusedError("connection refused")
-        return {"records": set(self.primary[zone_name]), "serial": self.serial[zone_name], "other": []}
+        mine = {r for r in self.primary[zone_name] if not real.ddns_owned(r[0], owned)}
+        return {"records": mine, "serial": self.serial[zone_name], "other": [],
+                "ddns": len(self.primary[zone_name]) - len(mine)}
 
     def send_update(self, zone_name, primary, key, ttl, add, delete):
         self.calls.append(("update", zone_name, len(add), len(delete)))
@@ -207,3 +213,26 @@ def test_a_locked_view_refuses(tmp_path):
     ex = Ex()
     rec, _, _ = run(ex, tmp_path)
     assert rec.data["outcome"] == "refused" and "locked" in rec.data["reason"] and ex.calls == []
+
+
+def test_names_kea_ddns_owns_are_left_alone(tmp_path):
+    """A DDNS name in the zone (here under a host's subdomain) is neither deleted nor
+    reported; Nautobot's own name inside a DDNS domain is still published (docs/02 §5.12)."""
+    host = ("eth1-10.br1-host-01." + FWD, "A", "10.1.10.10")
+    owned = {FWD: {"subdomains": ["br1-host-01." + FWD], "types": "A DHCID", "keep": []}}
+    ex = Ex(published=True, owned=owned)
+    ex.primary[FWD].add(host)
+    for ip in ex.secondary:
+        ex.secondary[ip][FWD] = (set(ex.primary[FWD]), ex.serial[FWD])
+    rec, _, _ = run(ex, tmp_path)
+    assert rec.data["outcome"] == "no change" and ex.calls == [] and host in ex.primary[FWD]
+    plan = [s for s in rec.data["steps"] if s["name"] == f"plan {FWD}"][0]
+    assert "DDNS-owned): 1 records" in plan["detail"]
+
+
+def test_without_kea_intent_nothing_is_published(tmp_path):
+    """If DDNS ownership can't be worked out, the run is refused rather than guessing."""
+    ex = Ex()
+    ex.ddns_ownership = lambda view: (_ for _ in ()).throw(real.DNSIntentError("DDNS ownership (Kea intent): x"))
+    rec, _, _ = run(ex, tmp_path)
+    assert rec.data["outcome"] == "refused" and "DDNS ownership" in rec.data["reason"] and ex.calls == []

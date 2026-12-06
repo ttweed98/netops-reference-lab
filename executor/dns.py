@@ -17,6 +17,17 @@
                               whose in-zone NS names have no address). Used only when the
                               primary has no copy of the zone yet; every other record
                               arrives later as a signed RFC 2136 update (orchestrator dns)
+             data view only (DHCP lives there; docs/02 §5.12):
+               ddns-keys.txt  the D2 TSIG key names, one per line: the primary loads them
+               policy.<zone>  the update-policy rules for the names Kea DDNS owns in that
+                              zone, placed before the executor's own grant (first match
+                              wins): the executor may not touch them, the D2 keys may
+                              touch only them (A or PTR, and DHCID), and Nautobot's own
+                              names inside them stay Nautobot's
+
+DDNS ownership (executor.kea.ownership): a live record whose owner lies in a DDNS
+subdomain and is not one of Nautobot's names is DDNS's. read_live sets it aside, so
+orchestrator dns neither deletes nor reports it as an unknown record.
 
 Every value comes from Nautobot. All zones of one view must share the same primary and
 NS set (one set of servers per plane); anything else is refused.
@@ -155,23 +166,74 @@ def bootstrap(zone: Zone) -> str:
     return "\n".join(lines) + "\n"
 
 
+def executor_key_name(view: str) -> str:
+    return f"{view}-executor"
+
+
+def ddns_ownership(view: str, get=nautobot_get, zones_=None) -> dict:
+    """{"keys": [...], "zones": {zone: {"subdomains", "types", "keep"}}} for the DHCP view,
+    empty for any other. Refused (never guessed) when Kea's intent can't be read: without
+    it orchestrator dns would take DDNS names for stray records and delete them."""
+    from executor import kea
+    if view != kea.DDNS_VIEW:
+        return {"keys": [], "zones": {}}
+    try:
+        return kea.ddns_ownership(get, zones=zones_)
+    except kea.KeaIntentError as err:
+        raise DNSIntentError(f"DDNS ownership (Kea intent): {err}") from err
+
+
+def ddns_owned(owner: str, entry: dict | None) -> bool:
+    """True when DDNS owns this name: inside one of its subdomains and not Nautobot's."""
+    if not entry or owner in entry["keep"]:
+        return False
+    return any(owner == sub or owner.endswith("." + sub) for sub in entry["subdomains"])
+
+
+def policy_lines(entry: dict, ddns_keys: list[str], exe_key: str) -> list[str]:
+    """update-policy rules for one zone's DDNS names, in order (BIND: first match wins)."""
+    lines = []
+    for sub in entry["subdomains"]:
+        keep = [n for n in entry["keep"] if n == sub or n.endswith("." + sub)]
+        lines += [f"grant {exe_key} name {n}. ANY;" for n in keep]           # Nautobot's, inside
+        lines.append(f"deny {exe_key} subdomain {sub}. ANY;")                # the rest is DDNS's
+        lines += [f"deny {k} name {n}. ANY;" for n in keep for k in ddns_keys]
+        lines += [f"grant {k} subdomain {sub}. {entry['types']};" for k in ddns_keys]
+    return lines
+
+
 def render(view: str, get=nautobot_get, out_root: Path = RENDERED) -> dict:
     """Write the rendered files for one view. Returns what was written, for the report."""
     all_zones = zones(view, get)
     srv = servers(all_zones)
+    owned = ddns_ownership(view, get, all_zones)
     out = out_root / view
     out.mkdir(parents=True, exist_ok=True)
+    for old in list(out.glob("policy.*")) + list(out.glob("ddns-keys.txt")):
+        old.unlink()                     # nothing stale: only what intent holds now
     files = {"zones.txt": "".join(f"{z.name}\n" for z in all_zones),
              "servers.txt": f"primary {srv['primary'][1]}\n" + "".join(f"secondary {ip}\n" for _, ip in srv["secondaries"])}
     for z in all_zones:
         files[f"db.{z.name}"] = bootstrap(z)
+    unknown = sorted(set(owned["zones"]) - {z.name for z in all_zones})
+    if unknown:
+        raise DNSIntentError(f"DDNS owns names in zones this view doesn't have: {unknown}")
+    if owned["keys"]:
+        files["ddns-keys.txt"] = "".join(f"{k}\n" for k in owned["keys"])
+        for name, entry in owned["zones"].items():
+            files[f"policy.{name}"] = "\n".join(policy_lines(entry, owned["keys"], executor_key_name(view))) + "\n"
     for name, text in files.items():
         (out / name).write_text(text)
+    checks = [{"check": "rendered", "status": "green",
+               "detail": f"{len(all_zones)} zones, primary {srv['primary'][0]} {srv['primary'][1]}, "
+                         f"secondaries {', '.join(f'{n} {ip}' for n, ip in srv['secondaries'])}"}]
+    if owned["keys"]:
+        checks.append({"check": "DDNS update-policy", "status": "green",
+                       "detail": f"keys {', '.join(owned['keys'])}; "
+                                 + "; ".join(f"{z}: {len(e['subdomains'])} subdomains, {len(e['keep'])} kept for Nautobot"
+                                             for z, e in sorted(owned["zones"].items()))})
     return {"device": f"dns view {view}", "status": "green", "account": "nautobot read",
-            "checks": [{"check": "rendered", "status": "green",
-                        "detail": f"{len(all_zones)} zones, primary {srv['primary'][0]} {srv['primary'][1]}, "
-                                  f"secondaries {', '.join(f'{n} {ip}' for n, ip in srv['secondaries'])}"}],
-            "actions": [f"wrote {out / n}" for n in files]}
+            "checks": checks, "actions": [f"wrote {out / n}" for n in files]}
 
 
 # ---------------------------------------------------------------- publishing (RFC 2136)
@@ -198,22 +260,25 @@ def intended(zone: Zone) -> set[tuple[str, str, str]]:
     return out
 
 
-def read_live(zone_name: str, primary: str, key, xfr=None) -> dict:
-    """The zone as the hidden primary holds it: managed records, serial, and anything else."""
+def read_live(zone_name: str, primary: str, key, xfr=None, owned: dict | None = None) -> dict:
+    """The zone as the hidden primary holds it: managed records, serial, anything else, and
+    the records DDNS owns (owned: this zone's ownership entry), which are set aside."""
     xfr = xfr or (lambda: dns.zone.from_xfr(
         dns.query.xfr(primary, zone_name, keyring=key, relativize=False, timeout=TIMEOUT_S, lifetime=30),
         relativize=False))
     z = xfr()
-    records, other, serial = set(), [], None
+    records, other, ddns, serial = set(), [], 0, None
     for name, ttl, rdata in z.iterate_rdatas():
         owner, rtype = name.to_text().rstrip("."), dns.rdatatype.to_text(rdata.rdtype)
         if rtype == "SOA":
             serial = rdata.serial
+        elif ddns_owned(owner, owned):
+            ddns += 1
         elif rtype in MANAGED:
             records.add((owner, rtype, rdata.to_text()))
         else:
             other.append(f"{owner} {rtype} {rdata.to_text()}")
-    return {"records": records, "serial": serial, "other": sorted(other)}
+    return {"records": records, "serial": serial, "other": sorted(other), "ddns": ddns}
 
 
 def diff(want: set, have: set) -> dict:
