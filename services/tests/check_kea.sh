@@ -4,31 +4,38 @@
 # and `docker compose up -d kea-dc-srv-01 kea-dc-srv-02 d2-dc-srv-01 d2-dc-srv-02`:
 #     sh services/tests/check_kea.sh
 # Probes run inside the containers: the Kea API is asked over mutual TLS with each server's
-# own certificate (also a Kea CA client certificate); the DHCP client is BusyBox udhcpc on
-# br1-host-01, through br1's relay, so a lease proves the whole path: host -> br1 Vlan10
-# relay -> BGP -> the server -> back through the relay.
+# own certificate (also a Kea CA client certificate). The DHCP client is br1-host-01's own
+# client on eth1.10 (docs/02 §5.13, started by `orchestrator hosts`): SIGUSR2 makes it release,
+# SIGUSR1 makes it ask again, and it keeps running, so a lease proves the whole path: host ->
+# br1 Vlan10 relay -> BGP -> the server -> back through the relay. Needs every branch host's
+# clients running (`executor hosts --check` green); the check stops if br1-host-01's isn't.
 # Checks:
 #   health; HA from both sides (roles, hot-standby, partner in touch); the API refuses a
 #   client with no certificate and one with a lab-CA certificate (a syslog receiver's);
-#   br1-host-01 (client ID of its Nautobot interface eth1.10) gets its reservation
-#   10.1.10.10 from the primary; the lease is on both servers (HA lease update); a release
-#   clears it on both; then the primary is stopped: the standby goes partner-down and gives
-#   the same lease; the primary comes back and both return to hot-standby. The take-over
-#   and return times are printed (the failover timers are set from them, docs/02 §4.7).
-# DDNS (§5.12): with each lease the client's name from Nautobot (eth1-10.br1-host-01.<zone>)
+#   the host's release clears the lease on both servers and its name from both secondaries;
+#   asked again, it gets its reservation 10.1.10.10 from the primary and the lease is on both
+#   servers (HA lease update).
+# DDNS (§5.12): with the lease the client's name from Nautobot (eth1-10.br1-host-01.<zone>)
 #   appears forward (A, DHCID) and reverse (PTR) on both secondaries, sent by the D2 of the
-#   server that gave the lease (the primary's log names its key; the partner sends nothing); orchestrator dns's read
-#   sees Nautobot's records unchanged and the DDNS records set aside; the hidden primary
-#   refuses the DDNS key on a router's name and on a gateway's PTR and the executor key on
-#   the client's name, and lets the DDNS key write in the pool subdomain (so the refusals are
-#   the policy, not a broken key); a release removes the name from both secondaries.
-# The DHCP client runs as a host's does: started without -q, its script puts the leased
-# address on the test interface with a route to the answering server via the gateway and
-# records the lease; stopped with SIGTERM, -R sends the unicast RELEASE from the BOUND
-# state. (BusyBox udhcpc -q quits before it enters BOUND, so -q -R never sends a release;
-# without the address and route the release would leave by eth0, the management network.)
-# Leaves no lease, no interface, no script and no stopped container behind. Unknown is never green:
-# a probe that can't run is PROBE-FAILED, which no check accepts.
+#   server that gave the lease (the primary's log names its key; the partner sends nothing);
+#   orchestrator dns's read sees Nautobot's records unchanged and the DDNS records set aside;
+#   the hidden primary refuses the DDNS key on a router's name and on a gateway's PTR and the
+#   executor key on the client's name, and lets the DDNS key write in the pool subdomain (so
+#   the refusals are the policy, not a broken key).
+# Pool (§5.13 F6): a temporary second client on br1-host-01 eth1.10 with a client ID no
+#   reservation holds gets an address in the pool (.128-.191) from the primary and the name
+#   dhcp-<a-b-c-d>.dyn.<zone> on both secondaries; its release removes both. Its address sits
+#   on eth1.10 as a /32 with a rule into VLAN 10's table only while it holds the lease.
+# Failover with real clients (§5.13 F5): the primary is stopped; the standby goes
+#   partner-down; every other branch-host lease (31) keeps its address and name meanwhile;
+#   br1-host-01 eth1.10, released beforehand, gets its reservation from the standby, its
+#   name sent with the standby's key; a forced renew (SIGUSR1) on br2-host-01 eth1.10 is
+#   timed until the standby answers (the renew goes by unicast to the primary first);
+#   the primary comes back, both return to hot-standby, both hold all 32 reservations, and
+#   every branch-host VLAN is green again. The take-over, renew and return times are printed
+#   (the failover timers are set from them, docs/02 §4.7).
+# Leaves every host client bound, no pool lease, no probe record and no stopped container
+# behind. Unknown is never green: a probe that can't run is PROBE-FAILED, which no check accepts.
 # Note: it stops and restarts kea-dc-srv-01 (DHCP is served by the standby meanwhile).
 # Probe updates are signed inside the hidden primary's container with keys it already holds
 # in tmpfs; no key leaves it or is printed.
@@ -38,10 +45,15 @@ R=services/kea/rendered
 [ -s "$R/servers.txt" ] || { echo "no rendered Kea config: run python -m executor kea render" >&2; exit 2; }
 set -- $(awk '$1 == "primary" {print $3, $4} $1 == "standby" {print $3, $4}' "$R/servers.txt")
 PDATA=$1 PAPI=$2 SDATA=$3 SAPI=$4
-HOST=clab-netops-ref-br1-host-01 VID=10 IFACE=kchk$VID
+HOST=clab-netops-ref-br1-host-01 VID=10 IFACE=eth1.10
 RES=10.1.10.10                        # br1-host-01 eth1.10 in Nautobot, a reservation
-CID=00$(printf 'br1-host-01/eth1.%s' "$VID" | od -An -tx1 | tr -d ' \n')
-SCRIPT=/tmp/kchk-udhcpc.sh LEASE=/tmp/kchk-lease PIDF=/tmp/kchk-udhcpc.pid
+RUN=/run/netops-dhcp                  # the host clients' records (executor/dhcp_hosts.py)
+LEASE=$RUN/$IFACE.lease PIDF=$RUN/$IFACE.pid
+HOST2=clab-netops-ref-br2-host-01     # the forced-renew client during the take-over
+POOLCID=00$(printf 'check-kea/pool' | od -An -tx1 | tr -d ' \n')   # held by no reservation
+PSCRIPT=/tmp/kchk-pool.sh PLEASE=/tmp/kchk-pool-lease PPIDF=/tmp/kchk-pool.pid
+PPREF=299                             # the pool client's rule, ahead of VLAN 10's (310)
+WAIT_LEASE=30 WAIT_RENEW=120
 SYSLOG=netops-services-syslog-01-1    # holds a lab-CA (pki_int) certificate
 WAIT_DOWN=150 WAIT_BACK=180 WAIT_NAME=30
 D1=netops-services-d2-dc-srv-01-1 D2=netops-services-d2-dc-srv-02-1
@@ -68,35 +80,106 @@ state() { api "$1" "$2" '{"command":"status-get"}' '.[0].arguments["high-availab
 # held <container> <api>: "yes" when the server holds an active lease on $RES
 held()  { api "$1" "$2" "{\"command\":\"lease4-get\",\"arguments\":{\"ip-address\":\"$RES\"}}" \
               'if .[0].result == 0 and .[0].arguments.state == 0 then "yes" else "no" end'; }
-# lease: start the client and wait for its lease; prints "<address> <server>" or the reason
+# lease: SIGUSR1 to the host's client (asks again after a release); waits for its lease
+# record; prints "<address> <server>" or the reason
 lease() {
-    docker exec "$HOST" rm -f "$LEASE" "$PIDF" >/dev/null 2>&1
-    docker exec -d "$HOST" udhcpc -i "$IFACE" -f -R -n -t 4 -T 3 -C -x "0x3d:$CID" -s "$SCRIPT" -p "$PIDF"
+    docker exec "$HOST" sh -c "kill -USR1 \$(cat $PIDF)" >/dev/null 2>&1 || { echo "no client (pid file $PIDF)"; return; }
     i=0
-    while [ "$i" -lt 20 ]; do
-        got=$(docker exec "$HOST" cat "$LEASE" 2>/dev/null) && [ -n "$got" ] && { echo "$got"; return; }
+    while [ "$i" -lt "$WAIT_LEASE" ]; do
+        got=$(docker exec "$HOST" cat "$LEASE" 2>/dev/null) && [ -n "$got" ] && { echo "$got" | awk '{print $1, $4}'; return; }
         sleep 1; i=$((i + 1))
     done
-    echo "no lease within 20 s"
+    echo "no lease within $WAIT_LEASE s"
 }
-# release: SIGTERM to the client; with -R it unicasts a RELEASE, then its script removes
-# the address, the route and the lease record
+# release: SIGUSR2 to the host's client: it unicasts a RELEASE from BOUND, its script
+# (deconfig) removes the address, rule, routes and lease record, and it stays running,
+# released, until SIGUSR1
 release() {
-    docker exec "$HOST" sh -c "test -s $PIDF && kill -TERM \$(cat $PIDF)" >/dev/null 2>&1
+    docker exec "$HOST" sh -c "kill -USR2 \$(cat $PIDF)" >/dev/null 2>&1
     i=0
     while [ "$i" -lt 10 ] && docker exec "$HOST" test -e "$LEASE" 2>/dev/null; do sleep 1; i=$((i + 1)); done
     sleep 1
 }
+# bound: the host's client holds a lease (its record exists)
+bound() { docker exec "$HOST" test -s "$LEASE" 2>/dev/null; }
+# vlans [skip]: "<green> <total> | <first problems>" over every branch-host VLAN, from the
+# executor's own checks (lease = reservation, rule and routes, name and PTR on both
+# secondaries); "<host>/<interface>" in skip is left out
+vlans() {
+    uv run --quiet python - "$@" <<'EOF_PY' 2>/dev/null || echo "PROBE-FAILED"
+import sys
+from executor import dhcp_hosts as d, hosts
+skip, ctx = set(sys.argv[1:]), d.name_context()
+good = total = 0
+bad = []
+for h in hosts.hosts(None):
+    if not hosts.is_dhcp(h):
+        continue
+    st = d.read_state(h)
+    names = {c["check"].split()[0]: c for c in d.name_checks(h, ctx)} if st.get("ok") else {}
+    for v in h.vlans:
+        if f"{h.name}/{v.iface}" in skip:
+            continue
+        total += 1
+        wrong = d._vlan_problems(h, v, st)[0] if st.get("ok") else ["unreadable"]
+        n = names.get(v.iface, {"status": "grey", "detail": "no name check"})
+        if not wrong and n["status"] == "green":
+            good += 1
+        else:
+            bad.append(f"{h.name} {v.iface}: {'; '.join(wrong) or n['detail']}")
+print(good, total, "|", "; ".join(bad[:3]))
+EOF_PY
+}
+# reservations <container> <api>: how many of the branch hosts' reservations (10.N.vid.10) the
+# server holds as active leases
+reservations() { api "$1" "$2" '{"command":"lease4-get-all"}' \
+    '[.[0].arguments.leases[]? | select(.state == 0) | .["ip-address"] | split(".") | select(.[0] == "10" and .[1] != "0" and .[3] == "10")] | length'; }
+# pool_* : the temporary pool client (F6) on the host's eth1.10, with its own script
+pool_start() {
+    docker exec -i "$HOST" sh -c "cat > $PSCRIPT && chmod 700 $PSCRIPT" <<EOF_SCRIPT
+#!/bin/sh
+# check_kea.sh's pool client: its address as a /32 on eth1.10 and a rule into VLAN 10's
+# table, so its RELEASE leaves from that address by VLAN 10; never the host's own address
+case "\$1" in
+    deconfig) ip=\$(cut -d' ' -f1 $PLEASE 2>/dev/null)
+              [ -n "\$ip" ] && { ip rule del pref $PPREF 2>/dev/null; ip -4 addr del "\$ip/32" dev "\$interface" 2>/dev/null; }
+              rm -f $PLEASE ;;
+    bound|renew) ip -4 addr add "\$ip/32" dev "\$interface" 2>/dev/null
+              ip rule del pref $PPREF 2>/dev/null; ip rule add from "\$ip" table 310 pref $PPREF
+              echo "\$ip \$serverid" > $PLEASE ;;
+esac
+exit 0
+EOF_SCRIPT
+    docker exec -d "$HOST" udhcpc -i "$IFACE" -f -R -n -t 4 -T 3 -C -x "0x3d:$POOLCID" -s "$PSCRIPT" -p "$PPIDF"
+    i=0
+    while [ "$i" -lt "$WAIT_LEASE" ]; do
+        got=$(docker exec "$HOST" cat "$PLEASE" 2>/dev/null) && [ -n "$got" ] && { echo "$got"; return; }
+        sleep 1; i=$((i + 1))
+    done
+    echo "no lease within $WAIT_LEASE s"
+}
+pool_stop() {
+    docker exec "$HOST" sh -c "test -s $PPIDF && kill -TERM \$(cat $PPIDF)" >/dev/null 2>&1
+    i=0
+    while [ "$i" -lt 10 ] && docker exec "$HOST" test -e "$PLEASE" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+    sleep 1
+}
+# pool_held <container> <api> <address>: "yes" when the server holds an active lease on it
+pool_held() { api "$1" "$2" "{\"command\":\"lease4-get\",\"arguments\":{\"ip-address\":\"$3\"}}" \
+              'if .[0].result == 0 and .[0].arguments.state == 0 then "yes" else "no" end'; }
 # dns <type> <name> <server>: dig +short from the data plane, or PROBE-FAILED
 dns()   { docker exec "$NSQ" dig +time=2 +tries=1 +short "@$3" "$1" "$2" 2>/dev/null || echo PROBE-FAILED; }
-# named <present|absent>: wait until both secondaries answer the client's A and PTR as wanted
+# named <present|absent> [fqdn address]: wait until both secondaries answer the A and PTR as
+# wanted (default: br1-host-01 eth1.10's name and reservation)
 named() {
+    n_fqdn=${2:-$FQDN} n_ip=${3:-$RES}
+    n_ptr=$(echo "$n_ip" | awk -F. '{print $4"."$3"."$2"."$1".in-addr.arpa"}')
     t0=$(date +%s)
     while :; do
         good=yes
         for ip in $SECS; do
-            a=$(dns A "$FQDN" "$ip"); r=$(dns PTR "$PTRN" "$ip")
-            if [ "$1" = present ]; then [ "$a" = "$RES" ] && [ "$r" = "$FQDN." ] || good=no
+            a=$(dns A "$n_fqdn" "$ip"); r=$(dns PTR "$n_ptr" "$ip")
+            if [ "$1" = present ]; then [ "$a" = "$n_ip" ] && [ "$r" = "$n_fqdn." ] || good=no
             else [ -z "$a" ] && [ -z "$r" ] || good=no; fi
         done
         [ "$good" = yes ] && { echo "$(( $(date +%s) - t0 ))"; return 0; }
@@ -118,11 +201,10 @@ upd() {
 signed() { docker logs --since "$2" "$NSP" 2>&1 | grep -q "/key $1: updating zone"; }
 cleanup() {
     upd data-ddns-dc-srv-01 "$FWD" "delete probe.dyn.$FWD A" >/dev/null 2>&1
-    docker exec "$HOST" sh -c "test -s $PIDF && kill -TERM \$(cat $PIDF)" >/dev/null 2>&1   # releases, if still running
-    sleep 1
-    docker exec "$HOST" ip link del "$IFACE" >/dev/null 2>&1   # takes its address and route with it
-    docker exec "$HOST" rm -f "$SCRIPT" "$LEASE" "$PIDF" >/dev/null 2>&1
+    pool_stop                                                  # releases, if still running
+    docker exec "$HOST" rm -f "$PSCRIPT" "$PLEASE" "$PPIDF" >/dev/null 2>&1
     [ "$(docker inspect -f '{{.State.Running}}' "$P" 2>/dev/null)" = true ] || docker start "$P" >/dev/null 2>&1
+    bound || lease >/dev/null                                  # the host's client asks again if left released
 }
 trap cleanup EXIT
 
@@ -149,25 +231,17 @@ else
     bad "a lab-CA certificate is refused" "PROBE-FAILED: $SYSLOG has no certificate to test with"
 fi
 
-echo "Lease through br1's relay"
+echo "Lease through br1's relay (br1-host-01's own client on $IFACE)"
 if grep -q "\"ip-address\": \"$RES\"" "$R/kea-dhcp4-dc-srv-01.json" \
-   && docker exec "$HOST" sh -c "ip link add link eth1 name $IFACE type vlan id $VID && ip link set $IFACE up" 2>/dev/null \
-   && docker exec -i "$HOST" sh -c "cat > $SCRIPT && chmod 700 $SCRIPT" <<'EOF_SCRIPT'
-#!/bin/sh
-# udhcpc script for check_kea.sh: address and a /32 route to the server, on this interface only
-case "$1" in
-    deconfig)    ip -4 addr flush dev "$interface"; ip -4 route flush dev "$interface"
-                 rm -f /tmp/kchk-lease ;;
-    bound|renew) ip -4 addr add "$ip/$mask" dev "$interface"
-                 ip -4 route replace "$serverid/32" via "$router" dev "$interface"
-                 echo "$ip $serverid" > /tmp/kchk-lease ;;
-esac
-exit 0
-EOF_SCRIPT
-then
-    ok "test interface $IFACE (VLAN $VID) on br1-host-01; reservation $RES in the rendered config"
+   && [ "$(docker exec "$HOST" sh -c "cat /proc/\$(cat $PIDF)/comm" 2>/dev/null)" = udhcpc ] && bound; then
+    ok "br1-host-01's client runs on $IFACE and holds a lease; reservation $RES in the rendered config"
+    release
+    [ "$(held "$P" "$PAPI")" = no ] && [ "$(held "$S" "$SAPI")" = no ] && ok "its release clears the lease on both servers" \
+                                                                     || bad "its release clears the lease on both servers"
+    got=$(named absent) && ok "the release removes the name and PTR from both secondaries (${got} s)" \
+                        || bad "the release removes the name and PTR from both secondaries" "$got"
     since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    got=$(lease); [ "$got" = "$RES $PDATA" ] && ok "lease $RES from the primary ($PDATA)" || bad "lease $RES from the primary" "$got"
+    got=$(lease); [ "$got" = "$RES $PDATA" ] && ok "asked again: lease $RES from the primary ($PDATA)" || bad "lease $RES from the primary" "$got"
     sleep 1
     [ "$(held "$P" "$PAPI")" = yes ] && ok "primary holds the lease" || bad "primary holds the lease"
     [ "$(held "$S" "$SAPI")" = yes ] && ok "standby holds it too (HA lease update)" || bad "standby holds it too (HA lease update)"
@@ -212,12 +286,31 @@ EOF_PY
         && bad "nothing changed by the refused updates" "router A '$a', client A '$r'" \
         || ok "nothing changed by the refused updates"
 
-    release
-    [ "$(held "$P" "$PAPI")" = no ] && [ "$(held "$S" "$SAPI")" = no ] && ok "a release clears it on both" || bad "a release clears it on both"
-    got=$(named absent) && ok "the release removes the name and PTR from both secondaries (${got} s)" \
-                        || bad "the release removes the name and PTR from both secondaries" "$got"
 
-    echo "Failover (primary stopped)"
+    echo "Pool (a client no reservation holds)"
+    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    set -- $(pool_start)
+    PIP=${1:-none} PSRV=${2:-}
+    case "$PIP" in
+        10.1.10.12[89]|10.1.10.1[3-8][0-9]|10.1.10.19[01])
+            [ "$PSRV" = "$PDATA" ] && ok "pool lease $PIP from the primary (pool .128-.191)" || bad "pool lease from the primary" "$PIP from $PSRV" ;;
+        *) bad "pool lease in .128-.191" "$*" ;;
+    esac
+    PNAME="dhcp-$(echo "$PIP" | tr . -).dyn.$FWD"
+    got=$(named present "$PNAME" "$PIP") && ok "$PNAME A and PTR on both secondaries ${got} s after the lease" \
+                                         || bad "$PNAME A and PTR on both secondaries" "$got"
+    pool_stop
+    [ "$(pool_held "$P" "$PAPI" "$PIP")" = no ] && [ "$(pool_held "$S" "$SAPI" "$PIP")" = no ] \
+        && ok "its release clears the pool lease on both servers" || bad "its release clears the pool lease on both servers"
+    got=$(named absent "$PNAME" "$PIP") && ok "and removes its name and PTR from both secondaries (${got} s)" \
+                                        || bad "its release removes its name and PTR" "$got"
+    docker exec "$HOST" sh -c "ip -o -4 addr show dev $IFACE | grep -q ' $PIP/'; [ \$? -ne 0 ] && ! ip rule show | grep -q '^$PPREF:'" 2>/dev/null \
+        && ok "nothing of the pool client left on br1-host-01" || bad "nothing of the pool client left on br1-host-01"
+
+    echo "Failover with real clients (primary stopped)"
+    release
+    got=$(named absent) && ok "br1-host-01 $IFACE released first, so the standby's lease is a new one (${got} s)" \
+                        || bad "br1-host-01 $IFACE released first" "$got"
     docker stop "$P" >/dev/null; t0=$(date +%s); s=""
     while [ $(( $(date +%s) - t0 )) -lt "$WAIT_DOWN" ]; do
         s=$(state "$S" "$SAPI"); [ "$s" = partner-down ] && break; sleep 3
@@ -225,15 +318,24 @@ EOF_PY
     took=$(( $(date +%s) - t0 ))
     [ "$s" = partner-down ] && ok "standby went partner-down ${took} s after the primary stopped" \
                             || bad "standby went partner-down within ${WAIT_DOWN} s" "state $s"
+    set -- $(vlans "br1-host-01/$IFACE")
+    [ "${1:-x}" = "${2:-y}" ] && [ "${2:-0}" -gt 0 ] 2>/dev/null \
+        && ok "every other branch-host lease kept its address and name during the take-over ($1 of $2)" \
+        || bad "every other branch-host lease kept its address and name during the take-over" "$*"
     since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     got=$(lease); [ "$got" = "$RES $SDATA" ] && ok "lease $RES from the standby ($SDATA)" || bad "lease $RES from the standby" "$got"
     got=$(named present) && ok "$FQDN on both secondaries ${got} s after the standby's lease" \
                          || bad "$FQDN on both secondaries after the standby's lease" "$got"
     signed data-ddns-dc-srv-02 "$since" && ok "sent by the standby's D2 (key data-ddns-dc-srv-02, across the cores)" \
                                         || bad "sent by the standby's D2 (key data-ddns-dc-srv-02)" "no such update in $NSP's log"
-    release
-    got=$(named absent) && ok "its release removes the name from both secondaries (${got} s)" \
-                        || bad "its release removes the name from both secondaries" "$got"
+    L2=/run/netops-dhcp/eth1.10.lease
+    docker exec "$HOST2" sh -c "kill -USR1 \$(cat /run/netops-dhcp/eth1.10.pid)" >/dev/null 2>&1; t0=$(date +%s); srv=""
+    while [ $(( $(date +%s) - t0 )) -lt "$WAIT_RENEW" ]; do
+        srv=$(docker exec "$HOST2" cut -d' ' -f4 "$L2" 2>/dev/null); [ "$srv" = "$SDATA" ] && break; sleep 1
+    done
+    took=$(( $(date +%s) - t0 ))
+    [ "$srv" = "$SDATA" ] && ok "forced renew on br2-host-01 eth1.10 answered by the standby after ${took} s (unicast to the primary first)" \
+                          || bad "forced renew on br2-host-01 eth1.10 answered by the standby within ${WAIT_RENEW} s" "server '${srv:-no lease}'"
     docker start "$P" >/dev/null; t0=$(date +%s); a="" b=""
     while [ $(( $(date +%s) - t0 )) -lt "$WAIT_BACK" ]; do
         a=$(state "$P" "$PAPI"); b=$(state "$S" "$SAPI")
@@ -242,9 +344,15 @@ EOF_PY
     took=$(( $(date +%s) - t0 ))
     [ "$a" = hot-standby ] && [ "$b" = hot-standby ] && ok "both back in hot-standby ${took} s after the primary started" \
         || bad "both back in hot-standby within ${WAIT_BACK} s" "primary $a, standby $b"
-    [ "$(held "$P" "$PAPI")" = no ] && [ "$(held "$S" "$SAPI")" = no ] && ok "no lease left behind" || bad "no lease left behind"
+    sleep 2
+    a=$(reservations "$P" "$PAPI"); b=$(reservations "$S" "$SAPI")
+    [ "$a" = 32 ] && [ "$b" = 32 ] && ok "both hold all 32 branch-host reservations as leases" \
+                                   || bad "both hold all 32 branch-host reservations as leases" "primary $a, standby $b"
+    set -- $(vlans)
+    [ "${1:-x}" = "${2:-y}" ] && [ "${2:-0}" -gt 0 ] 2>/dev/null && ok "every branch-host VLAN green again ($1 of $2)" \
+                                                            || bad "every branch-host VLAN green again" "$*"
 else
-    bad "test interface on br1-host-01" "VLAN $VID sub-interface could not be created, or $RES is not reserved in $R"
+    bad "br1-host-01's client on $IFACE" "not running or holding no lease: run executor hosts --check, then orchestrator hosts br1-host-01"
 fi
 
 echo

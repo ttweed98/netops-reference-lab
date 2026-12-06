@@ -13,6 +13,7 @@
     { "n": 8, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
+    {"date": "2026-12-06", "phase": 5, "title": "Every branch network has a working client, and DHCP survives a server failure", "body": "Each of the four branch hosts now runs a DHCP client on all eight of its networks, 32 in all, started by the same approved workflow as the data-centre servers. Every client receives exactly the address Nautobot reserves for it, its traffic leaves by its own network, it reaches its gateway, and its name and reverse entry resolve on both name servers; anything else and the run takes back everything it added, which the first attempt did, correctly, after a BusyBox routing-table limit surfaced and was fixed. A failover test with all 32 clients holding leases: the standby took over 64 s after the primary stopped, no client lost its address or name meanwhile, a renewing client was answered by the standby in 3 s, a new client got its reserved address and name from the standby, and after the primary returned both servers held all 32 leases. A client with no reservation got an address from the pool and a generated name, both removed when it let go. Next: DHCP snooping and the routers' DNS client lines."},
     {
       "date": "2026-12-06",
       "phase": 5,
