@@ -15,6 +15,13 @@
     - DHCP relay (docs/02 5.8): on routers whose role is in dhcp.relay.roles, every SVI
       relays to both Kea servers of the HA pair (dhcp.relay.servers). Branch LAN VLANs
       only: the DC server VLANs hold the Kea and DNS servers, on fixed addresses.
+    - DHCP snooping with option 82 (DISA ARST-L2-000090, docs/02 5.8, proven live in
+      step g with tests/ceos/snooping_check.py): on the same routers, on exactly the
+      VLANs whose SVI relays. Snooping inserts option 82 with the host's port and VLAN
+      as circuit ID ("Ethernet3:10") and the router's MAC as remote ID, which Kea keeps
+      with each lease; the relay's own "information option" (circuit ID "Vlan10" only)
+      adds nothing once snooping inserts it, so it is not rendered. EOS writes the
+      block between the eAPI block and the platform lines (probe on br1, 2026-12-06).
     BFD timers are 300/300/3, the EOS default, so no interface BFD line is rendered
     (docs/03-bgp-design.md §5). Line order inside each interface follows EOS
     (tests/ceos/canonical_order.sh). Interfaces come in Nautobot's natural order,
@@ -91,4 +98,21 @@ interface {{ i.name }}
 {% endif %}
 !
 {% endfor %}
+{% endmacro %}
+
+{% macro dhcp_snooping() %}
+{% if _relays %}
+{% set ns = namespace(vids=[]) %}
+{% for i in interfaces %}
+{% if i.name.startswith("Vlan") %}
+{% set ns.vids = ns.vids + [i.name[4:] | int] %}
+{% endif %}
+{% endfor %}
+{% if ns.vids %}
+ip dhcp snooping
+ip dhcp snooping information option
+ip dhcp snooping vlan {{ ns.vids | sort | join(",") }}
+!
+{% endif %}
+{% endif %}
 {% endmacro %}

@@ -7,6 +7,8 @@
       presents the router's mgmt.crt and trusts only the lab root CA
       (docs/05-syslog-design.md; profile in mgmt.j2). RFC 5424 message format.
     - High-resolution timestamps, so events line up across devices in Phase 7.
+    - The hostname as an FQDN in every message once the DNS client is on (dns.enabled,
+      docs/02 5.7): it needs the device's domain, so it follows the same switch.
     "logging trap informational" is the EOS default, so no line is rendered for it.
     Values come from config context lab-services. -#}
 {% set _lg = config_context.logging %}
@@ -23,6 +25,9 @@ logging vrf {{ _vrf }} host {{ s }} {{ _t.port }} protocol {{ _t.protocol }} ssl
 logging format timestamp {{ _lg.timestamp }}
 {% endif %}
 logging format {{ _lg.format }}
+{% if config_context.dns.enabled %}
+logging format hostname fqdn
+{% endif %}
 logging vrf {{ _vrf }} source-interface {{ _mgmt_if }}
 !
 {% endmacro %}

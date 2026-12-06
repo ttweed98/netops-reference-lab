@@ -56,6 +56,7 @@ features:
     match:
       - "dns"
       - "ip name-server"
+      - "ip domain"
 
   - name: aaa
     template: aaa
@@ -103,12 +104,13 @@ features:
 
   - name: interfaces
     template: interfaces
-    description: VLANs, physical ports, Loopback0, Management0 and SVIs
+    description: VLANs, physical ports, Loopback0, Management0, SVIs and DHCP snooping
     ordered: true
     remediation: true
     match:
       - "interface"
       - "vlan"
+      - "ip dhcp snooping"
 
   - name: routing
     template: routing

@@ -94,6 +94,10 @@ def decode(hexstr: str) -> dict:
     while i + 2 <= len(raw):
         code, n = raw[i], raw[i + 1]
         val = raw[i + 2:i + 2 + n]
+        # Arista's snooping writes circuit and remote ID as type 0 + length + value (the
+        # "default format" in show ip dhcp snooping): strip that header to show the text
+        if len(val) >= 2 and val[0] == 0 and val[1] == len(val) - 2:
+            val = val[2:]
         text = val.decode("ascii", "replace")
         shown = text if val and all(32 <= b < 127 for b in val) else "0x" + val.hex()
         out[SUBOPT.get(code, f"sub-option {code}")] = shown
