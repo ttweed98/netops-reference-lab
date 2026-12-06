@@ -40,7 +40,7 @@ Last reviewed: 2026-12-03
 | Kea DHCPv4 | 3.0.3-r0 (Alpine v3.24 `kea-dhcp4`, `kea-hook-ha`, `kea-hook-lease-cmds`) | 5 | Chosen | ISC's first long-term support line; the image is built in step (d) (docs/02 §5.11). 3.0.4 exists (maintenance, no security fix, not in Alpine v3.24). No `kea-ctrl-agent`: deprecated in 3.0, removed in 3.2 |
 | Kea DHCP-DDNS (D2) | 3.0.3-r0 (Alpine v3.24 `kea-dhcp-ddns`), same image `netops-kea:3.0.3` | 5 | Chosen | Step (e) (docs/02 §5.12): one D2 per Kea server, TSIG key from a `secret-file` in tmpfs (Kea 3.1 refuses an inline secret) |
 | FreeRADIUS | 3.2.11, built from tag `release_3_2_11` (commit `6f62142bc4bada1fcfe189d8a54855594f4ad68f`) on alpine:3.24.4, image `netops-radius:3.2.11` | 5 | Chosen | Step (h) (docs/02 §5.16, R1): RADIUS/TLS (RFC 6614) and EAP-TLS. Alpine v3.24 ships only 3.0.27, from the branch FreeRADIUS is ending (3.0.28 "likely the last"). The build refuses a tag that no longer points at the commit. Config checked and every EAP-TLS and RADIUS/TLS case run against this build on 2026-12-06 before the image existed |
-| wpa_supplicant | 2.11-r4 (Alpine v3.24) | 5 | Chosen | The branch hosts' 802.1X supplicant (wired driver), and `eapol_test` (same package) in the RADIUS image for `check_radius.py` |
+| wpa_supplicant | 2.11-r4 (Alpine v3.24) | 5 | Chosen | The branch hosts' 802.1X supplicant (wired driver) in image `netops-supplicant:2.11` (`services/supplicant/`), and `eapol_test` (same package) in the RADIUS image for `check_radius.py` |
 | gnmic | - | 7 | Target | |
 | Prometheus | - | 7 | Target | |
 | Grafana | - | 7 | Target | |

@@ -25,6 +25,13 @@
         on both data-plane secondaries. Every DC server and branch host if none named.
         Changes go only through `orchestrator hosts` (approval and run record).
 
+    uv run python -m executor supplicants --check [host ...]
+        Read-only (design doc §5.16, h4): each branch host's 802.1X sidecar runs, holds a
+        key, and has a certificate that names <host>.netops.internal, is signed by the
+        802.1X CA (pki_8021x), has more than 10 days left and matches the key; and
+        wpa_supplicant runs on eth1. The 802.1X state is shown, not required (h6).
+        Certificates go only through `orchestrator supplicants`.
+
     uv run python -m executor dns render [view]
         Read Nautobot's DNS Models intent for one view (default mgmt) and write the
         BIND containers' first-start files to services/dns/rendered/<view>/ (design
@@ -52,7 +59,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import dns, eapi, hosts, inventory, kea, radius, vault
+from executor import dns, eapi, hosts, inventory, kea, radius, supplicants, vault
 from executor.accounts import read_accounts
 from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
@@ -98,7 +105,7 @@ def report(command: str, results) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns", "kea", "radius"):
+    if not argv or argv[0] not in ("precheck", "certificate", "diff", "hosts", "dns", "kea", "radius", "supplicants"):
         print(__doc__)
         return 2
     command, args = argv[0], argv[1:]
@@ -144,6 +151,18 @@ def main(argv: list[str]) -> int:
             print(f"red    intent: {err}")
             return 1
         return report("hosts-check", {h.name: _Done(hosts.check(h)) for h in intents})
+    if command == "supplicants":
+        if "--check" not in args:
+            print("supplicants: only --check here; certificates go through `python -m orchestrator supplicants`")
+            return 2
+        names = [a for a in args if a != "--check"]
+        try:
+            intents = supplicants.intents(names or None)
+            ca = vault.ca_pem("pki_8021x")
+        except Exception as err:    # IntentError, Nautobot or Vault unreachable
+            print(f"red    intent: {err}")
+            return 1
+        return report("supplicants-check", {s.name: _Done(supplicants.check(s, ca)) for s in intents})
     if command == "precheck":
         nr = inventory.nornir_for(inventory.routers(args or None))
         return report(command, nr.run(task=precheck, accounts=read_accounts()))

@@ -5,6 +5,7 @@
     uv run python -m orchestrator renew --scheduled
     uv run python -m orchestrator topology
     uv run python -m orchestrator hosts [node ...]
+    uv run python -m orchestrator supplicants [host ...]
     uv run python -m orchestrator dns [view]
     uv run python -m orchestrator rekey <asn>
 
@@ -25,6 +26,9 @@
     hosts        give Linux nodes their data-plane addresses from Nautobot: DC servers a static
                  address and route (§5.9), branch hosts a DHCP client per VLAN (§5.13); every
                  DC server and branch host if none named; typed run-ID approval; undone if red
+    supplicants  give each branch host's 802.1X sidecar a certificate from Vault's 802.1X CA
+                 (§5.16 h4): CSR from the host's key in the sidecar, name checked, signed,
+                 installed; every branch host if none named; typed run-ID approval; undone if red
     dns          publish Nautobot's A, PTR and NS records for one DNS view (default mgmt) to its
                  hidden primary as signed RFC 2136 updates (§5.10); verified on both secondaries;
                  typed run-ID approval; inverse update if verify is red
@@ -37,7 +41,7 @@ Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backup
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
 "renewed" or "no change"; for renew --scheduled, everything green; for topology,
-"applied" or "applied (push required)", or nothing to add; for hosts, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change".
+"applied" or "applied (push required)", or nothing to add; for hosts and supplicants, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change".
 """
 
 import sys
@@ -74,6 +78,10 @@ def main(argv: list[str]) -> int:
     if args[:1] == ["hosts"]:
         from orchestrator.hosts import run_hosts
         rec = run_hosts(args[1:], Store)
+        return 0 if rec.data["outcome"] in ("applied", "no change") else 1
+    if args[:1] == ["supplicants"]:
+        from orchestrator.supplicants import run_supplicants
+        rec = run_supplicants(args[1:], Store)
         return 0 if rec.data["outcome"] in ("applied", "no change") else 1
     if args[:1] == ["rekey"]:
         if len(args) != 2 or not args[1].isdigit():

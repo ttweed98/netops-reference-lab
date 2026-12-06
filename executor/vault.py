@@ -63,3 +63,15 @@ def sign_host_csr(csr_pem: str, common_name: str, ttl: str | None = None) -> tup
             name="host-8021x", csr=csr_pem, common_name=common_name,
             extra_params=extra, mount_point="pki_8021x")["data"]
     return data["certificate"], data["issuing_ca"]
+
+
+def ca_pem(mount: str) -> str:
+    """A PKI mount's CA certificate (PEM) from Vault's public endpoint, over TLS checked against
+    the lab root. No token: a CA certificate is public (e.g. pki_8021x, the 802.1X CA)."""
+    import requests
+    env = _client_env()
+    r = requests.get(f"{env['VAULT_ADDR']}/v1/{mount}/ca/pem", verify=str(ROOT / env["VAULT_CACERT"]), timeout=10)
+    r.raise_for_status()
+    if "BEGIN CERTIFICATE" not in r.text:
+        raise ValueError(f"{mount}: Vault returned no CA certificate")
+    return r.text

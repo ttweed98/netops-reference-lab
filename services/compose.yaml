@@ -54,6 +54,12 @@ x-radius: &radius
     RADIUS_ROLE_ID: ${RADIUS_ROLE_ID}
     RADIUS_SECRET_ID: ${RADIUS_SECRET_ID}
 
+x-supplicant: &supplicant
+  build: ./supplicant
+  image: netops-supplicant:2.11
+  cap_add:
+    - NET_ADMIN        # the wired driver joins the 802.1X PAE multicast group on eth1
+
 x-dns: &dns
   build: ./dns
   image: netops-bind:9.20.30
@@ -336,6 +342,45 @@ services:
       mgmt:
         ipv4_address: 10.255.100.82
 
+  # 802.1X supplicants (docs/02 §5.16, step h4): one per branch host, in its network namespace,
+  # so EAPOL leaves from the host's own eth1. Certificates come from `orchestrator supplicants`.
+  # After a containerlab redeploy: --force-recreate these with the DNS and Kea containers.
+  supplicant-br1-host-01:
+    <<: *supplicant
+    network_mode: container:clab-netops-ref-br1-host-01
+    environment:
+      HOST_NAME: br1-host-01
+    volumes:
+      - ./vault/tls/ca.pem:/etc/supplicant/lab-root.pem:ro
+      - supplicant-br1-host-01-tls:/var/lib/supplicant
+
+  supplicant-br2-host-01:
+    <<: *supplicant
+    network_mode: container:clab-netops-ref-br2-host-01
+    environment:
+      HOST_NAME: br2-host-01
+    volumes:
+      - ./vault/tls/ca.pem:/etc/supplicant/lab-root.pem:ro
+      - supplicant-br2-host-01-tls:/var/lib/supplicant
+
+  supplicant-br3-host-01:
+    <<: *supplicant
+    network_mode: container:clab-netops-ref-br3-host-01
+    environment:
+      HOST_NAME: br3-host-01
+    volumes:
+      - ./vault/tls/ca.pem:/etc/supplicant/lab-root.pem:ro
+      - supplicant-br3-host-01-tls:/var/lib/supplicant
+
+  supplicant-br4-host-01:
+    <<: *supplicant
+    network_mode: container:clab-netops-ref-br4-host-01
+    environment:
+      HOST_NAME: br4-host-01
+    volumes:
+      - ./vault/tls/ca.pem:/etc/supplicant/lab-root.pem:ro
+      - supplicant-br4-host-01-tls:/var/lib/supplicant
+
 volumes:
   dns-dc-ns-01-data:
   dns-dc-srv-01-data:
@@ -349,6 +394,10 @@ volumes:
   ns-mgmt-02-data:
   radius-01-tls:
   radius-02-tls:
+  supplicant-br1-host-01-tls:
+  supplicant-br2-host-01-tls:
+  supplicant-br3-host-01-tls:
+  supplicant-br4-host-01-tls:
   syslog-01-tls:
   syslog-01-logs:
   syslog-02-tls:
