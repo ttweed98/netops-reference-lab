@@ -138,6 +138,10 @@ def main():
             "DHCP relay without roles": lambda d: d["dhcp"]["relay"].pop("roles"),
             "a DHCP lease of 60 seconds": lambda d: d["dhcp"].update(lease_seconds=60),
             "no DHCP lease time": lambda d: d["dhcp"].pop("lease_seconds"),
+            "a DDNS TTL of 300 seconds (NIST minimum 1800)": lambda d: d["dhcp"]["ddns"].update(ttl_seconds=300),
+            "no DDNS block": lambda d: d["dhcp"].pop("ddns"),
+            "a pool subdomain of two labels": lambda d: d["dhcp"]["ddns"].update(pool_subdomain="dyn.x"),
+            "a generated prefix with a capital": lambda d: d["dhcp"]["ddns"].update(generated_prefix="DHCP"),
         },
         ("lab-bgp.yml", "lab-bgp"): {
             "a missing endpoint role": lambda d: roles(d).pop("bgp-core-downlink"),

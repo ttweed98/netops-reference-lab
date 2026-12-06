@@ -164,8 +164,19 @@ data_schema:
     dhcp:
       type: object
       additionalProperties: false
-      required: [relay, lease_seconds]
+      required: [relay, lease_seconds, ddns]
       properties:
+        ddns:
+          # Kea DDNS (docs/02 5.12). The TTL keeps NIST SP 800-81r3 3.7.1's range; the two
+          # name parts are single DNS labels (RFC 1035 2.3.1), so a pool name can't escape
+          # its subdomain
+          type: object
+          additionalProperties: false
+          required: [ttl_seconds, pool_subdomain, generated_prefix]
+          properties:
+            ttl_seconds: {type: integer, minimum: 1800, maximum: 86400}
+            pool_subdomain: {type: string, pattern: "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"}
+            generated_prefix: {type: string, pattern: "^[a-z]([a-z0-9-]{0,40}[a-z0-9])?$"}
         lease_seconds:
           # Kea valid-lifetime (docs/02 5.11): from 10 minutes to a day
           type: integer

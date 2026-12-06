@@ -80,6 +80,10 @@ dhcp:                      # docs/02 5.4, 5.8: Kea HA pair (hot standby), reache
     roles: [branch-router]               # routers whose LAN SVIs relay DHCP
     servers: [10.0.30.10, 10.0.31.11]    # dc-srv-01 (VLAN 30, HA primary), dc-srv-02 (VLAN 31, standby)
   lease_seconds: 3600                    # docs/02 5.11: one hour; renew at 50 %, rebind at 87.5 % (Kea)
+  ddns:                                  # docs/02 5.12: Kea D2 names every DHCP client in the data view
+    ttl_seconds: 1800                    # NIST SP 800-81r3 3.7.1: 1800-86400 (Kea's default, a third of the lease, is 1200)
+    pool_subdomain: dyn                  # a pool client's name: <generated_prefix>-<a>-<b>-<c>-<d>.dyn.<forward zone>
+    generated_prefix: dhcp               # a reserved client's name comes from Nautobot: <interface>.<device>.<forward zone>
 
 layer2:                    # standard B; DISA ARST-L2-000050 (root guard), BPDU guard on host ports
   edge_peer_roles: [host, server]   # a switch port cabled to a device with one of these roles is a host edge port
