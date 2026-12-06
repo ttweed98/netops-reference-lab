@@ -34,8 +34,10 @@
 #   the primary comes back, both return to hot-standby, both hold all 32 reservations, and
 #   every branch-host VLAN is green again. The take-over, renew and return times are printed
 #   (the failover timers are set from them, docs/02 §4.7).
-# Leaves every host client bound, no pool lease, no probe record and no stopped container
-# behind. Unknown is never green: a probe that can't run is PROBE-FAILED, which no check accepts.
+# Leaves every host client bound (the two it used on the primary again), no pool lease, no
+# probe record and no stopped container behind. A client's renewals and release go by
+# unicast to the server that gave its lease, and in hot-standby the standby answers nothing
+# (found 2026-12-06), so the check starts and ends with its clients on the primary. Unknown is never green: a probe that can't run is PROBE-FAILED, which no check accepts.
 # Note: it stops and restarts kea-dc-srv-01 (DHCP is served by the standby meanwhile).
 # Probe updates are signed inside the hidden primary's container with keys it already holds
 # in tmpfs; no key leaves it or is printed.
@@ -99,6 +101,21 @@ release() {
     i=0
     while [ "$i" -lt 10 ] && docker exec "$HOST" test -e "$LEASE" 2>/dev/null; do sleep 1; i=$((i + 1)); done
     sleep 1
+}
+# onprimary <container>: the host's eth1.10 client holds its lease from the primary afterwards.
+# A client unicasts its renewals and its release to the server that gave the lease; after
+# a take-over that is the standby, which in hot-standby answers nothing (found 2026-12-06),
+# so the release may be ignored; the fresh request is a broadcast through the relay, which
+# the primary answers. Prints "yes" or the server it holds the lease from.
+onprimary() {
+    f=/run/netops-dhcp/eth1.10.lease p=/run/netops-dhcp/eth1.10.pid
+    if [ "$(docker exec "$1" cut -d' ' -f4 "$f" 2>/dev/null)" != "$PDATA" ]; then
+        docker exec "$1" sh -c "kill -USR2 \$(cat $p)" >/dev/null 2>&1; sleep 3
+        docker exec "$1" sh -c "kill -USR1 \$(cat $p)" >/dev/null 2>&1; i=0
+        while [ "$i" -lt "$WAIT_LEASE" ] && [ "$(docker exec "$1" cut -d' ' -f4 "$f" 2>/dev/null)" != "$PDATA" ]; do sleep 1; i=$((i + 1)); done
+    fi
+    got=$(docker exec "$1" cut -d' ' -f4 "$f" 2>/dev/null)
+    [ "$got" = "$PDATA" ] && echo yes || echo "${got:-no lease}"
 }
 # bound: the host's client holds a lease (its record exists)
 bound() { docker exec "$HOST" test -s "$LEASE" 2>/dev/null; }
@@ -235,6 +252,8 @@ echo "Lease through br1's relay (br1-host-01's own client on $IFACE)"
 if grep -q "\"ip-address\": \"$RES\"" "$R/kea-dhcp4-dc-srv-01.json" \
    && [ "$(docker exec "$HOST" sh -c "cat /proc/\$(cat $PIDF)/comm" 2>/dev/null)" = udhcpc ] && bound; then
     ok "br1-host-01's client runs on $IFACE and holds a lease; reservation $RES in the rendered config"
+    got=$(onprimary "$HOST"); [ "$got" = yes ] && ok "its lease is from the primary, so its release reaches a server that answers" \
+                                               || bad "br1-host-01 $IFACE holds its lease from the primary" "from $got"
     release
     [ "$(held "$P" "$PAPI")" = no ] && [ "$(held "$S" "$SAPI")" = no ] && ok "its release clears the lease on both servers" \
                                                                      || bad "its release clears the lease on both servers"
@@ -311,6 +330,11 @@ EOF_PY
     release
     got=$(named absent) && ok "br1-host-01 $IFACE released first, so the standby's lease is a new one (${got} s)" \
                         || bad "br1-host-01 $IFACE released first" "$got"
+    # br2-host-01 eth1.10 must hold its lease from the primary, or the forced renew below
+    # would go to a live standby and prove nothing (an earlier run leaves it there)
+    L2=/run/netops-dhcp/eth1.10.lease
+    got=$(onprimary "$HOST2"); [ "$got" = yes ] && ok "br2-host-01 eth1.10 holds its lease from the primary before the take-over" \
+                                                || bad "br2-host-01 eth1.10 holds its lease from the primary before the take-over" "from $got"
     docker stop "$P" >/dev/null; t0=$(date +%s); s=""
     while [ $(( $(date +%s) - t0 )) -lt "$WAIT_DOWN" ]; do
         s=$(state "$S" "$SAPI"); [ "$s" = partner-down ] && break; sleep 3
@@ -328,13 +352,18 @@ EOF_PY
                          || bad "$FQDN on both secondaries after the standby's lease" "$got"
     signed data-ddns-dc-srv-02 "$since" && ok "sent by the standby's D2 (key data-ddns-dc-srv-02, across the cores)" \
                                         || bad "sent by the standby's D2 (key data-ddns-dc-srv-02)" "no such update in $NSP's log"
-    L2=/run/netops-dhcp/eth1.10.lease
-    docker exec "$HOST2" sh -c "kill -USR1 \$(cat /run/netops-dhcp/eth1.10.pid)" >/dev/null 2>&1; t0=$(date +%s); srv=""
+    # a new lease record only: the record's own time (field 6, written by the host, which
+    # shares this clock) must be from after the signal, so an old lease from the standby
+    # (left by an earlier run) never counts
+    t0=$(date +%s); srv="" at=0
+    docker exec "$HOST2" sh -c "kill -USR1 \$(cat /run/netops-dhcp/eth1.10.pid)" >/dev/null 2>&1
     while [ $(( $(date +%s) - t0 )) -lt "$WAIT_RENEW" ]; do
-        srv=$(docker exec "$HOST2" cut -d' ' -f4 "$L2" 2>/dev/null); [ "$srv" = "$SDATA" ] && break; sleep 1
+        set -- $(docker exec "$HOST2" cat "$L2" 2>/dev/null) x x x x x 0
+        srv=$4 at=$6
+        [ "$srv" = "$SDATA" ] && [ "$at" -ge "$t0" ] 2>/dev/null && break; sleep 1
     done
     took=$(( $(date +%s) - t0 ))
-    [ "$srv" = "$SDATA" ] && ok "forced renew on br2-host-01 eth1.10 answered by the standby after ${took} s (unicast to the primary first)" \
+    [ "$srv" = "$SDATA" ] && [ "$at" -ge "$t0" ] 2>/dev/null && ok "forced renew on br2-host-01 eth1.10 answered by the standby after ${took} s (unicast to the primary first)" \
                           || bad "forced renew on br2-host-01 eth1.10 answered by the standby within ${WAIT_RENEW} s" "server '${srv:-no lease}'"
     docker start "$P" >/dev/null; t0=$(date +%s); a="" b=""
     while [ $(( $(date +%s) - t0 )) -lt "$WAIT_BACK" ]; do
@@ -344,6 +373,9 @@ EOF_PY
     took=$(( $(date +%s) - t0 ))
     [ "$a" = hot-standby ] && [ "$b" = hot-standby ] && ok "both back in hot-standby ${took} s after the primary started" \
         || bad "both back in hot-standby within ${WAIT_BACK} s" "primary $a, standby $b"
+    a=$(onprimary "$HOST"); b=$(onprimary "$HOST2")
+    [ "$a" = yes ] && [ "$b" = yes ] && ok "br1-host-01 and br2-host-01 eth1.10 back on the primary (their renewals reach a server that answers)" \
+                                     || bad "br1-host-01 and br2-host-01 eth1.10 back on the primary" "br1 from $a, br2 from $b"
     sleep 2
     a=$(reservations "$P" "$PAPI"); b=$(reservations "$S" "$SAPI")
     [ "$a" = 32 ] && [ "$b" = 32 ] && ok "both hold all 32 branch-host reservations as leases" \
