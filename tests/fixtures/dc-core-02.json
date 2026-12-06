@@ -315,7 +315,7 @@
       ]
     },
     "dot1x": {
-      "enabled": false,
+      "enabled": true,
       "group": "LAB-RADIUS",
       "port_peer_roles": [
         "host"

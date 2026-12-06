@@ -86,7 +86,7 @@ dhcp:                      # docs/02 5.4, 5.8: Kea HA pair (hot standby), reache
     generated_prefix: dhcp               # a reserved client's name comes from Nautobot: <interface>.<device>.<forward zone>
 
 dot1x:                     # docs/02 5.16 (R1-R11, proven live on br3 in h5); DISA ARST-L2-000020 (CAT I)
-  enabled: false           # two-step rule: the lines first, the flag in its own commit (h6)
+  enabled: true            # on since step h6 (two-step rule: lines in 9eeeb0a, the flag in its own commit)
   roles: [branch-router]   # routers that authenticate their endpoint ports
   # A port cabled to one of these roles is an endpoint port. DC server ports are data-centre ports,
   # outside the rule's scope (docs/04), so a RADIUS outage can't reach Kea or DNS.
