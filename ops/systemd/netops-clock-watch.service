@@ -1,0 +1,21 @@
+# Clock watch (DV-10, docs/04): runs ops/clock-watch.sh once; started by netops-clock-watch.timer.
+# Measures only; never sets a clock.
+# Install (from the repo's top folder):
+#   sudo cp ops/systemd/netops-clock-watch.service ops/systemd/netops-clock-watch.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now netops-clock-watch.timer
+# Read the result: journalctl -u netops-clock-watch -n 20 --no-pager
+# A change from green to red or grey also leaves clock-watch-<time>-<STATUS>.txt in Downloads.
+
+[Unit]
+Description=NetOps lab: host clock against pool.ntp.org (DV-10)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+ExecStart=/bin/sh ops/clock-watch.sh
+# One chronyd query of up to 15 s, a 30 s wait and a second query when the first gets no answer.
+TimeoutStartSec=3min

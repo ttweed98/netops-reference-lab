@@ -127,9 +127,18 @@ On **WSL2**, the clock comes from Windows, and two Windows defaults let it drift
 Set-Service w32time -StartupType Automatic    # the service is trigger-started and can stop
 Start-Service w32time
 Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Config' -Name MaxAllowedPhaseOffset -Value 0
+Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpClient' -Name SpecialPollInterval -Value 900 -Type DWord
 w32tm /config /update                         # below 1 s Windows only slews, too slowly to catch up
 w32tm /resync /force
 ```
+
+The third line matters as much as the first two. A stand-alone Windows PC syncs on a
+fixed interval (`time.windows.com,0x9`), and this one's was 32768 s (9.1 hours): the NUC
+drifted about 0.75 s between syncs (2026-12-06). 900 s is every 15 minutes.
+
+To see drift as it happens rather than at the next push, the lab measures the clock every
+15 minutes from a systemd timer (`ops/systemd/netops-clock-watch.*`, `ops/clock-watch.sh`):
+one journal line per run, and a file in Downloads when it turns red.
 
 WSL2 follows the Windows clock, but not at once: allow a minute or two, then run
 the check again. Avoid stepping the WSL clock by hand with `sudo date -s "@$(…)"`:
