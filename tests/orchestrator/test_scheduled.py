@@ -3,7 +3,9 @@
 What must hold: nothing runs without a valid, committed standing approval; nothing asks
 for input; a renewal with the standing approval records it as the approver; --early is
 never covered; a sealed Vault stops everything; a receiver is restarted only when due,
-only while the other one is healthy, and never both; anything not green leaves a file.
+only while the other one is healthy, and never both; a Kea server only when due, standby
+first, only while both are hot-standby, and done only when both are hot-standby again with
+a new certificate; anything not green leaves a file.
 """
 
 import datetime
@@ -123,17 +125,23 @@ def enddate(days: float) -> str:
 class Docker:
     """docker exec/inspect/restart, simulated per container."""
 
-    def __init__(self, sealed=False, days=None, health=None, restart_fails=False, new_days=30):
+    def __init__(self, sealed=False, days=None, health=None, restart_fails=False, new_days=30, ha=None,
+                 ha_after_restart="hot-standby true"):
         self.sealed, self.calls = sealed, []
-        self.days = days or {"netops-services-syslog-01-1": 29, "netops-services-syslog-02-1": 28}
+        self.days = {"netops-services-syslog-01-1": 29, "netops-services-syslog-02-1": 28,
+                     KEA1: 29, KEA2: 29, **(days or {})}
         self.health = health or {}
         self.restart_fails, self.new_days = restart_fails, new_days
+        self.ha = {KEA1: "hot-standby true", KEA2: "hot-standby true", **(ha or {})}
+        self.ha_after_restart = ha_after_restart
 
     def __call__(self, *args, timeout=60):
         self.calls.append(args)
         out = lambda o, rc=0: subprocess.CompletedProcess(args, rc, o, "")  # noqa: E731
         if args[:2] == ("exec", scheduled.VAULT):
             return out(json.dumps({"sealed": self.sealed}), 2 if self.sealed else 0)
+        if args[0] == "exec" and args[2] == "sh":       # a Kea server's status-get
+            return out(self.ha[args[1]] + "\n")
         if args[0] == "exec":
             return out(enddate(self.days[args[1]]))
         if args[0] == "inspect":
@@ -142,6 +150,8 @@ class Docker:
             if self.restart_fails:
                 return subprocess.CompletedProcess(args, 1, "", "boom")
             self.days[args[1]] = self.new_days
+            if args[1] in self.ha:
+                self.ha[args[1]] = self.ha_after_restart
             return out(args[1])
         raise AssertionError(args)
 
@@ -151,6 +161,11 @@ class Docker:
 
 class RStore(Store):
     pass
+
+
+KEA1, KEA2 = "netops-services-kea-dc-srv-01-1", "netops-services-kea-dc-srv-02-1"
+PAIR = [{"name": "dc-srv-02", "role": "standby", "mgmt": "10.255.0.11", "container": KEA2},
+        {"name": "dc-srv-01", "role": "primary", "mgmt": "10.255.0.10", "container": KEA1}]
 
 
 def sched(tmp_path, routers=None, renew_out=None, docker=None, approval=None, clock=(GREEN, "PASS"), store=None):
@@ -168,7 +183,7 @@ def sched(tmp_path, routers=None, renew_out=None, docker=None, approval=None, cl
     overall, lines = scheduled.run_scheduled(
         lambda: routers if routers is not None else [R("br1-rtr-01"), R("dc-core-02")],
         renew_fn, store or RStore(), approval_fn=approval_fn, run=docker, clock=lambda: clock,
-        write=lambda *_: None, downloads=tmp_path, sleep=lambda s: None)
+        write=lambda *_: None, downloads=tmp_path, sleep=lambda s: None, kea_fn=lambda: PAIR)
     return overall, lines, seen, docker
 
 
@@ -241,6 +256,43 @@ def test_receiver_healthy_without_a_new_certificate_is_red(tmp_path):
     assert overall == RED and "still has" in dict((i, d) for i, _, d in lines)["syslog-01"]
 
 
+def test_kea_servers_are_read_standby_first(tmp_path):
+    f = tmp_path / "servers.txt"
+    f.write_text("primary dc-srv-01 10.0.30.10 10.255.0.10\nstandby dc-srv-02 10.0.31.11 10.255.0.11\n")
+    assert [k["name"] for k in scheduled.kea_servers(f)] == ["dc-srv-02", "dc-srv-01"]
+    assert scheduled.kea_servers(f)[1]["container"] == KEA1
+
+
+def test_due_kea_pair_is_renewed_standby_first_and_recorded(tmp_path):
+    store = RStore()
+    docker = Docker(days={KEA1: 9, KEA2: 9})
+    overall, lines, _, docker = sched(tmp_path, docker=docker, store=store)
+    assert overall == GREEN, lines
+    assert docker.restarts() == [KEA2, KEA1]
+    assert [r["mode"] for r in store.saved] == ["renew-kea", "renew-kea"]
+    assert store.saved[0]["approval"]["standing_approval"]["id"] == "SA-001"
+
+
+def test_kea_not_restarted_while_ha_is_not_settled(tmp_path):
+    docker = Docker(days={KEA1: 9, KEA2: 9}, ha={KEA1: "partner-down false"})
+    overall, lines, _, docker = sched(tmp_path, docker=docker)
+    assert overall == RED and docker.restarts() == []
+    assert ("kea dc-srv-01", GREY) in [(i, s) for i, s, _ in lines]   # the primary is not even tried
+
+
+def test_kea_that_does_not_return_to_hot_standby_is_red_and_the_primary_is_left_alone(tmp_path):
+    docker = Docker(days={KEA1: 9, KEA2: 9}, ha_after_restart="waiting false")
+    overall, lines, _, docker = sched(tmp_path, docker=docker)
+    assert overall == RED and docker.restarts() == [KEA2]
+    assert "HA not back" in dict((i, d) for i, _, d in lines)["kea dc-srv-02"]
+
+
+def test_kea_not_due_is_not_touched(tmp_path):
+    overall, lines, _, docker = sched(tmp_path)
+    assert overall == GREEN and docker.restarts() == []
+    assert "no change" in dict((i, d) for i, _, d in lines)["kea dc-srv-02"]
+
+
 def test_never_asked_raises():
     with pytest.raises(RuntimeError):
         scheduled.never_asked("Type the run ID")
@@ -252,3 +304,16 @@ def test_repo_has_the_systemd_units():
     timer = (units / "netops-cert-renewal.timer").read_text()
     assert "renew --scheduled" in service and "Type=oneshot" in service
     assert "Persistent=true" in timer and "OnCalendar=" in timer
+
+
+def test_a_proof_run_can_treat_a_kea_certificate_as_due_but_needs_a_newer_one():
+    """A person's proof run (due_at above the days left) restarts and must see a newer
+    certificate; the scheduled run never passes due_at."""
+    store = RStore()
+    docker = Docker()                                   # Kea certificates at 29 days, new ones at 30
+    status, detail = scheduled.renew_kea(PAIR[0], PAIR[1], store, docker, sleep=lambda s: None, due_at=40)
+    assert status == GREEN and docker.restarts() == [KEA2] and "29.0 -> 30.0" in detail
+    assert store.saved[0]["proof"] is True and store.saved[0]["scheduled"] is False and store.saved[0]["approval"] is None
+    docker = Docker(new_days=29)
+    status, detail = scheduled.renew_kea(PAIR[0], PAIR[1], RStore(), docker, sleep=lambda s: None, due_at=40)
+    assert status == RED and "not a new one" in detail

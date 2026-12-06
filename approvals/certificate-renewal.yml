@@ -15,11 +15,22 @@
 #   - eAPI is gone about 2 s; both SSL profiles stay valid; syslog keeps flowing
 #   - a proven back-out: the previous certificate goes back over eAPI or the container Cli
 #   - a run that cannot prove a certificate in service ends red, never "renewed"
+#
+# Amended 2026-12-06 (Tony's decision, option A): the Kea DHCP servers (docs/02 §5.11).
+# Why their renewal qualifies:
+#   - no configuration change: each server gets a new 30-day certificate from the Kea CA
+#     at every start, keeping its key on its volume; a restart is the whole change
+#   - proven: check_kea.sh stops and starts the primary on every run (docs/02 §5.11,
+#     §5.12): the standby takes over, the primary comes back and both return to
+#     hot-standby in about 24 s, leases and names intact
+#   - the standby first, and never while HA is not settled, so one server always serves;
+#     while the primary restarts new clients wait about 25 s, leased clients are unaffected
 
 id: SA-001
 title: Scheduled renewal of lab certificates, same key, when due
 approved_by: Boyd Tweed
 approved_on: 2026-12-05
+amended_on: 2026-12-06         # Kea servers added (option A); same review date
 review_by: 2027-12-05          # one year, the same as the yearly key change in §4.13
 reference: docs/02-phase4-5-design.md §4.13
 
@@ -34,6 +45,12 @@ covers:
     when: due                    # 10 or fewer days left
     one_at_a_time: true          # the second only once the first is healthy with its new certificate
     vault: unsealed              # a receiver started while Vault is sealed exits; never restart then
+  kea_servers:
+    action: restart              # each gets a new certificate from the Kea CA at start (docs/02 §5.11)
+    when: due                    # 10 or fewer days left (the healthcheck turns red at fewer than 7)
+    order: standby-first         # the primary only once the standby is back with its new certificate
+    ha: hot-standby              # both servers hot-standby and in touch, before and after each restart
+    vault: unsealed              # a server started while Vault is sealed exits; never restart then
 
 not_covered:
   - a new router key

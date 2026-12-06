@@ -12,6 +12,11 @@ else is approved. In order:
      (orchestrator/renewal.py) with the standing approval; it renews only when due
   5  the two syslog receivers, one at a time: restarted only when due, and the second
      only once the first is healthy with its new certificate
+  6  the two Kea DHCP servers (docs/02 §5.11, amended SA-001), standby first: each gets a
+     new certificate from the Kea CA at every start, so renewal is a restart, made only
+     when due and only while both servers report hot-standby; done when the server is
+     healthy, both are hot-standby again and the certificate is new. While the primary
+     restarts (about 25 s) new clients wait; clients holding a lease keep it
 
 Every router renewal and every receiver restart gets a run record; a router that was
 not due ("no change") gets only a line in the summary, so the backups repo holds
@@ -37,6 +42,9 @@ DOWNLOADS = Path("/mnt/c/Users/tonyt/Downloads")
 VAULT = "netops-vault-vault-1"
 RECEIVER_CERT = "/run/syslog-tls/server-chain.pem"   # the leaf comes first; the healthcheck reads the same file
 HEALTHY_WAIT_S = 180                                  # healthcheck every 30 s; a start asks Vault for a certificate
+KEA_CERT = "/run/kea/tls/kea.crt"                      # written at every start by services/kea/entrypoint.sh
+KEA_SERVERS = ROOT / "services" / "kea" / "rendered" / "servers.txt"
+HA_WAIT_S = 180                                       # both back in hot-standby: 23-24 s measured (docs/02 §5.11)
 ROUTER_OK = ("renewed", "no change")
 
 
@@ -59,8 +67,8 @@ def vault_unsealed(run=docker) -> tuple[bool | None, str]:
     return (not sealed), ("unsealed" if not sealed else "SEALED: unseal with 2 keys, then rerun")
 
 
-def receiver_days_left(container: str, run=docker, now: float | None = None) -> float | None:
-    r = run("exec", container, "openssl", "x509", "-enddate", "-noout", "-in", RECEIVER_CERT)
+def receiver_days_left(container: str, run=docker, now: float | None = None, cert: str = RECEIVER_CERT) -> float | None:
+    r = run("exec", container, "openssl", "x509", "-enddate", "-noout", "-in", cert)
     if r.returncode or "notAfter=" not in r.stdout:
         return None
     end = datetime.datetime.strptime(r.stdout.strip().split("=", 1)[1], "%b %d %H:%M:%S %Y %Z")
@@ -133,6 +141,93 @@ def renew_receiver(name: str, container: str, other: str, store, run=docker, sle
     return status, f"{rec.data['outcome']}: {rec.data['reason']} (record {saved.get('file')})"
 
 
+# --- Kea servers ----------------------------------------------------------------------
+
+def kea_servers(path: Path = KEA_SERVERS) -> list[dict]:
+    """The HA pair from the rendered intent, in renewal order: standby first."""
+    out = []
+    for line in path.read_text().splitlines():
+        role, name, _data, mgmt = line.split()
+        out.append({"name": name, "role": role, "mgmt": mgmt, "container": f"netops-services-kea-{name}-1"})
+    if sorted(k["role"] for k in out) != ["primary", "standby"]:
+        raise ValueError(f"{path}: not one primary and one standby")
+    return sorted(out, key=lambda k: k["role"] != "standby")
+
+
+def kea_state(server: dict, run=docker) -> str:
+    """'<local state> <partner in touch>' from the server's own API, over mutual TLS with
+    its own certificate (as its healthcheck asks), or 'unknown'."""
+    probe = ('T=/run/kea/tls; curl -sS --max-time 5 --cacert $T/kea-ca.pem --cert $T/kea.crt '
+             '--key /var/lib/kea-tls/kea.key -H "Content-Type: application/json" '
+             '-d \'{"command":"status-get"}\' "https://$1:8004/" | jq -r '
+             '\'.[0].arguments["high-availability"][0]["ha-servers"] | "\\(.local.state) \\(.remote["in-touch"])"\'')
+    r = run("exec", server["container"], "sh", "-c", probe, "sh", server["mgmt"])
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "unknown"
+
+
+def renew_kea(server: dict, partner: dict, store, run=docker, sleep=time.sleep, wait_s: int = HEALTHY_WAIT_S,
+              ha_wait_s: int = HA_WAIT_S, poll_s: float = 5, approval: dict | None = None,
+              due_at: float = MIN_DAYS) -> tuple[str, str]:
+    """Restart one Kea server when its certificate is due (due_at days or fewer left; the
+    scheduled run always uses MIN_DAYS, a person's proof run may set more). Returns (status, detail)."""
+    days = receiver_days_left(server["container"], run, cert=KEA_CERT)
+    if days is None:
+        return RED, "certificate unreadable (is the server running?)"
+    if days > due_at:
+        return GREEN, f"no change: {days} days left"
+    rec = RunRecord(server["name"], "renew-kea")
+    rec.set(scheduled=approval is not None, proof=due_at != MIN_DAYS, role=server["role"], days_left_before=days,
+            approval=sa.decision(approval) if approval else None)
+    try:
+        rec.step(1, "due", GREEN, f"{days} days left; due at {due_at} or fewer")
+        mine, theirs = kea_state(server, run), kea_state(partner, run)
+        if mine != "hot-standby true" or theirs != "hot-standby true":
+            raise _Stop("refused", f"HA not settled ({server['name']} '{mine}', {partner['name']} '{theirs}'): "
+                                   "restart only while both are hot-standby and in touch")
+        rec.step(2, "both hot-standby", GREEN, f"{server['name']} and {partner['name']}")
+        ok, detail = vault_unsealed(run)
+        if not ok:
+            raise _Stop("refused", f"Vault: {detail}")
+        rec.step(3, "Vault unsealed", GREEN, detail)
+        r = run("restart", server["container"], timeout=120)
+        if r.returncode:
+            raise _Stop("failed", f"docker restart: {r.stderr.strip()[:200]}")
+        rec.step(4, "restart", GREEN, server["container"])
+        waited, state = 0.0, "unknown"
+        while waited < wait_s:
+            sleep(poll_s)
+            waited += poll_s
+            state = health(server["container"], run)
+            if state == "healthy":
+                break
+        if state != "healthy":
+            raise _Stop("failed", f"{server['container']} is {state} {waited:.0f} s after the restart: check it before anything else")
+        rec.step(5, "healthy", GREEN, f"after about {waited:.0f} s")
+        settled = 0.0
+        while True:
+            mine, theirs = kea_state(server, run), kea_state(partner, run)
+            if mine == theirs == "hot-standby true":
+                break
+            if settled >= ha_wait_s:
+                raise _Stop("failed", f"HA not back within {ha_wait_s} s ({server['name']} '{mine}', "
+                                      f"{partner['name']} '{theirs}'): run check_kea.sh")
+            sleep(poll_s)
+            settled += poll_s
+        rec.step(6, "both hot-standby again", GREEN, f"about {waited + settled:.0f} s after the restart")
+        after = receiver_days_left(server["container"], run, cert=KEA_CERT)
+        if after is None or after <= MIN_DAYS or after <= days:
+            raise _Stop("failed", f"healthy, but the certificate has {after} days left (before: {days}): not a new one")
+        rec.step(7, "new certificate", GREEN, f"{after} days left")
+        rec.finish("renewed", f"{days} -> {after} days left")
+    except _Stop as stop:
+        rec.finish(stop.outcome, stop.reason)
+    except Exception as err:
+        rec.finish("failed", f"{type(err).__name__}: {err}")
+    saved = store.save(rec)
+    status = GREEN if rec.data["outcome"] == "renewed" else RED
+    return status, f"{rec.data['outcome']}: {rec.data['reason']} (record {saved.get('file')})"
+
+
 class _Stop(Exception):
     def __init__(self, outcome: str, reason: str):
         super().__init__(reason)
@@ -142,7 +237,7 @@ class _Stop(Exception):
 # --- the run -------------------------------------------------------------------------
 
 def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, clock=host_clock,
-                  write=print, downloads: Path = DOWNLOADS, sleep=time.sleep) -> tuple[str, list]:
+                  write=print, downloads: Path = DOWNLOADS, sleep=time.sleep, kea_fn=kea_servers) -> tuple[str, list]:
     """Returns (overall status, [(item, status, detail)]). Never asks for input."""
     started = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines: list[tuple[str, str, str]] = []
@@ -192,6 +287,19 @@ def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, 
         if status != GREEN:
             for rest in names[i + 1:]:
                 note(rest, GREY, "not checked: receivers stop at the first one that is not green")
+            break
+
+    try:
+        pair = kea_fn()
+    except Exception as err:
+        note("kea", RED, f"servers unknown, not checked: {type(err).__name__}: {err}")
+        pair = []
+    for i, server in enumerate(pair):
+        status, detail = renew_kea(server, pair[1 - i], store, run, sleep, approval=approval)
+        note(f"kea {server['name']}", status, detail)
+        if status != GREEN:
+            for rest in pair[i + 1:]:
+                note(f"kea {rest['name']}", GREY, "not checked: Kea servers stop at the first one that is not green")
             break
     return _finish(started, lines, write, downloads)
 

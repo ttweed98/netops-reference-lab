@@ -13,7 +13,8 @@
     renew        renew the router's management certificate, keeping its key (§4.13);
                  due at 10 or fewer days left
       --early      renew a certificate that is not due yet
-      --scheduled  every Active router, then both syslog receivers, each only when due,
+      --scheduled  every Active router, then both syslog receivers, then the Kea pair
+                   (standby first), each only when due,
                    approved by standing approval SA-001 (approvals/certificate-renewal.yml);
                    never asks; run daily by the netops-cert-renewal systemd timer
     topology     add the next node of topology/lab.clab.yml to the running lab, one per run

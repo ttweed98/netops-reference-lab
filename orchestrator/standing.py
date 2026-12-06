@@ -22,6 +22,8 @@ RENEWAL = ROOT / "approvals" / "certificate-renewal.yml"
 RENEWAL_SCOPE = {
     "routers": {"action": "renew", "nautobot_status": "Active", "key": "kept", "when": "due"},
     "receivers": {"action": "restart", "when": "due", "one_at_a_time": True, "vault": "unsealed"},
+    "kea_servers": {"action": "restart", "when": "due", "order": "standby-first", "ha": "hot-standby",
+                    "vault": "unsealed"},
 }
 
 
