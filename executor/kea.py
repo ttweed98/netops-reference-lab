@@ -316,6 +316,11 @@ def config(me: Server, pair: list[Server], subs: list[Subnet], dns_servers: list
         "calculate-tee-times": True,
         "host-reservation-identifiers": ["client-id"],
         "reservations-out-of-pool": True,
+        # Keep each lease's relay-agent information (option 82: circuit ID, remote ID) in its
+        # user-context, readable with lease4-get: the proof that relays and DHCP snooping
+        # insert option 82 (docs/02 §5.8, step g), and in Phase 7 which router and VLAN a
+        # client came through
+        "store-extended-info": True,
         # DDNS (docs/02 §5.12): the server names every client, the client never does;
         # requests go to this server's own D2 on 127.0.0.1
         "dhcp-ddns": {"enable-updates": True, "server-ip": "127.0.0.1", "server-port": D2_PORT,

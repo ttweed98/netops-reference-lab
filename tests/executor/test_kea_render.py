@@ -90,6 +90,7 @@ def test_render_builds_the_pair_and_the_scopes_from_intent(tmp_path):
     assert (sock["socket-type"], sock["socket-address"], sock["socket-port"], sock["cert-required"]) == \
            ("https", "10.255.0.10", 8004, True)
     assert c["valid-lifetime"] == 3600 and c["host-reservation-identifiers"] == ["client-id"]
+    assert c["store-extended-info"] is True   # option 82 kept with each lease (docs/02 5.8, step g)
     assert {o["name"]: o["data"] for o in c["option-data"]} == {"domain-name-servers": "10.0.30.10, 10.0.31.11",
                                                                 "domain-name": "netops.internal"}
     assert [h["library"] for h in c["hooks-libraries"]] == ["libdhcp_lease_cmds.so", "libdhcp_ha.so"]
