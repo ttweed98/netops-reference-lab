@@ -19,7 +19,13 @@
       client, trusting only the lab root (docs/05-syslog-design.md).
     - management security: 15-character password minimum (ARST-ND-000380) and a
       software entropy source, since cEOS has no hardware one (ARST-ND-000470).
+    - A third SSL profile for RADIUS over TLS (RFC 6614) on routers that run 802.1X
+      (docs/02 5.16): the same router certificate as a client, trusting only the lab
+      root (the RADIUS servers' certificates chain to it). EOS sorts SSL profiles by
+      name, so LAB-RADIUS sits between LAB-MGMT and LAB-SYSLOG (dot1x_order.sh).
     Values come from config context lab-services and the BGP Models peers. -#}
+{% set _d1x = config_context.dot1x %}
+{% set _dot1x = _d1x.enabled and role.name in _d1x.roles %}
 {% set _m = config_context.management %}
 {% set _tls = _m.tls %}
 {% set _bgp_roles = config_context.bgp.roles %}
@@ -64,6 +70,14 @@ management security
       certificate {{ _tls.certificate }} key {{ _tls.key }}
       chain certificate {{ _tls.chain }}
    !
+{% if _dot1x %}
+   ssl profile {{ _d1x.tls.ssl_profile }}
+      tls versions {{ _tls.versions | join(" ") }}
+      certificate {{ _tls.certificate }} key {{ _tls.key }}
+      trust certificate {{ _d1x.tls.trust_certificate }}
+      chain certificate {{ _tls.chain }}
+   !
+{% endif %}
    ssl profile {{ config_context.logging.transport.ssl_profile }}
       tls versions {{ _tls.versions | join(" ") }}
       certificate {{ _tls.certificate }} key {{ _tls.key }}

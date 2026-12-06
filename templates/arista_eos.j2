@@ -50,9 +50,11 @@
 {{ mgmt.control_plane() -}}
 {{ routing.static_routes() -}}
 {{ ntp.ntp() -}}
+{{ aaa.radius_source() -}}
 {{ routing.route_maps() -}}
 {{ routing.bgp() -}}
 {{ base.multicast() -}}
 {{ aaa.source_interface() -}}
+{{ aaa.dot1x_global() -}}
 {{ login.ssh() -}}
 end

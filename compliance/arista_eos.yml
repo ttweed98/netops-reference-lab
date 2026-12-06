@@ -60,13 +60,16 @@ features:
 
   - name: aaa
     template: aaa
-    description: TACACS+, authorization, accounting, lockout, the one local account
+    description: TACACS+, authorization, accounting, lockout, the one local account; RADIUS over TLS and 802.1X (docs/02 5.16)
     ordered: true
     remediation: true
     match:
       - "aaa"
       - "tacacs-server"
       - "ip tacacs"
+      - "radius-server"
+      - "ip radius"
+      - "dot1x"
       - "username"
       - "no username"
 

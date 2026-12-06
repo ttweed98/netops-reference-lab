@@ -8,7 +8,7 @@ data_schema:
   $schema: "http://json-schema.org/draft-07/schema#"
   type: object
   additionalProperties: false
-  required: [management, aaa, ntp, logging, dns, login, dhcp, layer2]
+  required: [management, aaa, ntp, logging, dns, login, dhcp, dot1x, layer2]
   definitions:
     ipv4:
       type: string
@@ -197,6 +197,36 @@ data_schema:
               # The Kea HA pair (docs/02 5.2): exactly two
               allOf: [{$ref: "#/definitions/two_servers"}]
               maxItems: 2
+    dot1x:
+      # 802.1X on endpoint ports (docs/02 5.16; DISA ARST-L2-000020)
+      type: object
+      additionalProperties: false
+      required: [enabled, roles, port_peer_roles, servers, group, tls, quiet_period_seconds]
+      properties:
+        enabled: {type: boolean}
+        roles:
+          type: array
+          items: {type: string, pattern: "^[a-z][a-z0-9-]*$"}
+          minItems: 1
+          uniqueItems: true
+        port_peer_roles:
+          type: array
+          items: {type: string, pattern: "^[a-z][a-z0-9-]*$"}
+          minItems: 1
+          uniqueItems: true
+        servers:
+          # radius-01 and radius-02 (docs/02 5.16): exactly two
+          allOf: [{$ref: "#/definitions/two_servers"}]
+          maxItems: 2
+        group: {type: string, pattern: "^[A-Z][A-Z0-9-]*$"}
+        tls:
+          type: object
+          additionalProperties: false
+          required: [ssl_profile, trust_certificate]
+          properties:
+            ssl_profile: {type: string, pattern: "^[A-Z][A-Z0-9-]*$"}
+            trust_certificate: {type: string, pattern: "^[a-z0-9][a-z0-9._-]*\\.crt$"}
+        quiet_period_seconds: {type: integer, minimum: 1, maximum: 65535}
     layer2:
       type: object
       additionalProperties: false

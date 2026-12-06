@@ -9,9 +9,14 @@
     - High-resolution timestamps, so events line up across devices in Phase 7.
     - The hostname as an FQDN in every message once the DNS client is on (dns.enabled,
       docs/02 5.7): it needs the device's domain, so it follows the same switch.
+    - 802.1X events at informational (DISA ARST-L2-000020 fix text) on routers that run
+      802.1X (dot1x.enabled and the router's role in dot1x.roles, docs/02 5.16). EOS writes
+      it as its own block after the receivers, before the hostname (dot1x_order.sh).
     "logging trap informational" is the EOS default, so no line is rendered for it.
     Values come from config context lab-services. -#}
 {% set _lg = config_context.logging %}
+{% set _d1x = config_context.dot1x %}
+{% set _dot1x = _d1x.enabled and role.name in _d1x.roles %}
 {% set _vrf = config_context.management.vrf %}
 {% set _mgmt_if = (interfaces | selectattr("mgmt_only") | first).name %}
 
@@ -30,4 +35,8 @@ logging format hostname fqdn
 {% endif %}
 logging vrf {{ _vrf }} source-interface {{ _mgmt_if }}
 !
+{% if _dot1x %}
+logging level DOT1X informational
+!
+{% endif %}
 {% endmacro %}

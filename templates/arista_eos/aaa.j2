@@ -8,12 +8,23 @@
     - Lockout after failed logins (NIST SP 800-53 AC-7; standard F).
     - Every login logged, success and failure; exec, system and command accounting
       to TACACS+ and to syslog (DISA ARST-ND-000150, docs/04-stig-audit.md).
+    - 802.1X (DISA ARST-L2-000020, docs/02 5.16, proven live on br3 in h5) on routers
+      whose role is in dot1x.roles, once dot1x.enabled: two RADIUS servers over TLS
+      (RFC 6614; SSL profile in mgmt.j2, no shared secret), server group members with
+      "tls" (a RADIUS host is keyed by address, VRF and transport), 802.1X authentication
+      through that group, RADIUS sourced from Management0, and 802.1X switched on.
+      Both servers down: fail closed (R8). EOS's order (tests/ceos/dot1x_order.sh): the
+      RADIUS hosts and group before the TACACS+ key, "aaa authentication dot1x" after
+      "aaa authentication login", "ip radius" after NTP, "dot1x system-auth-control"
+      after "ip tacacs".
     Values come from config context lab-services; secrets are Vault references. -#}
 {% from 'templates/arista_eos/_secrets.j2' import secret %}
 {% set _cc = config_context.aaa %}
 {% set _mgmt_vrf = config_context.management.vrf %}
 {% set _group = "LAB-TACACS" %}
 {% set _mgmt_if = (interfaces | selectattr("mgmt_only") | first).name %}
+{% set _d1x = config_context.dot1x %}
+{% set _dot1x = _d1x.enabled and role.name in _d1x.roles %}
 
 {% macro accounts() %}
 no username admin
@@ -23,6 +34,17 @@ username {{ _cc.local_account.username }} privilege 15 role {{ _cc.local_account
 {% endmacro %}
 
 {% macro servers() %}
+{% if _dot1x %}
+{% for s in _d1x.servers %}
+radius-server host {{ s }} vrf {{ _mgmt_vrf }} tls ssl-profile {{ _d1x.tls.ssl_profile }}
+{% endfor %}
+!
+aaa group server radius {{ _d1x.group }}
+{% for s in _d1x.servers %}
+   server {{ s }} vrf {{ _mgmt_vrf }} tls
+{% endfor %}
+!
+{% endif %}
 tacacs-server key 0 {{ secret(_cc.tacacs.secrets_group, "key") }}
 {% if _cc.tacacs.timeout != 5 %}
 tacacs-server timeout {{ _cc.tacacs.timeout }}
@@ -40,6 +62,9 @@ aaa group server tacacs+ {{ _group }}
 {% endfor %}
 !
 aaa authentication login default group {{ _group }} local
+{% if _dot1x %}
+aaa authentication dot1x default group {{ _d1x.group }}
+{% endif %}
 aaa authentication policy on-success log
 aaa authentication policy on-failure log
 aaa authentication policy lockout failure {{ config_context.login.max_failed_attempts }} duration {{ config_context.login.lockout_minutes * 60 }}
@@ -54,4 +79,18 @@ aaa accounting commands all default start-stop group {{ _group }} logging
 {% macro source_interface() %}
 ip tacacs vrf {{ _mgmt_vrf }} source-interface {{ _mgmt_if }}
 !
+{% endmacro %}
+
+{% macro radius_source() %}
+{% if _dot1x %}
+ip radius vrf {{ _mgmt_vrf }} source-interface {{ _mgmt_if }}
+!
+{% endif %}
+{% endmacro %}
+
+{% macro dot1x_global() %}
+{% if _dot1x %}
+dot1x system-auth-control
+!
+{% endif %}
 {% endmacro %}

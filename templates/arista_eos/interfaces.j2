@@ -22,6 +22,12 @@
       with each lease; the relay's own "information option" (circuit ID "Vlan10" only)
       adds nothing once snooping inserts it, so it is not rendered. EOS writes the
       block between the eAPI block and the platform lines (probe on br1, 2026-12-06).
+    - 802.1X (DISA ARST-L2-000020, docs/02 5.16) on routers that run it (dot1x.enabled and
+      the role in dot1x.roles): on every switch port cabled to a device whose role is in
+      dot1x.port_peer_roles, the STIG's port lines after the edge spanning-tree lines.
+      A branch host port is a trunk (DV-12): one authentication authorises the port, and
+      the host's VLAN links share eth1's MAC, so single-host holds. Re-authentication at
+      the EOS default period (R11), so no timeout line for it.
     BFD timers are 300/300/3, the EOS default, so no interface BFD line is rendered
     (docs/03-bgp-design.md §5). Line order inside each interface follows EOS
     (tests/ceos/canonical_order.sh). Interfaces come in Nautobot's natural order,
@@ -30,6 +36,8 @@
 {% set _edge_roles = config_context.layer2.edge_peer_roles %}
 {% set _relay = config_context.dhcp.relay %}
 {% set _relays = role.name in _relay.roles %}
+{% set _d1x = config_context.dot1x %}
+{% set _dot1x = _d1x.enabled and role.name in _d1x.roles %}
 
 {% macro vlans() %}
 {% set ns = namespace(vids=[]) %}
@@ -80,6 +88,13 @@ interface {{ i.name }}
    spanning-tree portfast edge
    spanning-tree bpduguard enable
    spanning-tree guard root
+{% endif %}
+{% if _dot1x and i.mode and i.connected_interface and i.connected_interface.device.role.name in _d1x.port_peer_roles %}
+   dot1x pae authenticator
+   dot1x reauthentication
+   dot1x port-control auto
+   dot1x host-mode single-host
+   dot1x timeout quiet-period {{ _d1x.quiet_period_seconds }}
 {% endif %}
 {% if i.vrf %}
    vrf {{ i.vrf.name }}

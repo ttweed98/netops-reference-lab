@@ -85,5 +85,19 @@ dhcp:                      # docs/02 5.4, 5.8: Kea HA pair (hot standby), reache
     pool_subdomain: dyn                  # a pool client's name: <generated_prefix>-<a>-<b>-<c>-<d>.dyn.<forward zone>
     generated_prefix: dhcp               # a reserved client's name comes from Nautobot: <interface>.<device>.<forward zone>
 
+dot1x:                     # docs/02 5.16 (R1-R11, proven live on br3 in h5); DISA ARST-L2-000020 (CAT I)
+  enabled: false           # two-step rule: the lines first, the flag in its own commit (h6)
+  roles: [branch-router]   # routers that authenticate their endpoint ports
+  # A port cabled to one of these roles is an endpoint port. DC server ports are data-centre ports,
+  # outside the rule's scope (docs/04), so a RADIUS outage can't reach Kea or DNS.
+  port_peer_roles: [host]
+  servers: [10.255.100.81, 10.255.100.82]   # radius-01/02, RADIUS over TLS (RFC 6614), TCP 2083
+  group: LAB-RADIUS
+  tls:                     # mutual TLS: the router presents mgmt.crt (as for syslog), trusts the lab root
+    ssl_profile: LAB-RADIUS
+    trust_certificate: lab-root.crt
+  quiet_period_seconds: 10 # the STIG's fix text; re-authentication at the EOS default 3600 s (R11)
+  # both servers down: fail closed, no "aaa unresponsive" action (R8)
+
 layer2:                    # standard B; DISA ARST-L2-000050 (root guard), BPDU guard on host ports
   edge_peer_roles: [host, server]   # a switch port cabled to a device with one of these roles is a host edge port
