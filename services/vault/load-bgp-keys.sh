@@ -17,7 +17,8 @@
 # once; until that run confirms, no router has the new key (orchestrator push refuses to
 # change an existing BGP key). The previous version stays in Vault: if the rekey run rolls
 # back, set it back with  vault kv rollback -version=<previous> secret/lab/bgp/as650NN
-# Only as65000-as65004: as65005 was never rendered on a router (K5).
+# Only as65000-as65004: as65005 was never rendered on a router (K5). One AS at a time: a second
+# --rotate is refused until the first one's rekey has run (marker in ~/.local/state/netops-lab/bgp-rotation).
 set -eu
 V=netops-vault-vault-1
 
@@ -32,6 +33,20 @@ if [ "${1:-}" = "--rotate" ]; then
         *) echo "usage: load-bgp-keys.sh --rotate as65000|as65001|as65002|as65003|as65004"; exit 2 ;;
     esac
     path="secret/lab/bgp/$asn"
+    # One AS at a time (2026-12-06): the cores hold every AS's key, so a second rotated key lands
+    # in every core's diff and each rekey refuses. "orchestrator rekey" removes the marker once
+    # routers and Vault agree (confirmed or no change).
+    marks="$HOME/.local/state/netops-lab/bgp-rotation"
+    mkdir -p "$marks"
+    for m in "$marks"/as*; do
+        [ -e "$m" ] || continue
+        other=$(basename "$m")
+        if [ "$other" != "$asn" ]; then
+            echo "  refused  $other is rotated in Vault but not rekeyed yet ($(cat "$m"))"
+            echo "           run: uv run python -m orchestrator rekey ${other#as}   (or set its key back, then that rekey ends 'no change')"
+            exit 1
+        fi
+    done
     if ! docker exec "$V" vault kv get -field=password "$path" >/dev/null 2>&1; then
         echo "  refused  $path does not exist (or no admin login: see the header)"; exit 1
     fi
@@ -48,6 +63,7 @@ if [ "${1:-}" = "--rotate" ]; then
     fi
     printf '  rotated  %s: version %s -> %s, %s characters (value not shown)\n' "$path" "$before" "$after" \
         "$(docker exec "$V" vault kv get -field=password "$path" | tr -d '\n' | wc -c)"
+    echo "version $before -> $after at $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$marks/$asn"
     echo "  next     uv run python -m orchestrator rekey ${asn#as}"
     echo "  undo     docker exec -it $V vault kv rollback -version=$before $path"
     exit 0

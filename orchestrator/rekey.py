@@ -38,7 +38,7 @@ from contextlib import ExitStack
 from executor.accounts import Phase
 from executor.precheck import GREEN, GREY, RED
 from orchestrator import approval, keydiff
-from orchestrator.lock import Locked, device_lock
+from orchestrator.lock import LOCKS, Locked, device_lock
 from orchestrator.runrecord import RunRecord
 from orchestrator.workflow import TIMER_S, Stop, _safe
 
@@ -49,6 +49,12 @@ UPDOWN_SLACK_S = 1.0      # EOS's upDownTime is a float that moves by microsecon
 MIN_MESSAGES = 2          # messages each end must receive after the change
 WATCH_POLL_S = 10.0
 DEFAULT_HOLD_S = 180      # EOS's eBGP default, used only if the hold time can't be read
+
+# load-bgp-keys.sh --rotate leaves one marker per AS here and refuses to rotate a second AS while
+# one is pending: the cores hold every AS's key, so two rotated keys put both into each core's
+# full-replace diff and every rekey refuses (2026-12-06). A rekey removes its AS's marker once
+# routers and Vault agree (confirmed, or no change); a rollback keeps it.
+ROTATIONS = LOCKS.parent / "bgp-rotation"
 
 _now = time.monotonic     # replaced in the offline tests
 _sleep = time.sleep
@@ -109,7 +115,7 @@ def label(k) -> str:
 
 
 def run_rekey(asn: int, client_factory, intent, store, verify, router_names,
-              read=input, write=print, lock_root=None) -> RunRecord:
+              read=input, write=print, lock_root=None, rotation_root=None) -> RunRecord:
     rec = RunRecord(f"as{asn}", "rekey")
     write(f"Run {rec.run_id} (rekey) for AS {asn}")
     problem = store.ready()
@@ -142,6 +148,11 @@ def run_rekey(asn: int, client_factory, intent, store, verify, router_names,
                 _clean_up(asn, rec, state, names)
     except Locked as err:
         rec.finish("refused", str(err))
+    if rec.data["outcome"] in ("confirmed", "no change"):
+        marker = (rotation_root or ROTATIONS) / f"as{asn}"
+        if marker.exists():
+            marker.unlink()
+            rec.set(rotation_marker_cleared=str(marker))
     saved = store.save(rec)
     rec.data["saved"] = saved
     write(f"Outcome: {rec.data['outcome']} ({rec.data.get('reason', '')})")
@@ -213,6 +224,11 @@ def _steps(asn, h, names, rec, state, client_factory, intent, verify, read, writ
         changed_all[n] = sorted(changed)
         if outside:
             rec.step(4, f"{n}: scope", RED, f"{len(outside)} line(s) outside this AS's keys: " + " | ".join(outside[:6]))
+            others = sorted({m.group(1) for m in (keydiff.PASSWORD.match(l[1:]) for l in outside) if m})
+            if others and all(keydiff.PASSWORD.match(l[1:]) for l in outside):
+                raise Stop("refused", f"{n}: the diff also changes the BGP key of {', '.join(others)}: another "
+                                      "AS's key is rotated in Vault but not rekeyed. One AS at a time: rekey that "
+                                      "AS first, or set its Vault key back (docs/02 §5.15)")
             raise Stop("refused", f"{n}: the diff holds more than AS {asn}'s key lines; push that first "
                                   "(orchestrator push), then rekey")
     rec.set(diffs=diffs, key_changes=changed_all)

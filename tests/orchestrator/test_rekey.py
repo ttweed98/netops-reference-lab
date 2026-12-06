@@ -169,7 +169,11 @@ def clock(monkeypatch):
     return c
 
 
-def go(tmp_path, clock, asn=65001, typed="RUNID", verify=None, over=None, lab=None, intent=None):
+def go(tmp_path, clock, asn=65001, typed="RUNID", verify=None, over=None, lab=None, intent=None, marker=False):
+    rot = tmp_path / "rotations"
+    rot.mkdir(exist_ok=True)
+    if marker:
+        (rot / f"as{asn}").write_text("version 1 -> 2\n")
     lab = lab or Lab(clock)
     clients = {}
 
@@ -180,7 +184,7 @@ def go(tmp_path, clock, asn=65001, typed="RUNID", verify=None, over=None, lab=No
     out = []
     rec = rekey.run_rekey(asn, factory, intent or Intent(), Store(), verify, lambda: ROUTERS,
                           read=lambda p: box["id"] if typed == "RUNID" else typed, write=out.append,
-                          lock_root=tmp_path)
+                          lock_root=tmp_path, rotation_root=rot)
     return rec, clients, lab, out
 
 
@@ -409,3 +413,33 @@ def test_a_refused_run_keeps_the_diff_that_caused_it(tmp_path, clock):
     over = {"dc-core-02": {"load": {"status": GREEN, "session": "s", "diff": key_diff(65000, ["10.1.1.3"], extra)}}}
     rec, _, _, _ = go(tmp_path, clock, over=over)
     assert "description changed" in rec.data["diffs"]["dc-core-02"]
+
+
+# ---------- one AS at a time ----------
+
+def test_a_confirmed_run_clears_its_rotation_marker(tmp_path, clock):
+    rec, _, _, _ = go(tmp_path, clock, marker=True)
+    assert rec.data["outcome"] == "confirmed" and not (tmp_path / "rotations" / "as65001").exists()
+
+
+def test_no_change_clears_the_marker_too(tmp_path, clock):
+    over = {n: {"load": {"status": GREEN, "session": "s", "diff": key_diff(65000, [])}} for n in ROUTERS}
+    rec, _, _, _ = go(tmp_path, clock, over=over, marker=True)
+    assert rec.data["outcome"] == "no change" and not (tmp_path / "rotations" / "as65001").exists()
+
+
+def test_a_rolled_back_run_keeps_the_marker(tmp_path, clock):
+    lab = Lab(clock)
+    lab.silent = True
+    rec, _, _, _ = go(tmp_path, clock, lab=lab, marker=True)
+    assert rec.data["outcome"] == "rolled back" and (tmp_path / "rotations" / "as65001").exists()
+
+
+def test_another_rotated_key_in_a_core_diff_names_the_cause(tmp_path, clock):
+    """2026-12-06: four keys rotated at once; each core's diff held the other ASes' keys."""
+    other = "-   neighbor 10.3.1.3 password 7 <redacted>\n+   neighbor 10.3.1.3 password 7 <redacted>\n"
+    over = {"dc-core-02": {"load": {"status": GREEN, "session": "s",
+                                    "diff": key_diff(65000, ["10.1.1.3"]) + other}}}
+    rec, _, lab, _ = go(tmp_path, clock, over=over)
+    assert rec.data["outcome"] == "refused" and "10.3.1.3" in rec.data["reason"]
+    assert "One AS at a time" in rec.data["reason"] and not did(lab, "commit")
