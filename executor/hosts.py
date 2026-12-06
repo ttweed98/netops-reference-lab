@@ -23,8 +23,9 @@ default route through eth1) is a conflict: nothing is changed and a person decid
 Every action carries its own undo, so the orchestrator can take back exactly what one
 run added and nothing else.
 
-Scope today: role `server` (the DC servers). Branch hosts get DHCP from Kea (Phase 5
-step f), not static addresses.
+Scope: role `server` (the DC servers) here; role `host` (the branch hosts) gets its
+addresses from Kea, so every function below hands a host's intent to
+executor/dhcp_hosts.py (Phase 5 step f, design doc §5.13). One command covers both.
 """
 
 import ipaddress
@@ -32,6 +33,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 
+from executor import dhcp_hosts as dhcp
 from executor.inventory import NAUTOBOT, nautobot_token
 
 PREFIX = "clab-netops-ref-"
@@ -39,7 +41,8 @@ DATA_IFACE = "eth1"
 DATA_ROUTE = "10.0.0.0/8"
 DATA_PLANE = ipaddress.ip_network("10.0.0.0/8")
 MGMT_NET = ipaddress.ip_network("10.255.0.0/16")
-ROLES = ("server",)
+ROLES = ("server",)        # static address, this module
+DHCP_ROLES = ("host",)     # DHCP clients, executor/dhcp_hosts.py
 GREEN, RED, GREY = "green", "red", "grey"
 
 
@@ -142,14 +145,29 @@ def hosts(names: list[str] | None = None, get=nautobot_get) -> list[HostIntent]:
         unknown = [n for n in names if n not in nodes]
         if unknown:
             raise IntentError(f"not Linux devices in Nautobot: {', '.join(unknown)}")
-        wrong = [f"{n} ({nodes[n]})" for n in names if nodes[n] not in ROLES]
+        wrong = [f"{n} ({nodes[n]})" for n in names if nodes[n] not in ROLES + DHCP_ROLES]
         if wrong:
-            raise IntentError(f"only roles {', '.join(ROLES)} get static addresses here (branch hosts use DHCP, "
-                              f"Phase 5 step f): {', '.join(wrong)}")
+            raise IntentError(f"only roles {', '.join(ROLES + DHCP_ROLES)} are handled here: {', '.join(wrong)}")
         chosen = names
     else:
-        chosen = [n for n, r in sorted(nodes.items()) if r in ROLES]
-    return [derive(n, nodes[n], get) for n in chosen]
+        chosen = [n for n, r in sorted(nodes.items()) if r in ROLES + DHCP_ROLES]
+    return [dhcp.derive(n, nodes[n], get) if nodes[n] in DHCP_ROLES else derive(n, nodes[n], get) for n in chosen]
+
+
+def is_dhcp(h) -> bool:
+    return isinstance(h, dhcp.DhcpHostIntent)
+
+
+def describe(h) -> dict:
+    """What the run record keeps about one node's intent."""
+    if is_dhcp(h):
+        return dhcp.describe(h)
+    return {"name": h.name, "role": h.role, "address": h.address, "gateway": h.gateway,
+            "gateway_from": h.gateway_from, "route": h.route}
+
+
+def summary(h) -> str:
+    return dhcp.summary(h) if is_dhcp(h) else f"{h.name} {h.address} via {h.gateway} ({h.gateway_from})"
 
 
 # ---------------------------------------------------------------- the node (docker exec)
@@ -183,6 +201,8 @@ def parse_routes(text: str) -> dict:
 
 def read_state(h: HostIntent, run=subprocess.run) -> dict:
     """What the node has now. {"ok": False, "error": ...} when it can't be read (grey)."""
+    if is_dhcp(h):
+        return dhcp.read_state(h, run)
     rc, addr = docker(h.container, "ip", "-4", "addr", "show", "dev", h.iface, run=run)
     if rc:
         return {"ok": False, "error": f"{h.container}: ip addr: {addr or rc}"}
@@ -195,6 +215,8 @@ def read_state(h: HostIntent, run=subprocess.run) -> dict:
 def plan(h: HostIntent, state: dict) -> tuple[list[dict], list[str]]:
     """(actions, conflicts). Actions are what intent needs and the node lacks, each with its
     undo; conflicts are things on the node that intent does not hold (nothing is changed)."""
+    if is_dhcp(h):
+        return dhcp.plan(h, state)
     actions, conflicts = [], []
     routes = state["routes"]
     default = routes.get("default")
@@ -225,6 +247,8 @@ def plan(h: HostIntent, state: dict) -> tuple[list[dict], list[str]]:
 
 def apply(h: HostIntent, actions: list[dict], run=subprocess.run) -> dict:
     """Run the actions in order; stop at the first failure. Returns what was applied (for undo)."""
+    if is_dhcp(h):
+        return dhcp.apply(h, actions, run)
     applied = []
     for a in actions:
         rc, out = docker(h.container, *a["do"], run=run)
@@ -236,6 +260,8 @@ def apply(h: HostIntent, actions: list[dict], run=subprocess.run) -> dict:
 
 def undo(h: HostIntent, applied: list[dict], run=subprocess.run) -> dict:
     """Take back exactly what one run applied, newest first."""
+    if is_dhcp(h):
+        return dhcp.undo(h, applied, run)
     errors = []
     for a in reversed(applied):
         rc, out = docker(h.container, *a["undo"], run=run)
@@ -245,13 +271,17 @@ def undo(h: HostIntent, applied: list[dict], run=subprocess.run) -> dict:
 
 
 def ping(h: HostIntent, target: str, run=subprocess.run) -> tuple[bool, str]:
-    rc, out = docker(h.container, "ping", "-c", "2", "-W", "2", target, run=run)
+    if is_dhcp(h):
+        return dhcp.ping(h, target, run=run)
+    rc, out =docker(h.container, "ping", "-c", "2", "-W", "2", target, run=run)
     last = out.splitlines()[-2:] if out else []
     return rc == 0, " ".join(l.strip() for l in last) or f"exit {rc}"
 
 
 def conformance(h: HostIntent, state: dict) -> list[dict]:
     """Checks that the node holds its intent (no network traffic)."""
+    if is_dhcp(h):
+        return dhcp.conformance(h, state)
     if not state.get("ok"):
         return [{"check": "read", "status": GREY, "detail": state.get("error", "unreadable")}]
     actions, conflicts = plan(h, state)
@@ -268,6 +298,8 @@ def conformance(h: HostIntent, state: dict) -> list[dict]:
 
 def check(h: HostIntent, run=subprocess.run) -> dict:
     """Read-only check of one node: holds its intent, and reaches its gateway."""
+    if is_dhcp(h):
+        return dhcp.check(h, run)
     state = read_state(h, run)
     checks = conformance(h, state)
     if state.get("ok") and all(c["status"] == GREEN for c in checks):
@@ -275,3 +307,12 @@ def check(h: HostIntent, run=subprocess.run) -> dict:
         checks.append({"check": "gateway", "status": GREEN if ok else RED, "detail": f"{h.gateway}: {detail}"})
     worst = RED if any(c["status"] == RED for c in checks) else GREY if any(c["status"] == GREY for c in checks) else GREEN
     return {"device": h.name, "status": worst, "account": "docker exec", "checks": checks}
+
+
+def reach(h, state: dict | None = None, run=subprocess.run) -> list[dict]:
+    """Traffic checks beyond the conformance ones: a server reaches its gateway; a branch
+    host reaches each VLAN's gateway from that VLAN's address and its names answer."""
+    if is_dhcp(h):
+        return dhcp.reach(h, state, run=run)
+    ok, detail = ping(h, h.gateway, run)
+    return [{"check": "gateway", "status": GREEN if ok else RED, "detail": f"{h.gateway}: {detail}"}]

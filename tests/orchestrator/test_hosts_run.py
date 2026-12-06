@@ -30,6 +30,9 @@ class Ex:
     IntentError = real.IntentError
     plan = staticmethod(real.plan)
     conformance = staticmethod(real.conformance)
+    is_dhcp = staticmethod(real.is_dhcp)
+    describe = staticmethod(real.describe)
+    summary = staticmethod(real.summary)
 
     def __init__(self, intents=(A, B), configured=False, unreadable=(), apply_fail=None, ping_ok=True,
                  undo_fail=False, extra=None, intent_error=None):

@@ -19,8 +19,9 @@
                    never asks; run daily by the netops-cert-renewal systemd timer
     topology     add the next node of topology/lab.clab.yml to the running lab, one per run
                  (containerlab restarts the router it is cabled to; typed run-ID approval)
-    hosts        give Linux nodes their data-plane address and route from Nautobot (§5.9);
-                 every DC server if none named; typed run-ID approval; undone if verify is red
+    hosts        give Linux nodes their data-plane addresses from Nautobot: DC servers a static
+                 address and route (§5.9), branch hosts a DHCP client per VLAN (§5.13); every
+                 DC server and branch host if none named; typed run-ID approval; undone if red
     dns          publish Nautobot's A, PTR and NS records for one DNS view (default mgmt) to its
                  hidden primary as signed RFC 2136 updates (§5.10); verified on both secondaries;
                  typed run-ID approval; inverse update if verify is red

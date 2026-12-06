@@ -2,8 +2,13 @@
 
     uv run python -m orchestrator hosts [node ...]
 
-Every DC server (role `server`) if none named. The orchestrator never touches a node
-itself: the executor (executor/hosts.py) reads and changes it.
+Every DC server (role `server`) and branch host (role `host`) if none named. The
+orchestrator never touches a node itself: the executor (executor/hosts.py, and
+executor/dhcp_hosts.py for branch hosts) reads and changes it.
+
+Servers get a static address (§5.9). Branch hosts get one DHCP client per VLAN
+(§5.13): the executor starts the clients; the leases (Kea, from Nautobot) give the
+addresses, and verification proves each lease is Nautobot's reservation.
 
   1  run ID; intent from Nautobot for each node (address, gateway from the cabled
      core's SVI, route 10.0.0.0/8); locks on each node
@@ -15,7 +20,9 @@ itself: the executor (executor/hosts.py) reads and changes it.
   6  verify, repeated until green or the window closes: each node holds its intent, its
      management default route is the one it had before, it reaches its gateway, and it
      reaches every other node in the run (two nodes on different cores cross the iBGP
-     routes between them)
+     routes between them). A branch host: every VLAN holds its reservation by lease,
+     reaches its gateway from its own address, and its name and PTR answer on both
+     data-plane secondaries (DDNS)
   7  red after the apply: the orchestrator decides to undo, the executor takes back
      exactly what this run added, and the nodes are read again to prove it
   8  run record
@@ -38,6 +45,7 @@ from orchestrator.lock import Locked, device_lock
 from orchestrator.runrecord import RunRecord
 
 VERIFY_WINDOW_S = 30    # ARP and the first ping across the cores; no routing protocol on the node
+DHCP_WINDOW_S = 90      # a branch host: 8 leases through the relay (each ~1 s, measured in step d) and DDNS
 POLL_S = 3
 
 
@@ -48,11 +56,11 @@ class Stop(Exception):
 
 
 def run_hosts(names, store, ex=ex_hosts, read=input, write=print, lock_root=None,
-              sleep=time.sleep, clock=time.monotonic, window_s: float = VERIFY_WINDOW_S,
+              sleep=time.sleep, clock=time.monotonic, window_s: float | None = None,
               poll_s: float = POLL_S) -> RunRecord:
     label = names[0] if names and len(names) == 1 else "hosts"
     rec = RunRecord(label, "hosts")
-    write(f"Run {rec.run_id} (hosts): {', '.join(names) if names else 'every DC server'}")
+    write(f"Run {rec.run_id} (hosts): {', '.join(names) if names else 'every DC server and branch host'}")
     try:
         intents = ex.hosts(names or None)
     except ex.IntentError as err:
@@ -60,11 +68,12 @@ def run_hosts(names, store, ex=ex_hosts, read=input, write=print, lock_root=None
         rec.finish("refused", f"intent: {err}")
         return _save(rec, store, write)
     if not intents:
-        rec.finish("refused", "no Linux node with a role that gets a static address")
+        rec.finish("refused", "no Linux node with a role handled here (server, host)")
         return _save(rec, store, write)
-    rec.set(hosts=[{"name": h.name, "role": h.role, "address": h.address, "gateway": h.gateway,
-                    "gateway_from": h.gateway_from, "route": h.route} for h in intents])
-    rec.step(1, "intent", GREEN, "; ".join(f"{h.name} {h.address} via {h.gateway} ({h.gateway_from})" for h in intents))
+    if window_s is None:
+        window_s = DHCP_WINDOW_S if any(ex.is_dhcp(h) for h in intents) else VERIFY_WINDOW_S
+    rec.set(hosts=[ex.describe(h) for h in intents])
+    rec.step(1, "intent", GREEN, "; ".join(ex.summary(h) for h in intents))
     problem = store.ready()
     if problem:
         rec.finish("refused", f"run records can't be saved: {problem}")
@@ -120,7 +129,7 @@ def _steps(rec, intents, ex, read, write, sleep, clock, window_s, poll_s, done):
     todo = {n: p for n, p in plans.items() if p}
     if todo:
         write("=" * 78)
-        write(f"Run {rec.run_id}: data-plane addresses from Nautobot")
+        write(f"Run {rec.run_id}: data-plane addresses from Nautobot (branch hosts: DHCP clients, Kea's reservations)")
         for h in intents:
             for a in plans[h.name]:
                 write(f"  {h.name:<10} {a['what']}")
@@ -165,13 +174,22 @@ def _verify(rec, intents, ex, before, sleep, clock, window_s, poll_s):
         checks = []
         for h in intents:
             st = ex.read_state(h)
-            for c in ex.conformance(h, st):
-                checks.append({**c, "check": f"{h.name} {c['check']}"})
+            own = [{**c, "check": f"{h.name} {c['check']}"} for c in ex.conformance(h, st)]
+            checks += own
             if st.get("ok"):
                 was, now = before[h.name]["routes"].get("default"), st["routes"].get("default")
                 checks.append({"check": f"{h.name} mgmt default unchanged", "status": GREEN if was == now else RED,
                                "detail": f"before {was}, now {now}"})
-            for target, label in [(h.gateway, "gateway")] + [(o.ip, o.name) for o in intents if o is not h]:
+            peers = [(o.ip, o.name) for o in intents if o is not h]
+            if ex.is_dhcp(h):
+                # each VLAN's gateway from its own address, and its names (DDNS); peers only
+                # once every lease is in place, so a slow lease costs a round, not timeouts
+                if st.get("ok"):
+                    checks += [{**c, "check": f"{h.name} {c['check']}"} for c in ex.reach(h, st)]
+                targets = peers if st.get("ok") and all(c["status"] == GREEN for c in own) else []
+            else:
+                targets = [(h.gateway, "gateway")] + peers
+            for target, label in targets:
                 ok, detail = ex.ping(h, target)
                 checks.append({"check": f"{h.name} reaches {label}", "status": GREEN if ok else RED,
                                "detail": f"{target}: {detail}"})

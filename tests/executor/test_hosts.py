@@ -56,10 +56,9 @@ def test_intent_comes_from_nautobot_and_the_gateway_from_the_cabled_svi():
     assert h.derive("dc-srv-01", "server", nautobot()) == INTENT
 
 
-def test_only_servers_by_default_and_branch_hosts_refused_by_name():
-    assert [x.name for x in h.hosts(None, nautobot())] == ["dc-srv-01"]
-    with pytest.raises(h.IntentError, match="DHCP"):
-        h.hosts(["br1-host-01"], nautobot())
+def test_a_server_named_gets_static_intent_and_a_router_is_refused():
+    # branch hosts (role host) are handled too, by executor/dhcp_hosts.py (tests/executor/test_dhcp_hosts.py)
+    assert h.hosts(["dc-srv-01"], nautobot()) == [INTENT]
     with pytest.raises(h.IntentError, match="not Linux devices"):
         h.hosts(["dc-core-01"], nautobot())
 

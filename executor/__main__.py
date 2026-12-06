@@ -17,10 +17,13 @@
         evidence keeps the diff with every secret redacted.
 
     uv run python -m executor hosts --check [node ...]
-        Read-only (design doc §5.9): each Linux node holds its data-plane intent from
-        Nautobot (eth1 up, its address, 10.0.0.0/8 via the gateway, the management
-        default route still on eth0) and reaches its gateway. Every DC server if none
-        named. Changes go only through `orchestrator hosts` (approval and run record).
+        Read-only (design doc §5.9, §5.13): each Linux node holds its data-plane intent
+        from Nautobot and reaches its gateway. A DC server: eth1 up, its address,
+        10.0.0.0/8 via the gateway, the management default route still on eth0. A branch
+        host: a DHCP client per VLAN whose lease is Nautobot's reservation, the per-VLAN
+        rule and route, each gateway reached from its VLAN's address, each name and PTR
+        on both data-plane secondaries. Every DC server and branch host if none named.
+        Changes go only through `orchestrator hosts` (approval and run record).
 
     uv run python -m executor dns render [view]
         Read Nautobot's DNS Models intent for one view (default mgmt) and write the
