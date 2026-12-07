@@ -35,10 +35,10 @@
 |---|---|---|
 | 0–3 | Repo, topology, Nautobot, TACACS+/NTP | Done |
 | 4 | Config generation + deploy (this document, §4) | Done 2026-12-05 |
-| 5 | **DDI: DHCP + DNS + IPAM** (this document, §5), with RADIUS, 802.1X and DHCP snooping (§5.8) | Active |
-| 6 | Backups to Git | Was 5 |
-| 7 | Monitoring and evidence | Was 6 |
-| 8 | README + demo | Was 7 |
+| 5 | **DDI: DHCP + DNS + IPAM** (this document, §5), with RADIUS, 802.1X and DHCP snooping (§5.8) | Done 2026-12-06 (§5.7) |
+| 6 | Backups (`docs/06-backups-design.md`) | Done 2026-12-07 (docs/06 §7) |
+| 7 | Monitoring and evidence | Active |
+| 8 | README + demo | Planned |
 
 `status.json` and the landing page move to eight phases in the first Phase 4 commit.
 

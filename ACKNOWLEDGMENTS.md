@@ -30,8 +30,9 @@ This lab is built from public work by people and organizations who share what th
 - DISA Network Device Management STIG
 - DISA Arista MLS EOS 4.x NDM STIG, V2R2; Router STIG, V2R2; L2S STIG, V2R3 (audit in `docs/04-stig-audit.md`)
 - NIST SP 800-92, *Guide to Computer Security Log Management*; NIST SP 800-52r2 (TLS); NIST SP 800-57 (key sizes)
+- NIST SP 800-53 Rev. 5, CP-9 *System Backup* and CP-9(1) *Testing for Reliability and Integrity* (the backup and restore test in `docs/06-backups-design.md`)
 - PCI DSS v4.0, requirement 10.5.1 (the log-retention benchmark in `docs/05-syslog-design.md`)
-- IETF RFCs 1997, 2136, 2182, 2827, 4271, 4703, 5082, 5424, 5425, 5880, 6996, 7454, 8212, 8573, 8945, 9662
+- IETF RFCs 1997, 2136, 2182, 2827, 4271, 4703, 5082, 5216, 5424, 5425, 5880, 6614, 6996, 7454, 8212, 8573, 8945, 9662
 
 ## Books
 
@@ -40,4 +41,8 @@ This lab is built from public work by people and organizations who share what th
 
 ## Projects
 
-Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; rsyslog; FreeRADIUS; wpa_supplicant (Jouni Malinen); gnmic; Prometheus; Grafana.
+Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; rsyslog; FreeRADIUS; wpa_supplicant (Jouni Malinen); [age](https://github.com/FiloSottile/age) (Filippo Valsorda); [rclone](https://rclone.org/) (Nick Craig-Wood); gnmic; Prometheus; Grafana.
+
+## Services
+
+[Cloudflare R2](https://developers.cloudflare.com/r2/): the off-site copy of the lab's own state, with its bucket lock and lifecycle rules (`docs/06-backups-design.md` §6).

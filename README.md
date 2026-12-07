@@ -9,10 +9,12 @@ published standard.
 [`status.json`](status.json) in this repository.
 
 > **v1 is in progress.** The topology, the source of truth, config generation
-> with deployment, and DDI (DNS, DHCP, IPAM, plus RADIUS and 802.1X) are built and
-> verified: every router is configured from Nautobot by the lab's own executor and
-> orchestrator, and a read-only collector checks DNS and DHCP against Nautobot.
-> Backups and telemetry follow. See the status page for where the build is today.
+> with deployment, DDI (DNS, DHCP, IPAM, plus RADIUS and 802.1X) and backups are
+> built and verified: every router is configured from Nautobot by the lab's own
+> executor and orchestrator, backed up daily and after every change with no secret
+> stored, and a read-only collector checks DNS, DHCP and the backups against
+> Nautobot. Telemetry and evidence follow. See the status page for where the build
+> is today.
 
 ![NetOps Reference Lab v1 topology](docs/img/topology-v1.svg)
 
@@ -80,6 +82,12 @@ Each control is traced to its source in
   by dynamic DNS (RFC 2136, RFC 4703).
 - **802.1X with EAP-TLS** on every branch host port, checked by two RADIUS
   servers over TLS (RFC 6614, DISA STIG), with certificates from dedicated CAs.
+- **Backups:** every router's configuration is taken daily and after each change by
+  Nautobot's Golden Config with a read-only account (DISA ARST-ND-000820), every key
+  and password rewritten to its reference name so no secret is stored, in a private
+  repository. The lab's own secrets store and database are backed up daily, encrypted
+  on the host before they leave, to a locked off-site bucket, with a tested restore
+  (NIST SP 800-53 CP-9). Design: [docs/06-backups-design.md](docs/06-backups-design.md).
 - **A line-by-line STIG audit** of the rendered config against the DISA Arista EOS
   STIGs, with every gap fixed or recorded as a deviation
   ([docs/04-stig-audit.md](docs/04-stig-audit.md)).
@@ -101,15 +109,18 @@ services/           TACACS+ and NTP (Phase 3); Vault, syslog receivers (Phase 4)
                     BIND, Kea, RADIUS, 802.1X supplicants (Phase 5)
 executor/           the only code that writes: config push, DNS, DHCP, certificates
 orchestrator/       approvals, sequencing, verification, rollback, run records
-collector/          read-only checks against intent (DDI check, Phase 5)
+collector/          read-only checks against intent (DDI check, Phase 5; backup check, Phase 6)
+labstate/           the lab's own state: Vault snapshot and Nautobot dump, restore test (Phase 6)
+backup_rules/       rules that keep secrets out of router backups (Phase 6)
 templates/          configuration templates (Phase 4)
-backups/            configuration backups in Git (Phase 6)
 observability/      gNMI telemetry, Prometheus, Grafana (Phase 7)
 ```
 
 ## Run it
 
-What works today: the topology and the source of truth.
+These steps bring up the topology and the source of truth. The services built on
+them (Vault, TACACS+, NTP, syslog, DNS, DHCP, RADIUS, backups) each have their design,
+and how each was built and proven, in [docs/](docs/).
 
 ### Requirements
 

@@ -1,7 +1,7 @@
 # Phase 6: Backups (design)
 
-Status: **proposed, session 21 (2026-12-07)**. Decisions B1-B12 taken by Tony in session 21;
-the build steps (section 8) follow once this document is approved.
+Status: **done 2026-12-07** (section 7: every criterion with its evidence). Decisions B1-B13
+taken by Tony in session 21; built in session 21 (steps a-h) and closed in session 22 (step i), the same day.
 
 Phase 6 makes two kinds of backup:
 
@@ -70,7 +70,7 @@ Two facts from source explain the refusals and the fix:
 | B4 | Nautobot Secrets `lab-backup-username` / `lab-backup-password` (provider HashiCorp Vault, that path) in **Secrets Group `lab-backup`** (Generic). **The seed sets it as the device Secrets Group of every router** (and of every router it creates later, br5 included). Nautobot's Vault policy gains read on that one path; hosts and servers get no group |
 | B5 | **Config Replace rules rewrite every secret value to the reference text the intended configuration already holds** (below). No secret value is stored, compliance (Phase 7) compares the lines equal, and type-7 re-encoding no longer makes a commit |
 | B6 | **Config Removals** only for lines seen changing between two backups of an unchanged router, decided from the first runs. **Result (session 21): none needed.** A second backup of all six committed nothing (`dc7fb7f` stayed the head); each backup equals its intended config apart from EOS's two header lines (`! Command: show running-config`, `! device: … EOS-4.34.0F …`), which don't change between reads and record the EOS release, so they stay |
-| B7 | A **Nautobot scheduled job, daily**, and **a backup of the router after every confirmed push**, asked for by the orchestrator through Nautobot's job API and recorded in the run record. **As built (session 21):** `orchestrator backup-schedule` creates the scheduled job once, crontab `13 7 * * *` in Nautobot's time zone, UTC (02:13 New York in winter, 03:13 in summer; a crontab in UTC because a New York schedule would need `TIME_ZONE` in the image's `nautobot_config.py`). `orchestrator push` asks for the router's backup once the push is confirmed (`orchestrator/backup.py`): green only when the job succeeded and the router's last success is that run; red or grey goes in the record and never changes the push's outcome. Only a push needs it: a BGP rekey or a certificate renewal changes no backed-up text, because every key in a backup is a reference |
+| B7 | A **Nautobot scheduled job, daily**, and **a backup of the router after every confirmed push**, asked for by the orchestrator through Nautobot's job API and recorded in the run record. **As built (session 21):** `orchestrator backup-schedule` creates the scheduled job once, crontab `13 7 * * *` in Nautobot's time zone, UTC (02:13 New York in winter, 03:13 in summer; a crontab in UTC because a New York schedule would need `TIME_ZONE` in the image's `nautobot_config.py`). `orchestrator push` asks for the router's backup once the push is confirmed (`orchestrator/backup.py`): green only when the job succeeded and the router's last success is that run; red or grey goes in the record and never changes the push's outcome. Only a push needs it: a BGP rekey or a certificate renewal changes no backed-up text, because every key in a backup is a reference. **Session 22:** the record also names `file_commit`, the commit on `origin/main` of `netops-lab-backups` that holds the router's file after the job (`git log -1 -- <site>/<router>.cfg` after a fetch), so it names the backup commit even when the job had nothing to commit (criterion 4); a backup whose holding commit can't be read is grey |
 | B8 | **No standing approval**: a backup reads routers and writes to Git only |
 | B9 | Backups stay in **`netops-lab-backups`** (private: EOS shows keys reversibly), site folders beside `runs/`. The run-record code already pulls with `--rebase` before it pushes. The public repo's empty `backups/` placeholder and its README line are removed |
 | B10 | **In scope: the lab's own state.** A Vault Raft snapshot and a Nautobot PostgreSQL dump, on a schedule, encrypted with `age`, kept off the NUC in **Cloudflare R2** (section 6), each with a tested restore |
@@ -179,6 +179,32 @@ offline tests), run by `ops/systemd/netops-lab-backup.timer`:
   with a manifest of sizes and SHA-256; uploads use unique UTC names (the lock refuses overwrites) under
   `vault/`, `nautobot/` and `manifests/`, and each is listed back at the same size. Every part runs
   on its own: a sealed Vault still lets the dump run and upload.
+- **h5** `ops/systemd/netops-lab-backup.{service,timer}`: daily 01:43 New York, `Persistent=true`
+  (a run missed while the NUC was off runs at the next start), installed in `/etc/systemd/system/`
+  like the renewal and clock-watch timers. Anything not green leaves
+  `lab-state-backup-<time>-<STATUS>.txt` in Downloads. First run under systemd 2026-12-07 15:52Z: green.
+- **h6** `uv run python -m labstate restore-test` (`labstate/restore.py`, 9 offline tests), by hand,
+  with Tony at the keyboard: it restores **from R2**, never from the local copy. The newest manifest
+  and its two files are downloaded and checked against the manifest's SHA-256; the `age` private key
+  is pasted at a hidden prompt and handed to `age` through a pipe, never written to a file. Both
+  restores run in throwaway containers with no network (`--network none`), removed at the end
+  whatever happens. Vault: the snapshot is restored with `-force` into a throwaway Vault, which is then
+  sealed under the lab's own keys; Tony types 2 of the 3 unseal keys and the admin password at Vault's
+  own prompts; pass = unsealed, known paths present (metadata only), and the CA certificates of
+  `pki_int`, `pki_kea` and `pki_8021x` identical to live. Nautobot: the dump into a throwaway
+  PostgreSQL with `pg_restore --exit-on-error`; pass = the same tables as live and the same row counts
+  in the intent tables. Evidence file `restore-test-<time>-<STATUS>.txt` in Downloads.
+  **First green run 2026-12-07 16:15Z** (`20261207T161541Z`, from manifest `manifest-20261207T155212Z.json`).
+  Learned on the first live runs (four red, each fixed before the green one):
+  - the throwaway Vault must be initialised with the **same seal shape** as the source (3 shares,
+    threshold 2): a 1-of-1 seal refuses the source's 33-byte shares ("invalid key size 33");
+  - it must carry the source's **Raft node ID** (`vault-01`): the snapshot's Raft configuration names
+    that node as the only voter;
+  - the unseal keys go to **Vault's own CLI prompt** (`docker exec -it … vault operator unseal`):
+    `vault write sys/unseal key=-` and a raw POST were both refused with an unexplained 400. The output
+    of a `docker exec -it` prompt is never captured: with `-t` the prompt travels on stdout;
+  - right after unsealing the restored node reports `standby` and names the live address for a moment
+    (harmless with `--network none`); it takes leadership within a second.
 - **Measured, first run 2026-12-07 15:46Z (all green):** snapshot 233,059 bytes (233,307
   encrypted), dump 1,683,478 bytes (1,684,078 encrypted): about 1.9 MB a day, about 57 MB for 30
   days in R2 (under 1% of the free 10 GB-month).
@@ -203,7 +229,9 @@ token `netops-lab-state-upload` (Object Read & Write, this bucket only, no IP fi
 
 Tony does the Cloudflare dashboard steps (turn on R2 — the checkout may ask for a payment method even
 inside the free tier; create the bucket, the lock and lifecycle rules, and the token). The token goes
-into Vault without passing through the chat.
+into Vault without passing through the chat. **The token expires 2027-12-07:** before then, a new
+token in the dashboard, then `sh services/vault/load-r2-key.sh --replace`, then
+`sh services/tests/check_r2.sh`.
 
 ### Restore test (CP-9(1))
 
@@ -214,19 +242,64 @@ A script restores both from **the copy in R2**, not the local one:
 Decrypting needs the `age` private key, typed or pasted by Tony for that run and never saved. Nothing
 touches the live services.
 
-## 7. Done when
+## 7. Done when (evidence, session 22)
 
 1. Every Active router has a backup in `netops-lab-backups` from the scheduled job, taken as
    `svc-backup` over eAPI with the router's lab certificate verified.
+   - **Evidence:** a run of the same job through Nautobot's own scheduler, with nobody pressing
+     anything: scheduled job `de9d47ce` ("Scheduled backup proof 20261207T1654Z", interval `future`,
+     the daily job's data: platform `arista_eos`), job result `361da4b9`, SUCCESS at 16:54:00Z in 2 s;
+     every router's last attempt succeeded at 16:54:01Z (`backups-check-20261207T165529Z`, 30 of 30
+     green). The daily crontab (`custom 13 7 * * * UTC`, the same job and data) fires for the first time
+     on 2026-12-08 at 07:13Z: checked the next morning, it does not hold up the close. Login and TLS: the device
+     Secrets Group `lab-backup` (svc-backup) on all six (`login` green in every backup check);
+     config context `lab-nornir` sets `transport https`, `force_no_enable` and `enforce_verification`,
+     and the worker trusts the image's CAs plus the lab root (B2). The same settings with only the
+     system trust store are refused (section 2, `collector_read_check.py` case E).
 2. No backup holds a secret value (backup check), and the CI rule test passes for every router.
+   - **Evidence:** `collector backups` 2026-12-07T14:51Z, 30 of 30 green, `secrets` green on all six
+     (no type-7 value, no hash, no `<removed>` line), and again at 16:55:29Z after the scheduled run,
+     30 of 30. `tests/backup_rules/` (17 tests) green in CI on every Phase 6 commit (runs #104-#112).
 3. A second run on unchanged routers commits nothing.
+   - **Evidence:** the second backup of all six on 2026-12-07 left the backups repository's head at
+     `dc7fb7f` (B6: no Config Removals needed).
 4. A push is followed by a backup of that router; the run record names the backup commit.
+   - **Evidence:** push `R20261207T150745Z-br1-rtr-01-9bc0` (confirmed): backup green, job result
+     `7f84b438`, "no change to commit" (br1 unchanged, as criterion 3). That record has no commit to
+     name, so the record gained `file_commit` (B7, session 22, `5b93f7e`). Push
+     `R20261207T165606Z-br1-rtr-01-3678` (confirmed) after that change: backup green, "no change to
+     commit; br1/br1-rtr-01.cfg at dc7fb7f". The new-commit path is also
+     proven offline (`test_a_successful_backup_is_green_and_names_the_commit`). The earlier push
+     `R20261207T145932Z-br1-rtr-01-eeb3` has no backup field: it ran before step g was committed (15:07Z).
 5. A router that can't be reached or logged into shows **red** in the backup check, never green;
    no data shows **grey**.
+   - **Evidence:** `services/tests/check_backups_red.py`, 2026-12-07 17:01Z, PASS 14 of 14
+     (`backups-red-proof.txt`): br4 without its device Secrets Group showed `login` red; the backup
+     asked for as a push asks for it was red ("job SUCCESS; last attempt 17:01:14Z, last success
+     16:54:01Z"); Golden Config recorded the failed attempt, so `attempt` turned red too; every other
+     router stayed green. With the group back, br4 was backed up green (`br4/br4-rtr-01.cfg at
+     dc7fb7f`) and all 30 checks were green again; a seed rerun then showed `0 created, 0 updated`
+     (910 unchanged), so the group was put back exactly as the seed sets it. Grey (no attempt, stale, not Active, Nautobot or Git
+     unreadable) is proven by the offline tests in `tests/collector/test_backups.py` (16), not live: a
+     live grey would mean stopping Nautobot.
 6. `svc-backup` can't configure (check_tacacs.py), Nautobot's policy reads only `svc-backup`
    among the accounts (check_vault.py), and Golden Config's deploy is still off.
+   - **Evidence:** `check_tacacs.py` 30 of 30 (step a: svc-backup's `show` allowed, `configure` and
+     `enable` refused, on both servers); `check_vault.py` and the step b read-back, 10 of 10 (Nautobot
+     reads svc-backup and no other account; the executor and the collector can't read it);
+     `check_apps.sh` 2026-12-07, 8 of 8, including "Golden Config deploy/plan off, postprocessing on".
 7. Vault snapshot and Nautobot dump run on schedule, encrypted, are in R2 under the lock and lifecycle rules, and both restore tests (from R2) pass.
+   - **Evidence:** two runs on 2026-12-07, both green: 15:46Z by hand, and 15:52Z as the systemd
+     service the timer starts (journal: `20261207T155212Z (UTC): GREEN`). The timer is enabled; its
+     first firing is 2026-12-08 at 01:43 New York (`systemctl list-timers`): checked the next morning,
+     it does not hold up the close. `check_r2.sh`: upload and list
+     work, delete refused by the 7-day lock, bucket listing refused. Restore test from R2
+     `20261207T161541Z`: GREEN (Vault and Nautobot, section 6, h6).
 8. Docs, README, ACKNOWLEDGMENTS (if a new source), `status.json` phase 6 done, in the same push.
+   - **Evidence:** this push: docs/06 (this section, h5-h6 as built, B7 `file_commit`), docs/02 §2,
+     README (backups, the layout without the empty `backups/` placeholder, B9), ACKNOWLEDGMENTS
+     (age, rclone, Cloudflare R2, NIST SP 800-53 CP-9, RFC 5216 and 6614), `status.json` phase 6 done
+     and phase 7 active.
 
 ## 8. Build order
 
@@ -240,7 +313,7 @@ touches the live services.
 | f | `collector backups` and its offline tests |
 | g | The daily scheduled job in Nautobot; the orchestrator's post-push backup and run-record field |
 | h | Vault snapshot and Nautobot dump: `age` key pair (Tony), R2 bucket, lock, lifecycle and token (Tony, dashboard), `snapshot` AppRole (root ceremony), timer, restore tests |
-| i | Close: done criteria with evidence, docs, README, `status.json` |
+| i | Close: done criteria with evidence, docs, README, `status.json`. Added at the close: the post-push backup names the commit holding the file (criterion 4), and a live red proof (`check_backups_red.py`, criterion 5) |
 
 ## Sources
 
