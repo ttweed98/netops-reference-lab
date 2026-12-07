@@ -3,8 +3,9 @@
 Status: **approved, session 23 (2026-12-07)**. Decisions M1-M12 taken by Tony in session 23, all as
 recommended; the build steps (section 9) follow in order, each proven before the next. **Steps a, b
 and c done** (sections 10-12): the paths cEOS serves, the gNMI call names, a gap in the routers found
-and closed (every gNMI call now authorized per call through TACACS+). **Step d built, proof pending**
-(section 13): the observability stack.
+and closed (every gNMI call now authorized per call through TACACS+). **Step d done** (section 13):
+the observability stack runs, all six routers stream over verified TLS, and missing telemetry is
+grey (proven by stopping gnmic).
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -255,7 +256,7 @@ and startup config hashes the same before and after, nothing pending, gNMI back 
   record for that reason, fixed before the round); `executor diff` prints the section
   `management api gnmi` as `anagement api gnmi` (cosmetic, carried).
 
-## 13. Step d: as built (2026-12-07; proof pending)
+## 13. Step d: as built and proven (2026-12-07)
 
 **What runs** (`observability/compose.yaml`, project `netops-observability`, on `netops-mgmt`):
 
@@ -295,7 +296,7 @@ keeps 90 days. Rules come in steps f and h (`observability/prometheus/rules/`, e
 receiver is step h). **Grafana** provisions its data source and a first per-router dashboard
 ("Router (telemetry)") from `observability/grafana/`; the evidence dashboard is step f.
 
-### Decisions taken in the build (for Tony's review)
+### Decisions taken in the build (approved by Tony, session 24)
 
 | # | Decision | Why |
 |---|---|---|
@@ -310,7 +311,7 @@ Changing Grafana's admin password later (never on a command line): write a new v
 (it keeps the secret and re-renders the file), then have Grafana take the password from that file:
 `docker exec netops-observability-grafana-1 sh -c 'grafana cli admin reset-admin-password --password-from-stdin < /run/secrets/grafana_admin'`.
 
-### Proof (to run; section 8 criterion 1)
+### Proof (section 8 criterion 1, first half)
 
 `uv run python observability/tests/check_telemetry.py --grey`:
 1. every router in `targets.yaml` has its gNMI session up in gnmic's own metrics, and Prometheus
@@ -320,7 +321,29 @@ Changing Grafana's admin password later (never on a command line): write a new v
 3. gnmic stopped: past the limit every router check is grey and none green; started again: all
    green again.
 
-Results: (pending).
+Results (`telemetry-check-20261207T232216Z`, then `-232308Z` with `--grey`; both PASS):
+
+| Part | Result |
+|---|---|
+| 1-2 telemetry flowing | 46 of 46 green: 4 gnmic endpoints scraped; per router the gNMI session up, every expected BGP session Established (18 session ends: 2 per branch, 5 per core) and fresh, port admin and oper state and CPU streaming |
+| 3a gnmic stopped 80 s | 46 of 46 grey, 0 green, 0 red: every endpoint unscraped (`up` 0), every router "no fresh" data |
+| 3b gnmic started again | all 46 green after 20 s |
+
+Also seen on the first start (23:17Z): gnmic read svc-telemetry's login from Vault (the password
+appears in no log), added all six targets with `insecure=false` and `skip-verify=false`, and
+Prometheus showed all 7 jobs up. Ports the branch containers lack (Ethernet4-7) stream admin down
+and no oper state, as step a found. cEOS reports the host's CPUs and memory (about 20 CPUs, 32 GiB:
+the container shares the host kernel, as with the clock, DV-10).
+
+Before it: the seed added the four addresses with an A and a PTR record each (12 created, rerun
+`0 created, 0 updated, 922 unchanged`); `orchestrator dns mgmt` published them
+(`R20261207T225621Z-dns-mgmt-0995`, both secondaries answering, serials equal);
+`issue-telemetry-approle.sh` and `load-grafana-admin.sh` wrote `observability/.env` and
+`observability/secrets/grafana-admin` (Vault version 1); `collector targets --check` matched
+Nautobot. Found at the first build: an `ARG` used in a `FROM` line must come before the first
+`FROM` (the gnmic Dockerfile had it between the two; fixed). Criterion 1's second half (an
+unreachable router, rather than a stopped gnmic) is proven with the `link` and `bfd` red proofs in
+step f, where the recording rules turn a target's `gnmic_target_up` 0 into grey checks.
 
 ### Runbook
 
