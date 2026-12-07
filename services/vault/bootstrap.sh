@@ -45,6 +45,7 @@ role() {
 role nautobot  10.255.100.10/32,10.255.100.11/32
 role executor  10.255.255.254/32
 role collector 10.255.255.254/32
+role snapshot  10.255.255.254/32   # lab-state backup (docs/06 §6)
 role services  10.255.100.21/32,10.255.100.22/32,10.255.100.31/32,10.255.100.32/32
 
 # 6. Named operator. Logs in only from inside this container (docker exec on
