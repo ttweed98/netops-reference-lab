@@ -69,17 +69,22 @@ def intent_rules(expected_dir: Path = EXPECTED) -> list[dict]:
                 if "get_secret_by_secret_group_name" in line:
                     raise ValueError(f"{path.name}: a secret line this script does not know: {line.strip()[:60]}")
                 continue
-            # re.escape also escapes spaces; a space is not special here, so keep it readable
-            regex = "^" + re.escape(f"{m['head']} {DEVICE_FORM[m['form']]}").replace("\\ ", " ") + r" \S+$"
+            # The line's start (indent included) is captured and put back with \1: Nautobot trims
+            # leading and trailing spaces from text it stores, so a replacement must never start
+            # with the indent (session 21: br1's BGP lines lost theirs). re.escape also escapes
+            # spaces; a space is not special here, so keep it readable.
+            head = re.escape(m["head"]).replace("\\ ", " ")
+            regex = f"^({head}) {re.escape(DEVICE_FORM[m['form']])}" + r" \S+$"
             if by_regex.setdefault(regex, line) != line:
                 raise ValueError(f"{path.name}: one router line, two intended lines: {m['head'].strip()}")
     rules = []
     for n, (regex, line) in enumerate(sorted(by_regex.items(), key=lambda kv: kv[1].strip()), start=1):
         m = SECRET_LINE.match(line)
+        ref = line[len(m["head"]) + 1:]  # "0 {{ ... }}" or "sha512 {{ ... }}"
         rules.append({
             "name": f"10-intent-{n:02d} {m['head'].strip()}"[:255],
             "regex": regex,
-            "replace": line.replace("\\", "\\\\"),  # re.sub template: the intended line, literally
+            "replace": "\\1 " + ref.replace("\\", "\\\\"),  # re.sub template: the start, then the reference
             "description": f"Secrets Group {m['group']}: the router's value becomes the intended reference",
         })
     return rules

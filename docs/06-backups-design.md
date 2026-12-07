@@ -97,6 +97,9 @@ Rules as code, like `compliance/arista_eos.yml` (built session 21):
 - `backup_rules/arista_eos.yml` is **generated** by `nautobot/setup/backup_rules.py` from the
   intended configs in `tests/expected/` (rendered from Nautobot intent, so the neighbor → Secrets
   Group mapping comes from BGP Models): one `10-intent-NN` rule per distinct secret line, 21 today.
+  Each rule captures the start of the line (indent included) and puts it back with `\1`:
+  Nautobot trims leading and trailing spaces from text it stores, so a replacement that began
+  with the indent lost it (br1's first backup, session 21; a test now applies the rules trimmed).
   It holds regexes and Secrets Group names only, never a value. `backup_rules.py --apply` loads it
   into Golden Config's Config Replaces (creates, corrects, and removes only its own rules).
 - **Catch-all rules** `90-catchall-01/02` run after them (Golden Config applies rules in name

@@ -26,8 +26,11 @@ ROUTERS = sorted(p.stem for p in EXPECTED.glob("*.cfg"))
 
 
 def rules_in_golden_config_order() -> list[dict]:
+    """As Golden Config applies them: ordered by name, and as Nautobot stores them, trimmed
+    (its API strips leading and trailing spaces from text fields)."""
     data = yaml.safe_load(backup_rules.RULES_FILE.read_text())
-    return [{"regex": r["regex"], "replace": r["replace"]} for r in sorted(data["rules"], key=lambda r: r["name"])]
+    return [{"regex": r["regex"].strip(), "replace": r["replace"].strip()}
+            for r in sorted(data["rules"], key=lambda r: r["name"])]
 
 
 def as_router_shows_it(intended: str) -> str:
@@ -98,6 +101,13 @@ def test_an_unknown_secret_line_in_intent_stops_the_generator(tmp_path):
     (tmp_path / "x.cfg").write_text('snmp-server user x 7 {{ "lab-x" | get_secret_by_secret_group_name("key") }}\n')
     with pytest.raises(ValueError):
         backup_rules.intent_rules(tmp_path)
+
+
+def test_no_rule_starts_or_ends_with_a_space():
+    """Nautobot trims stored text, so a leading indent in a replacement would be lost."""
+    for r in yaml.safe_load(backup_rules.RULES_FILE.read_text())["rules"]:
+        for field in ("name", "regex", "replace", "description"):
+            assert r[field] == r[field].strip(), f"{r['name']}: {field}"
 
 
 def test_regexes_compile_and_replacements_reference_only_their_groups():
