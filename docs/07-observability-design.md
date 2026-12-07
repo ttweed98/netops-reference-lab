@@ -235,6 +235,25 @@ and startup config hashes the same before and after, nothing pending, gNMI back 
   `check_vault.py` all passed: executor and collector cannot read svc-telemetry.
 - These take effect on the routers only with step c, when they authorize each gNMI call.
 
+## 12. Step c: as built (2026-12-07)
+
+- **Template** (`templates/arista_eos/mgmt.j2`): `authorization requests` and `accounting requests`
+  under the gNMI transport, after `ip access-group`; two CI must-haves fail the build if either is
+  dropped. Candidate check on all six: 0 differences from EOS's own version, every hash unchanged.
+  Golden Config intended 6 of 6 identical.
+- **Push round** (one router at a time, commit confirm 120 s, each backed up green after):
+  br3 `R20261207T220536Z-br3-rtr-01-f04e`, br1 `R20261207T221156Z-br1-rtr-01-56f9`,
+  br2 `R20261207T221233Z-br2-rtr-01-e923`, br4 `R20261207T221401Z-br4-rtr-01-0fb4`,
+  dc-core-02 `R20261207T221446Z-dc-core-02-9c2e`, dc-core-01 `R20261207T221524Z-dc-core-01-6b6a`.
+  Each diff: the two gNMI lines plus the known type-7 re-encoding of the TACACS+ and NTP keys (M11).
+- **Proof** (`tests/ceos/gnmi_role_check.py`, 22:17:04Z, 48 of 48 on six routers): svc-telemetry Get
+  served and Set refused; svc-collector and svc-backup refused any gNMI; svc-executor Get served and
+  Set refused (`PermissionDenied`); every running config unchanged; TACACS+ accounted each
+  svc-telemetry Get with its RPC. The gap of section 10 is closed (docs/04 ARST-ND-000550).
+- Found: tac_plus-ng separates log fields with tabs (the first role check missed the accounting
+  record for that reason, fixed before the round); `executor diff` prints the section
+  `management api gnmi` as `anagement api gnmi` (cosmetic, carried).
+
 ## Sources
 
 - NAF Framework: https://reference.networkautomation.forum/Framework/Framework/

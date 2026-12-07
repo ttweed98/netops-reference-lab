@@ -159,7 +159,8 @@ def main():
         for c in TACACS:
             q = subprocess.run(["docker", "logs", "--since", started, c], capture_output=True, text=True, timeout=30)
             acct += [ln.strip() for ln in (q.stdout + q.stderr).splitlines()
-                     if f" {x.ip} " in f" {ln} " and "svc-telemetry" in ln and "rpc=/gnmi.gNMI/Get" in ln]
+                     if x.ip in ln.split() and "svc-telemetry" in ln.split() and "rpc=/gnmi.gNMI/Get" in ln]
+            # tac_plus-ng separates its log fields with tabs: match whole fields, not " ip "
         rec["accounting"] = acct[-3:]
         check("TACACS+ accounted svc-telemetry's Get from this router", bool(acct), f"{len(acct)} records")
         failed += fails[0]
