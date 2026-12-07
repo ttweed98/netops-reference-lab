@@ -8,10 +8,11 @@ published standard.
 **Live build status:** [devnetauto.com/lab](https://devnetauto.com/lab), read from
 [`status.json`](status.json) in this repository.
 
-> **v1 is in progress.** The topology, the source of truth and config
-> generation with deployment are built and verified: every router is configured
-> from Nautobot by the lab's own executor and orchestrator. DHCP/DNS, backups and
-> telemetry follow. See the status page for where the build is today.
+> **v1 is in progress.** The topology, the source of truth, config generation
+> with deployment, and DDI (DNS, DHCP, IPAM, plus RADIUS and 802.1X) are built and
+> verified: every router is configured from Nautobot by the lab's own executor and
+> orchestrator, and a read-only collector checks DNS and DHCP against Nautobot.
+> Backups and telemetry follow. See the status page for where the build is today.
 
 ![NetOps Reference Lab v1 topology](docs/img/topology-v1.svg)
 
@@ -21,8 +22,10 @@ An enterprise WAN in hub-and-spoke form, running on [containerlab](https://conta
 
 - **2 data center cores** and **5 branch routers** (Arista cEOS), every branch
   dual-homed to both cores over eBGP.
-- **One Linux host per branch** (one sub-interface per VLAN) and **one DC server**,
-  so there is real traffic and real endpoints to observe.
+- **One Linux host per branch** (eight VLANs, each with a DHCP lease and an
+  802.1X-authenticated port) and **three DC servers** running Kea DHCP (an HA pair
+  with dynamic DNS) and BIND (a hidden primary and two secondaries), so there is
+  real traffic and real endpoints to observe.
 - **Out-of-band management** for every device, in a dedicated management VRF.
 - **Nautobot** as the source of truth. Nornir renders and pushes configuration from
   it; Nautobot itself never touches the network.
@@ -70,6 +73,13 @@ Each control is traced to its source in
   and **time** from two authenticated NTP servers (NSA guidance).
 - **Logging** to two syslog receivers over mutual TLS (RFC 5425, NSA guidance,
   DISA STIG), with certificates from the lab's own CA in Vault.
+- **DNS** for both planes from a hidden primary and two secondaries, authoritative
+  only, zone transfers signed (NIST SP 800-81r3), with every record from Nautobot.
+- **DHCP** from a Kea hot-standby pair through the branch relays, with DHCP
+  snooping and option 82 on the branch gateways, and each client's name published
+  by dynamic DNS (RFC 2136, RFC 4703).
+- **802.1X with EAP-TLS** on every branch host port, checked by two RADIUS
+  servers over TLS (RFC 6614, DISA STIG), with certificates from dedicated CAs.
 - **A line-by-line STIG audit** of the rendered config against the DISA Arista EOS
   STIGs, with every gap fixed or recorded as a deviation
   ([docs/04-stig-audit.md](docs/04-stig-audit.md)).
@@ -82,12 +92,16 @@ Every tool and image is pinned to an exact version, with image digests, in
 
 ```
 docs/               design, standards references, topology diagram
-topology/           containerlab topology (13 nodes, 17 links)
+topology/           containerlab topology (15 nodes, 19 links)
 nautobot/           Nautobot in Docker Compose
   seed/             the intent: sites.yaml, and seed.py that loads it
 standards/          pinned versions
 status.json         build status shown on the project page
-services/           TACACS+ and NTP (Phase 3), Vault, syslog receivers (Phase 4)
+services/           TACACS+ and NTP (Phase 3); Vault, syslog receivers (Phase 4);
+                    BIND, Kea, RADIUS, 802.1X supplicants (Phase 5)
+executor/           the only code that writes: config push, DNS, DHCP, certificates
+orchestrator/       approvals, sequencing, verification, rollback, run records
+collector/          read-only checks against intent (DDI check, Phase 5)
 templates/          configuration templates (Phase 4)
 backups/            configuration backups in Git (Phase 6)
 observability/      gNMI telemetry, Prometheus, Grafana (Phase 7)

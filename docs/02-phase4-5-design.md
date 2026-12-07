@@ -486,6 +486,7 @@ The management plane and the data plane never route to each other, so each has i
 | HA (I6) | Each server hot-standby with its partner in touch |
 | Evidence (I7) | Each check carries its source (server, query) and when it was read (UTC); the run is green only when every check is, red when any is red, else grey; `ddi-check-<time>.txt` and `.json` in Downloads; exit 0 only when green; no run record (it changes nothing) |
 | Proof (I8) | `services/tests/check_ddi_grey.py`: green; a data secondary stopped makes its DNS checks grey and the run grey, everything else green; started, green again; the Kea standby stopped makes its checks grey and the run not green; started, green again. Then §5.7 walked through and Phase 5 closed |
+| Proven (2026-12-07 UTC) | Vault ceremony read-back 11 of 11 (`kea-collector` client only, 1 hour; the collector lacks `kea-executor`, `pki_int` and `pki_8021x`). First live run red: 96 false reds because Kea's API returns lease hostnames without the final dot, every DNS answer itself right; fixed (`0c316b7`). Then **562 checks, 562 green** in 19 s: mgmt serials 4, mgmt records 54 + 54, data serials 12, data records 122 + 122, Kea 33 per server (HA and 32 reservations), DDNS names 64 per data secondary. **`check_ddi_grey.py` 9 of 9:** dns-dc-srv-02 stopped: exactly its 192 checks grey, the other 370 green, the run grey; started: green in 18 s. kea-dc-srv-02 stopped: exactly its 33 checks grey, the run grey; started: green in 18 s (HA hot-standby again) |
 
 ### 5.6 For the demo
 
@@ -500,6 +501,18 @@ When br5 comes up, its host gets a lease from Kea, its name is registered by D2 
 - Routers: DHCP relay to both Kea servers on every routed LAN VLAN; DHCP snooping with option 82 on the branch gateways, proven live (Kea sees option 82) or recorded as a deviation; VLAN 1 suspended; DNS client lines and `logging format hostname fqdn` (clears the certificate hostname note, §4.11)
 - Two RADIUS servers over mutual TLS; 802.1X with EAP-TLS on every branch host port, proven live: a host with a lab certificate is authorised, one without is refused, and either RADIUS server alone is enough
 - Loop guard globally; ARST-L2-000030/000100/000110 recorded as DV-11 and ARST-L2-000210 as DV-12 (`docs/04`, all 18 L2S rules read from DISA's zip)
+
+**Phase 5 done (closed 2026-12-06), each criterion with its evidence:**
+
+| Criterion | Evidence |
+|---|---|
+| Both planes: hidden primary + 2 secondaries, TSIG transfers, recursion off | §5.10; `check_dns.sh` mgmt 29 of 29, data 55 of 55 (signed transfers, NOTIFY, recursion refused, unsigned update refused); the DDI check: every zone's serial equal on both secondaries of both planes |
+| Kea HA through the relays; failover tested with one server stopped | §5.11, §5.13; `check_kea.sh` 43 of 43 with all 32 real clients (take-over 54-64 s, return ~24 s); the DDI check: both servers hot-standby, all 32 reservations on both |
+| Every Nautobot record resolves forward and reverse; DDNS names registered and removed with leases | §5.12; the DDI check: 352 record checks green on four secondaries, 128 DDNS name checks green; `check_kea.sh`: names gone 3-4 s after a release |
+| Check tool all green; a stopped server turns its checks grey, never green | §5.5: 562 of 562 green; `check_ddi_grey.py` 9 of 9 |
+| Routers: relay to both Kea servers, snooping with option 82 proven live, VLAN 1 suspended, DNS client lines and `logging format hostname fqdn` | §5.8, §5.14; `snooping_check.py` (option 82 from snooping: `Ethernet3:<vid>` + router MAC, stored by Kea); push verify's DNS check on all six routers |
+| Two RADIUS servers over mutual TLS; 802.1X EAP-TLS on every branch host port, proven live | §5.16; `check_radius.py` 22 of 22; `dot1x_check.py` on br3 (authorised in 4.3 s, a logged-off or vanished host blocked, each server alone enough, both down fail closed); br1-br4 in force; renewal proven with no traffic gap (h7) |
+| Loop guard; DV-11 and DV-12 recorded | §5.8; `docs/04` |
 
 ### 5.8 Access control and layer-2 protections (decided 2026-12-05)
 
