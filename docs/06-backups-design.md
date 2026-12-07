@@ -1,0 +1,211 @@
+# Phase 6: Backups (design)
+
+Status: **proposed, session 21 (2026-12-07)**. Decisions B1-B12 taken by Tony in session 21;
+the build steps (section 8) follow once this document is approved.
+
+Phase 6 makes two kinds of backup:
+
+1. **Router configurations**, taken by Nautobot's Golden Config backup job and committed to the
+   private repository `netops-lab-backups`, every day and after every confirmed push.
+2. **The lab's own state**: a Vault Raft snapshot and a Nautobot database dump, copied off the NUC,
+   with a restore test for each.
+
+## 1. Where this sits in the framework
+
+| NAF block | Role in Phase 6 | Clause met |
+|---|---|---|
+| Collector | Golden Config's backup job reads each router's running configuration over eAPI with a read-only account | Collector: "MUST include capabilities for retrieving live data from the network using read interfaces" |
+| Observability | Every backup is a Git commit: the configuration history of each router, queryable by Git and by Golden Config | Observability: "MUST support historical data persistence" |
+| Intent | The login, its Secrets Group and the replacement rules come from Nautobot; nothing is typed per router | Intent: "SHOULD provide a consistent and unified view of the desired state" |
+| Executor | Not involved. Golden Config's deploy stays off; only the executor writes, as `svc-executor` | (read and write paths stay separate, docs/02 §1) |
+| Orchestration | After a confirmed push, the orchestrator asks Nautobot to back up that router and records the result | (docs/02 §4.7, evidence after the change) |
+
+NAF says nothing about configuration backups as such. The requirement comes from **DISA
+ARST-ND-000820** (back up the configuration when it changes; docs/04 assigns it to Phase 6) and,
+for the lab's own state, **NIST SP 800-53 CP-9** (system backup, with restore tested: CP-9(1)).
+
+## 2. How Golden Config takes a backup (read from source, versions in the image)
+
+nautobot-golden-config 3.1.0, nautobot-plugin-nornir 3.4.0, nornir-nautobot 5.0.1, NAPALM 5.2.0,
+pyeapi 1.0.4, netutils 1.19.2:
+
+1. The job "Backup Configurations" runs in the Nautobot worker (`10.255.100.11`, on `netops-mgmt`),
+   for the devices in the Golden Config setting's scope (dynamic group, platform `arista_eos`).
+2. It pulls the backup repository, then for each router:
+   - optional connectivity test (`backup_test_connectivity`, on by default): a TCP connect to the
+     device's port, **22 unless the device's config context sets `tcp_port`**;
+   - the login comes from **the Secrets Group assigned to the device** (`CredentialsNautobotSecrets`):
+     access type Generic, secret types `username` and `password`. No group, no login;
+   - Golden Config's default framework is NAPALM for every platform: NAPALM's EOS driver runs
+     `show running-config` over eAPI;
+   - **Config Removals** run first (netutils `clean_config`), then **Config Replaces**
+     (netutils `sanitize_config`: `re.sub` with `re.MULTILINE`, backreferences allowed);
+   - the result is written to `{{obj.location.name|slugify}}/{{obj.name}}.cfg`.
+3. Changed files are committed and pushed. Golden Config also records, per device, the last
+   backup attempt and the last success (`backup_last_attempt_date`, `backup_last_success_date`).
+
+### Proven on br1 (session 21, `tests/ceos/collector_read_check.py`)
+
+| Case | Result |
+|---|---|
+| eAPI, lab certificate verified, `show running-config`, no `enable` | read: 354 lines, hostname present |
+| eAPI, `enable` first (pyeapi's default) | refused: TACACS+ command authorization denies `enable`, even at privilege 15 |
+| NAPALM `get_config` as Golden Config is installed | refused at `enable` |
+| NAPALM with `force_no_enable` and `enforce_verification`, lab root trusted | read: same SHA-256 as the first case |
+| The same with only the system trust store | refused: certificate verify failed |
+
+Two facts from source explain the refusals and the fix:
+- nautobot-plugin-nornir puts the device secret in NAPALM's `optional_args.secret`; the EOS driver
+  reads only `enable_password`, so pyeapi sends a bare `enable` before every command.
+- NAPALM's EOS driver takes `force_no_enable`; pyeapi takes `enforce_verification` (without it,
+  pyeapi uses an unverified TLS context).
+
+## 3. Decisions (Tony, session 21)
+
+| # | Decision |
+|---|---|
+| B1 | NAPALM `optional_args` in `nautobot_config.py`: `transport: https`, **`force_no_enable: true`**, **`enforce_verification: true`**. No TACACS+ change: the read-only profile keeps `show` and `terminal` only |
+| B2 | The worker trusts the lab root through a **mounted CA bundle** (the image's public CAs plus the lab root) and `SSL_CERT_FILE` on the **worker only**; no image rebuild. Proven on the worker before it is relied on: Git to GitHub and the Vault secrets provider keep working |
+| B3 | A **dedicated read-only TACACS+ account `svc-backup`**, used only by Nautobot: same `read-only` profile as `svc-collector`; its own password in Vault (`secret/lab/aaa/accounts/svc-backup`). Accounting shows which system logged in; each account is rotated or revoked alone |
+| B4 | Nautobot Secrets `lab-backup-username` / `lab-backup-password` (provider HashiCorp Vault, that path) in **Secrets Group `lab-backup`** (Generic). **The seed sets it as the device Secrets Group of every router** (and of every router it creates later, br5 included). Nautobot's Vault policy gains read on that one path; hosts and servers get no group |
+| B5 | **Config Replace rules rewrite every secret value to the reference text the intended configuration already holds** (below). No secret value is stored, compliance (Phase 7) compares the lines equal, and type-7 re-encoding no longer makes a commit |
+| B6 | **Config Removals** only for lines seen changing between two backups of an unchanged router, decided from the first runs |
+| B7 | A **Nautobot scheduled job, daily at 02:13 New York**, and **a backup of the router after every confirmed push**, asked for by the orchestrator through Nautobot's job API and recorded in the run record |
+| B8 | **No standing approval**: a backup reads routers and writes to Git only |
+| B9 | Backups stay in **`netops-lab-backups`** (private: EOS shows keys reversibly), site folders beside `runs/`. The run-record code already pulls with `--rebase` before it pushes. The public repo's empty `backups/` placeholder and its README line are removed |
+| B10 | **In scope: the lab's own state.** A Vault Raft snapshot and a Nautobot PostgreSQL dump, on a schedule, encrypted with `age`, kept off the NUC in **Cloudflare R2** (section 6), each with a tested restore |
+| B11 | Per-secret SHA-256 in run records moves to **Phase 7**, with compliance |
+| B12 | This document; done criteria in section 7 |
+| B13 | **No WSL time client** (96 of 96 clock-watch runs green in the 24 hours to 2026-12-07 07:56). The time is still checked: the clock watch keeps running, `check_host_clock.sh` stays required before every push, topology run and wave, and the lab-state backup checks the host clock first, as the renewal run does |
+
+## 4. Secrets in backups: the replacement rules
+
+What EOS shows and what the intended configuration holds (from `tests/expected/`):
+
+| Secret | Running config (EOS) | Intended config (reference) |
+|---|---|---|
+| Local account hash | `username breakglass … secret sha512 $6$…` | `… secret sha512 {{ "lab-local-account" \| get_secret_by_secret_group_name("secret") }}` |
+| TACACS+ key | `tacacs-server key 7 <value>` | `tacacs-server key 0 {{ "lab-tacacs" \| get_secret_by_secret_group_name("key") }}` |
+| NTP key | `ntp authentication-key 2 sha1 7 <value>` | `ntp authentication-key 2 sha1 0 {{ "lab-ntp" \| get_secret_by_secret_group_name("key") }}` |
+| BGP password | `   neighbor <ip> password 7 <value>` | `   neighbor <ip> password 0 {{ "lab-bgp-as6500N" \| get_secret_by_secret_group_name("password") }}` |
+
+Each rule replaces the whole line's secret part with the intended reference, so the backup line
+equals the intended line. **The BGP group depends on the neighbor**, so there is one rule per
+neighbor address (18 endpoints today; 20 after br5).
+
+Rules as code, like `compliance/arista_eos.yml`:
+- `backup_rules/arista_eos.yml` is **generated from Nautobot intent** (the exported fixtures:
+  neighbor address → Secrets Group) by `nautobot/setup/backup_rules.py`, committed, and applied
+  to Golden Config by `nautobot/setup/golden_config.py`. It holds regexes and reference names only,
+  never a value.
+- **CI test:** render every router as today, turn each secret line into its device form
+  (`7 <stand-in>`, `sha512 $6$<stand-in>`), apply the rules exactly as netutils does, and require
+  the result to equal `tests/expected/<router>.cfg` with no stand-in left. A neighbor without a
+  rule fails the test.
+- **Live check:** the backup check (section 5) fails if any backup file still holds a type-7 value
+  or a `$6$` hash.
+
+## 5. Evidence: is every router backed up?
+
+`python -m collector backups` (read-only, the collector package), per Active router:
+- **green**: last success = last attempt, within 26 hours, file present in `netops-lab-backups`,
+  no secret value in it;
+- **red**: last attempt failed, file missing, a secret value found, or the router has no Secrets Group;
+- **grey**: Golden Config holds no attempt for the router, or Nautobot/GitHub can't be read.
+
+Unknown or stale is never green (handover §1). Output to Downloads like `collector ddi`.
+
+## 6. The lab's own state (B10)
+
+### What is backed up
+
+| File | Holds | Why |
+|---|---|---|
+| Vault Raft snapshot | Every secret (TACACS+, NTP and BGP keys, the four accounts, DNS and DDNS TSIG keys, the GitHub token), the private keys of `pki_int`, `pki_kea` and `pki_8021x`, every policy and AppRole | **Can't be rebuilt**: many keys were generated inside Vault and never printed. Losing it means rotating every key and re-issuing every CA and certificate. Already encrypted by Vault's barrier: useless without the unseal keys |
+| Nautobot PostgreSQL dump (`pg_dump`, custom format) | Intent (sites, devices, IPAM, VLANs, BGP, DNS records), Golden Config settings and results, job history, users and API tokens, secret **references** (never values) | Mostly rebuildable from Git (`sites.yaml` + `seed.py`, the synced repositories); the dump saves the rebuild and keeps what the seed does not recreate |
+
+Never in this backup: the unseal keys, the lab root CA key and the `age` private key (Tony's
+password manager; a restore needs them, so they must not sit beside the backups); router configs
+and run records (`netops-lab-backups`); anything of the blog.
+
+### How
+
+- A systemd timer on the lab host, `netops-lab-backup`, daily at 01:43 New York, like the renewal and
+  clock-watch timers. It first checks the host clock (`check_host_clock.sh`) and that Vault is unsealed;
+  anything not green leaves a file in Downloads.
+- **Vault:** `vault operator raft snapshot save` with a new AppRole `snapshot` (policy: read
+  `sys/storage/raft/snapshot` and read the R2 credentials, nothing else; bound to the lab host).
+- **Nautobot:** `pg_dump` inside the PostgreSQL container.
+- **Encryption:** each file is encrypted with **`age`** to a public key before it leaves the lab host.
+  Only the public key is on the NUC; the private key is in Tony's password manager. The NUC can write
+  backups but cannot read them back.
+- **Kept:** 14 daily copies on the NUC (`~/backups/lab-state/`), and the copy off the NUC below.
+  Sizes are measured at the first run and recorded here.
+
+### Off the NUC: Cloudflare R2 (decided session 21)
+
+| Setting | Choice | Why |
+|---|---|---|
+| Bucket | `netops-lab-state`, private (no public access), its own bucket | Separate from the blog's Pages and Workers; the blog is not touched |
+| Storage class | **Standard** | The free tier (10 GB-month, 1 million writes, 10 million reads, no egress charge) applies only to Standard; Infrequent Access has a 30-day minimum and retrieval fees |
+| Credential | **Account API token, "Object Read & Write", limited to this bucket**, with an expiry date (on the dated list) | Object permissions can read, write and list objects only; changing bucket settings (the lock included) needs Admin. An account token stays valid if a user changes; the secret is shown once and goes straight into Vault |
+| Bucket lock | **7 days** on the whole bucket | Locked objects can't be deleted or overwritten; new uploads still work. With the object-only token, a stolen key can add files but can't remove the last week's backups |
+| Lifecycle rule | **Delete after 30 days** | Lock rules take precedence over lifecycle rules, so nothing is removed inside its lock |
+| Upload client | An S3 client, pinned with its checksum (chosen at step h) | R2 speaks the S3 API; object tokens work only there |
+
+Tony does the Cloudflare dashboard steps (turn on R2 — the checkout may ask for a payment method even
+inside the free tier; create the bucket, the lock and lifecycle rules, and the token). The token goes
+into Vault without passing through the chat.
+
+### Restore test (CP-9(1))
+
+A script restores both from **the copy in R2**, not the local one:
+- the snapshot into a throwaway Vault container, unsealed with 2 keys Tony types; a known path must read;
+- the dump into a throwaway PostgreSQL; object counts must equal the live database.
+
+Decrypting needs the `age` private key, typed or pasted by Tony for that run and never saved. Nothing
+touches the live services.
+
+## 7. Done when
+
+1. Every Active router has a backup in `netops-lab-backups` from the scheduled job, taken as
+   `svc-backup` over eAPI with the router's lab certificate verified.
+2. No backup holds a secret value (backup check), and the CI rule test passes for every router.
+3. A second run on unchanged routers commits nothing.
+4. A push is followed by a backup of that router; the run record names the backup commit.
+5. A router that can't be reached or logged into shows **red** in the backup check, never green;
+   no data shows **grey**.
+6. `svc-backup` can't configure (check_tacacs.py), Nautobot's policy reads only `svc-backup`
+   among the accounts (check_vault.py), and Golden Config's deploy is still off.
+7. Vault snapshot and Nautobot dump run on schedule, encrypted, are in R2 under the lock and lifecycle rules, and both restore tests (from R2) pass.
+8. Docs, README, ACKNOWLEDGMENTS (if a new source), `status.json` phase 6 done, in the same push.
+
+## 8. Build order
+
+| Step | What |
+|---|---|
+| a | `svc-backup`: TACACS+ user (read-only profile), password into Vault (`load-secrets.sh`), `check_tacacs.py` cases |
+| b | Vault: `nautobot` policy reads `svc-backup` (root ceremony); `check_vault.py` cases (Nautobot reads it; reads no other account; collector can't read it) |
+| c | Seed: two Secrets, Secrets Group `lab-backup`, device Secrets Group on the six routers; config context `tcp_port: 443` for platform `arista_eos` (with schema), so the connectivity test checks eAPI; seed rerun `0 created, 0 updated` |
+| d | Worker: CA bundle and `SSL_CERT_FILE`, NAPALM options (B1, B2); prove Git sync and a Vault secret lookup still work; one backup of br1 only |
+| e | Replacement rules: generator, CI test, applied to Golden Config; backups of all six; a second run to find lines for B6 |
+| f | `collector backups` and its offline tests |
+| g | The daily scheduled job in Nautobot; the orchestrator's post-push backup and run-record field |
+| h | Vault snapshot and Nautobot dump: `age` key pair (Tony), R2 bucket, lock, lifecycle and token (Tony, dashboard), `snapshot` AppRole (root ceremony), timer, restore tests |
+| i | Close: done criteria with evidence, docs, README, `status.json` |
+
+## Sources
+
+- NAF Framework: https://reference.networkautomation.forum/Framework/Framework/
+- Golden Config backups: https://docs.nautobot.com/projects/golden-config/en/latest/user/app_feature_backup/
+- nautobot-plugin-nornir credentials: https://docs.nautobot.com/projects/plugin-nornir/en/latest/user/app_feature_credentials/
+- Source read, at the image's versions: nautobot-golden-config 3.1.0 (`nornir_plays/config_backup.py`,
+  `utilities/helper.py`), nautobot-plugin-nornir 3.4.0 (`plugins/credentials/nautobot_secrets.py`,
+  `plugins/inventory/nautobot_orm.py`, `constants.py`), nornir-nautobot 5.0.1
+  (`plugins/tasks/dispatcher/default.py`), NAPALM 5.2.0 (`eos/eos.py`), pyeapi 1.0.4
+  (`client.py`, `eapilib.py`), netutils 1.19.2 (`config/clean.py`)
+- DISA Arista MLS EOS 4.X NDM STIG, ARST-ND-000820 (docs/04)
+- NIST SP 800-53 Rev. 5, CP-9 System Backup and CP-9(1) Testing for Reliability and Integrity
+- Cloudflare R2: pricing https://developers.cloudflare.com/r2/pricing/, API tokens https://developers.cloudflare.com/r2/api/tokens/,
+  bucket locks https://developers.cloudflare.com/r2/buckets/bucket-locks/, get started https://developers.cloudflare.com/r2/get-started/
+- age: https://github.com/FiloSottile/age
