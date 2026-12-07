@@ -77,13 +77,13 @@ def ok_verify(client, rec, deadline):
     return {"ok": True, "status": GREEN, "checks": []}
 
 
-def run(tmp_path, typed="RUNID", verify=ok_verify, intent=None, store=None, rehearse=False, **over):
+def run(tmp_path, typed="RUNID", verify=ok_verify, intent=None, store=None, rehearse=False, backup=None, **over):
     client = FakeClient("br1-rtr-01", **over)
     intent, store = intent or Intent(), store or Store()
     out = []
     rec = workflow.run_change("br1-rtr-01", lambda d: client, intent, store, verify, rehearse=rehearse,
                               read=lambda prompt: typed_for(rec_box, typed),
-                              write=out.append, lock_root=tmp_path)
+                              write=out.append, lock_root=tmp_path, backup=backup)
     return rec, client, intent, store, out
 
 
@@ -265,3 +265,31 @@ def test_after_the_commit_wait_for_the_lab_certificate_and_after_a_rollback_wait
     assert client.waits == [("pending", True), ("rolled-back", False)]
     names = [s["name"] for s in rec.data["steps"]]
     assert names.index("eAPI ready after rollback") < names.index("abort open session")
+
+
+# Backup after a confirmed push (docs/06 B7)
+
+def test_a_confirmed_push_asks_nautobot_for_a_backup_and_records_it(tmp_path):
+    asked = []
+    rec, client, intent, store, out = run(
+        tmp_path, backup=lambda d: asked.append(d) or {"status": "green", "detail": "commit abc1234"})
+    assert rec.data["outcome"] == "confirmed"
+    assert asked == ["br1-rtr-01"]
+    assert store.saved[0]["backup"] == {"status": "green", "detail": "commit abc1234"}
+    assert any(line.startswith("Backup: green") for line in out)
+
+
+def test_a_failed_backup_never_changes_a_confirmed_push(tmp_path):
+    rec, *_ = run(tmp_path, backup=lambda d: {"status": "red", "detail": "job FAILURE"})
+    assert rec.data["outcome"] == "confirmed" and rec.data["backup"]["status"] == "red"
+
+
+@pytest.mark.parametrize("kw", [
+    {"verify": lambda c, r, d: {"ok": False, "status": RED, "checks": []}},   # rolled back
+    {"rehearse": True},                                                       # rehearsed
+    {"typed": "no"},                                                          # cancelled
+])
+def test_no_backup_is_asked_for_unless_the_push_is_confirmed(tmp_path, kw):
+    asked = []
+    rec, *_ = run(tmp_path, backup=lambda d: asked.append(d) or {"status": "green"}, **kw)
+    assert rec.data["outcome"] != "confirmed" and asked == [] and "backup" not in rec.data

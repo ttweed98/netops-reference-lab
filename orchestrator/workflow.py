@@ -15,7 +15,9 @@ Safety:
     this code; if this process dies, EOS rolls the change back when the timer runs out;
   - rehearse=True runs every step and always rolls back (used before O2 exists, and to
     practise a push);
-  - the record is saved whatever happens; the run refuses to start if it can't be saved.
+  - the record is saved whatever happens; the run refuses to start if it can't be saved;
+  - after a confirmed push, `backup` (when given) asks Nautobot to back up the router
+    (docs/06 B7); its result goes in the record and never changes the outcome.
 """
 
 import time
@@ -39,7 +41,7 @@ class Stop(Exception):
 
 def run_change(device: str, client_factory, intent, store, verify, rehearse: bool = False,
                timer: int = TIMER_S, read=input, write=print, lock_root=None,
-               allow_bgp_key: bool = False) -> RunRecord:
+               allow_bgp_key: bool = False, backup=None) -> RunRecord:
     rec = RunRecord(device, "rehearse" if rehearse else "push")
     write(f"Run {rec.run_id} ({rec.data['mode']}) on {device}")
     problem = store.ready()
@@ -63,6 +65,11 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
                 _clean_up(rec, state)  # still holding the lock
     except Locked as err:
         rec.finish("refused", str(err))
+    if backup is not None and rec.data.get("outcome") == "confirmed":
+        write("Backup: asking Nautobot to back up the router (docs/06 B7)")
+        b = backup(device)
+        rec.set(backup=b)
+        write(f"Backup: {b.get('status')}  {b.get('detail', '')}")
     saved = store.save(rec)
     rec.data["saved"] = saved
     write(f"Outcome: {rec.data['outcome']} ({rec.data.get('reason', '')})")

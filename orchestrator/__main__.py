@@ -10,8 +10,10 @@
     uv run python -m orchestrator supplicants --early <host>
     uv run python -m orchestrator dns [view]
     uv run python -m orchestrator rekey <asn>
+    uv run python -m orchestrator backup-schedule
 
-    push         one change (design doc §4.7)
+    push         one change (design doc §4.7); once confirmed, Nautobot backs up the router
+                 (docs/06 B7) and the run record names the backup commit
       --rehearse   every step, real commit, then always roll back
       --timer      commit-confirm timer; default 120 s, set from br1's measured runs
       --bgp-key    let the push change an existing BGP MD5 key (refused otherwise, docs/02 §5.15);
@@ -45,12 +47,15 @@
                  load-bgp-keys.sh --rotate: one typed run ID, timed commits back to back, each
                  router verified, every session watched past its hold time; all confirmed or
                  all rolled back (§5.15)
+    backup-schedule  create, once, Nautobot's daily scheduled job "Backup Configurations" for every
+                 router (docs/06 B7): crontab 13 7 * * * UTC; nothing changes if it exists
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
 "renewed" or "no change"; for renew --scheduled, everything green; for topology,
-"applied" or "applied (push required)", or nothing to add; for hosts and supplicants, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change".
+"applied" or "applied (push required)", or nothing to add; for hosts and supplicants, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change"; for backup-schedule, created or unchanged.
+A push's backup result is in its run record and never changes its exit code.
 """
 
 import sys
@@ -93,6 +98,9 @@ def main(argv: list[str]) -> int:
         names = [a for a in args[1:] if a != "--early"]
         rec = run_supplicants(names, Store, early="--early" in args)
         return 0 if rec.data["outcome"] in ("applied", "no change") else 1
+    if args[:1] == ["backup-schedule"]:
+        from orchestrator.backup import ensure_schedule
+        return ensure_schedule()
     if args[:1] == ["rekey"]:
         if len(args) != 2 or not args[1].isdigit():
             print("rekey: exactly one AS number, e.g. rekey 65001")
@@ -142,8 +150,9 @@ def main(argv: list[str]) -> int:
     if len(names) != 1:
         print("push: exactly one router per run (waves are separate runs)")
         return 2
+    from orchestrator.backup import request_backup
     rec = run_change(names[0], ExecutorClient, intent, Store, verify, rehearse=rehearse, timer=timer,
-                     allow_bgp_key=bgp_key)
+                     allow_bgp_key=bgp_key, backup=None if rehearse else request_backup)
     want = "rehearsed" if rehearse else "confirmed"
     return 0 if rec.data["outcome"] == want else 1
 
