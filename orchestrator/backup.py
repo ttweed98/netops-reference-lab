@@ -8,16 +8,27 @@ backup job does the read, in the Nautobot worker, as the read-only svc-backup.
 The result never changes the push's outcome: the change is already confirmed. A backup that
 fails is red in the run record (and red in `collector backups`); the daily job tries again.
 
-    status  green  the job succeeded and Golden Config's last success for the router is this run
+    status  green  the job succeeded, Golden Config's last success for the router is this run,
+                   and the commit holding the router's backup file is known
             red    the job or the router's backup failed
-            grey   Nautobot couldn't be asked, or the job didn't finish within TIMEOUT_S
+            grey   Nautobot couldn't be asked, the job didn't finish within TIMEOUT_S, or the
+                   backup succeeded but the commit holding its file couldn't be read
+
+The record names the backup commit either way (docs/06 section 7, criterion 4): `commit` is the
+commit this job made (None when the router's text was unchanged), and `file_commit` is the commit
+on origin/main of netops-lab-backups that holds the router's file after the job, read with
+`git log -1 -- <site>/<router>.cfg` after a fetch (the fetch moves remote refs only, never the
+working tree, which the run-record code pulls and pushes).
 
 Also: `python -m orchestrator backup-schedule` creates the daily scheduled job (B7) once.
 """
 
 import datetime as dt
 import re
+import subprocess
 import time
+
+from orchestrator.runrecord import BACKUPS
 
 NAUTOBOT = "http://localhost:8080"
 TIMEOUT_S = 180
@@ -30,6 +41,30 @@ SCHEDULE_NAME = "Daily router backups (docs/06 B7)"
 SCHEDULE_CRONTAB = "13 7 * * *"
 PLATFORM = "arista_eos"
 NEW_HASH = re.compile(r'new Git repository hash is "([0-9a-f]{7,40})"')
+
+
+def slug(name: str) -> str:
+    """Django's slugify, as Golden Config's backup path template uses it on the location name
+    (the same rule as collector/backups.py; kept here so the write path never imports the read path)."""
+    return re.sub(r"[-\s]+", "-", re.sub(r"[^\w\s-]", "", name.lower())).strip("-_")
+
+
+def backup_path(location: str, device: str) -> str:
+    """Golden Config's backup path: {{obj.location.name|slugify}}/{{obj.name}}.cfg (docs/06 section 2)."""
+    return f"{slug(location)}/{device}.cfg"
+
+
+def holding_commit(path: str, repo=BACKUPS) -> str:
+    """The commit on origin/main that last changed `path` in netops-lab-backups. Raises if unknown."""
+    f = subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin"], capture_output=True, text=True, timeout=60)
+    if f.returncode:
+        raise RuntimeError(f"git fetch: {f.stderr.strip()[:200]}")
+    r = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%H", "origin/main", "--", path],
+                       capture_output=True, text=True, timeout=30)
+    sha = r.stdout.strip()
+    if r.returncode or not sha:
+        raise RuntimeError(f"no commit on origin/main holds {path}" + (f": {r.stderr.strip()[:200]}" if r.stderr else ""))
+    return sha
 
 
 def session():
@@ -58,20 +93,23 @@ def _when(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
-def request_backup(device: str, api=None, sleep=time.sleep, clock=time.monotonic) -> dict:
+def request_backup(device: str, api=None, sleep=time.sleep, clock=time.monotonic,
+                   file_commit=None) -> dict:
     """Run Golden Config's backup job for one router and judge the result. Never raises."""
     out = {"status": "grey", "device": device, "job_result": None, "job_status": None, "commit": None,
-           "detail": ""}
+           "path": None, "file_commit": None, "detail": ""}
     try:
         api = api or session()
         job = _backup_job(api)
         if not job.get("enabled"):
             out["detail"] = "Golden Config's backup job is disabled (golden_config.py --backup enables it)"
             return out
-        dev = api.get(f"{NAUTOBOT}/api/dcim/devices/", params={"name": device}, timeout=30).json()["results"]
+        dev = api.get(f"{NAUTOBOT}/api/dcim/devices/", params={"name": device, "depth": 1},
+                      timeout=30).json()["results"]
         if not dev:
             out["detail"] = f"no device {device} in Nautobot"
             return out
+        out["path"] = backup_path((dev[0].get("location") or {}).get("name", ""), device)
         started = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
         r = api.post(f"{NAUTOBOT}/api/extras/jobs/{job['id']}/run/", timeout=30, json={"data": {
             "device": [dev[0]["id"]], "fail_job_on_task_failure": False, "commit_message": COMMIT_MESSAGE}})
@@ -102,9 +140,15 @@ def request_backup(device: str, api=None, sleep=time.sleep, clock=time.monotonic
         attempt = _when(rows[0].get("backup_last_attempt_date")) if rows else None
         success = _when(rows[0].get("backup_last_success_date")) if rows else None
         if out["job_status"] == "SUCCESS" and attempt and attempt == success and success >= started:
+            done = (f"backed up at {success:%Y-%m-%dT%H:%M:%SZ}; "
+                    + (f"commit {out['commit'][:7]}" if out["commit"] else "no change to commit"))
+            try:
+                out["file_commit"] = (file_commit or holding_commit)(out["path"])
+            except Exception as err:  # noqa: BLE001 - the backup is taken, but where it is is unknown: grey
+                out["detail"] = f"{done}; commit holding {out['path']} unknown: {type(err).__name__}: {err}"
+                return out
             out["status"] = "green"
-            out["detail"] = (f"backed up at {success:%Y-%m-%dT%H:%M:%SZ}; "
-                             + (f"commit {out['commit'][:7]}" if out["commit"] else "no change to commit"))
+            out["detail"] = f"{done}; {out['path']} at {out['file_commit'][:7]}"
         else:
             out["status"] = "red"
             out["detail"] = (f"job {out['job_status']}; last attempt {attempt}, last success {success}")

@@ -4,6 +4,9 @@ What must hold: a backup is green only when Golden Config's job succeeded and th
 last success is this run; a failed job or a failed router is red; an unreachable Nautobot, a
 disabled job or a job that never finishes is grey; nothing raises (the push is already
 confirmed); the daily schedule is created once, as a UTC crontab for every router.
+Every green record names the commit that holds the router's backup file (docs/06 section 7,
+criterion 4), also when the job had nothing to commit; if that commit can't be read, grey.
+Git is simulated here too (holding_commit is replaced; no test touches a real clone).
 """
 
 import pytest
@@ -11,6 +14,20 @@ import pytest
 from orchestrator import backup
 
 START = "2026-12-07T15:00:00Z"
+HELD = "dc7fb7f0123456789abcdef0123456789abcdef0"
+REAL_HOLDING_COMMIT = backup.holding_commit   # kept before the fixture replaces it
+
+
+@pytest.fixture(autouse=True)
+def no_real_git(monkeypatch):
+    """Every test sees one commit holding the file, unless it passes its own file_commit."""
+    seen = []
+
+    def fake(path):
+        seen.append(path)
+        return HELD
+    monkeypatch.setattr(backup, "holding_commit", fake)
+    return seen
 
 
 class Resp:
@@ -52,7 +69,7 @@ class FakeApi:
         if url.endswith("/api/extras/jobs/"):
             return Resp({"results": [{"id": "job1", "enabled": self.job_enabled}]})
         if url.endswith("/api/dcim/devices/"):
-            return Resp({"results": [{"id": "dev1", "name": params["name"]}]})
+            return Resp({"results": [{"id": "dev1", "name": params["name"], "location": {"name": "BR1"}}]})
         if url.endswith("/api/dcim/platforms/"):
             return Resp({"results": [{"id": "plat1"}]})
         if "/api/extras/job-results/" in url:
@@ -146,3 +163,80 @@ def test_an_existing_schedule_is_left_alone():
                                     "crontab": "13 7 * * *", "time_zone": "UTC"}]), []
     assert backup.ensure_schedule(api=api, write=said.append) == 0
     assert api.posts == [] and said[-1].startswith("unchanged")
+
+
+def test_a_green_record_names_the_commit_holding_the_file(no_real_git):
+    out = backup.request_backup("br1-rtr-01", api=FakeApi(), sleep=lambda s: None)
+    assert out["status"] == "green" and out["path"] == "br1/br1-rtr-01.cfg"
+    assert out["file_commit"] == HELD and no_real_git == ["br1/br1-rtr-01.cfg"]
+    assert "br1/br1-rtr-01.cfg at dc7fb7f" in out["detail"]
+
+
+def test_no_change_still_names_the_commit_that_holds_the_backup():
+    out = backup.request_backup("br1-rtr-01", api=FakeApi(logs=[{"message": "no configuration changes to commit."}]),
+                                sleep=lambda s: None)
+    assert out["status"] == "green" and out["commit"] is None and out["file_commit"] == HELD
+
+
+def test_a_holding_commit_that_cant_be_read_is_grey_not_green():
+    def broken(path):
+        raise RuntimeError("git fetch: could not resolve host")
+    out = backup.request_backup("br1-rtr-01", api=FakeApi(), sleep=lambda s: None, file_commit=broken)
+    assert out["status"] == "grey" and out["file_commit"] is None
+    assert "unknown" in out["detail"] and "could not resolve host" in out["detail"]
+
+
+def test_a_failed_backup_never_looks_for_a_commit(no_real_git):
+    out = backup.request_backup("br1-rtr-01", api=FakeApi(job_status="FAILURE"), sleep=lambda s: None)
+    assert out["status"] == "red" and out["file_commit"] is None and no_real_git == []
+
+
+def test_the_device_is_read_with_its_location():
+    api = FakeApi()
+    calls = []
+    real_get = api.get
+
+    def get(url, params=None, timeout=None):
+        calls.append((url, params))
+        return real_get(url, params=params, timeout=timeout)
+    api.get = get
+    backup.request_backup("br1-rtr-01", api=api, sleep=lambda s: None)
+    (url, params), = [c for c in calls if c[0].endswith("/api/dcim/devices/")]
+    assert params == {"name": "br1-rtr-01", "depth": 1}
+
+
+@pytest.mark.parametrize("location, path", [
+    ("BR1", "br1/br1-rtr-01.cfg"),
+    ("DC", "dc/br1-rtr-01.cfg"),
+    ("Branch One", "branch-one/br1-rtr-01.cfg"),
+])
+def test_the_path_follows_golden_configs_template(location, path):
+    assert backup.backup_path(location, "br1-rtr-01") == path
+
+
+def test_holding_commit_reads_origin_main_for_that_file(tmp_path):
+    """A real Git run in a throwaway repo: a clone of a bare origin with two commits."""
+    import subprocess
+
+    def g(*args, cwd):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+    origin, work, clone = tmp_path / "origin.git", tmp_path / "work", tmp_path / "clone"
+    g("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp_path)
+    g("clone", "-q", str(origin), str(work), cwd=tmp_path)
+    for k, v in {"user.email": "t@example.invalid", "user.name": "t"}.items():
+        g("config", k, v, cwd=work)
+    (work / "br1").mkdir()
+    (work / "br1" / "br1-rtr-01.cfg").write_text("one\n")
+    g("add", ".", cwd=work)
+    g("commit", "-q", "-m", "br1", cwd=work)
+    g("push", "-q", "origin", "main", cwd=work)
+    g("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    (work / "other.txt").write_text("x\n")
+    g("add", ".", cwd=work)
+    g("commit", "-q", "-m", "other file", cwd=work)
+    g("push", "-q", "origin", "main", cwd=work)
+    first = subprocess.run(["git", "-C", str(work), "log", "-1", "--format=%H", "--", "br1/br1-rtr-01.cfg"],
+                           capture_output=True, text=True).stdout.strip()
+    assert REAL_HOLDING_COMMIT("br1/br1-rtr-01.cfg", repo=clone) == first   # fetched: the clone was behind
+    with pytest.raises(RuntimeError, match="no commit"):
+        REAL_HOLDING_COMMIT("br9/br9-rtr-01.cfg", repo=clone)
