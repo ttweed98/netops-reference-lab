@@ -1,0 +1,190 @@
+# Phase 7: Monitoring and evidence (design)
+
+Status: **approved, session 23 (2026-12-07)**. Decisions M1-M12 taken by Tony in session 23, all as
+recommended; the build steps (section 9) follow in order, each proven before the next.
+
+Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
+result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
+result carries its source and the time it was read. **Unknown or stale is never green.**
+
+It brings together:
+1. **Streaming telemetry:** gnmic subscribes to every router over gNMI; Prometheus stores it;
+   Grafana shows it.
+2. **Intent next to state:** expected BGP sessions, port states, cables and LLDP neighbours from
+   Nautobot, compared with telemetry by recording rules.
+3. **The check tools as evidence sources:** the DDI check (Phase 5), the backup check (Phase 6) and
+   Golden Config compliance per feature (`compliance/arista_eos.yml`, designed in docs/02 §4.14).
+4. **Change on the graphs:** each router's running config named by the run ID that put it there.
+5. **Alerts** for the conditions found since Phase 4, each rule tested as code.
+6. **Single-feature pushes** from approved Golden Config remediation plans (docs/02 §4.14), closing
+   the loop: drift seen → plan → approval → push → green.
+
+## 1. Where this sits in the framework
+
+| NAF block | Role in Phase 7 | Clause met |
+|---|---|---|
+| Collector | gnmic reads the routers over gNMI with a read-only account; `collector` runs the check tools and serves intent and results | Collector: "MUST include capabilities for retrieving live data from the network using read interfaces"; "SHOULD normalize data" |
+| Observability | Prometheus keeps the history; recording rules compare state with intent; alerting rules raise events | Observability: "MUST support historical data persistence" with programmatic access; "SHOULD have a query language"; "SHOULD raise events when actual ≠ intended"; "MAY enrich with intent" |
+| Intent | Every expected value comes from Nautobot; nothing is typed per router | Intent: "SHOULD provide a consistent and unified view of the desired state" |
+| Presentation | Grafana, signed in, dashboards provisioned from Git | Presentation: "MUST provide robust authentication and authorization" |
+| Orchestration | Single-feature pushes from approved plans; run ID as `config_version` | Orchestration: "SHOULD support rollback", "SHOULD provide traceability" |
+| Executor | Unchanged role: the only writer. Gains the plan merge with a scope check (M12) | Executor: "SHOULD be transactional" |
+
+The read and write paths stay separate (docs/02 §1): every Phase 7 reader has its own read-only
+credential and none can change a router.
+
+Sources of the evidence model: Sif Baksh, *Observability Is Not Monitoring* (state plus intent,
+change, history and impact; source, freshness and collection status; three states); Flores, Adell
+and VanDeraa, *Modern Network Observability* (gNMI collection with gnmic, Prometheus, enrichment with
+source-of-truth data, alerting rules as code, Grafana provisioning); Adell, *Designing Network
+Automation at Scale* ch. 16 (missing data is a failure, not a pass).
+
+## 2. Decisions (Tony, session 23)
+
+| # | Decision |
+|---|---|
+| M1 | **Stack and placement.** Compose project `netops-observability` in `observability/`, on `netops-mgmt`: gnmic `10.255.100.41`, Prometheus `.42`, Grafana `.43`, Alertmanager `.44` (M9). Every image pinned by digest. **gnmic v0.50.0** (2026-11-20); **Prometheus 3.13 LTS** (supported to 2027-07-31; regular releases are supported about six weeks), Alertmanager at the release Prometheus 3.13 documents; **Grafana 13.3** (security fixes to 2027-07-20). Every address declared once in `sites.yaml` `services` (CI) and drawn in `docs/img/topology.py` (CI) |
+| M2 | **gNMI login: a dedicated account `svc-telemetry`** (as B3: rotated or revoked alone; accounting names the system). Password in Vault `secret/lab/aaa/accounts/svc-telemetry`; a Vault policy and AppRole `telemetry` bound to `10.255.100.41` read it when gnmic starts. gnmic verifies each router's certificate against the lab root (no `skip-verify`) |
+| M3 | **gNMI stays read-only, enforced by the router.** Render `authorization requests` and `accounting requests` under `management api gnmi` / `transport grpc default`: EOS then authorizes and accounts every gNMI call through AAA as a command named after the call (for example `OpenConfig.Set`). A new tac_plus-ng profile `telemetry` for `svc-telemetry` permits only the read calls (Get, Subscribe, Capabilities) and denies everything else; no account is authorized for `OpenConfig.Set` (Arista's own workaround for CVE-2024-27892, Security Advisory 0099). The call names EOS actually sends are taken from accounting in a proof on br1 before the profile is written. Also checked before the build: whether 4.34.0F is affected by Security Advisories 0163 and 0170 (2026: gRPC authorization using the wrong privilege level); if it is, the deviation is recorded in docs/04 with the advisory's mitigation |
+| M4 | **What gnmic subscribes to.** On change: interface admin and oper state; BGP neighbour session state and prefixes received; BFD session state; LLDP neighbours. Sampled every 30 s: interface counters, CPU and memory. `eos_native` paths where OpenConfig has no model (802.1X port state, DHCP snooping counters). **Every path proven with `gnmic get` on br1** (read-only) before the subscription file is written; a path cEOS doesn't serve is recorded and its check comes from another source |
+| M5 | **Intent meets telemetry in Prometheus.** `python -m collector exporter` runs on the lab host as a systemd service, listening on the host's `netops-mgmt` address `10.255.255.254` only. It serves (a) **intent from Nautobot**: expected BGP sessions with the peer's status, every port's intended enabled/disabled state, cables and the LLDP neighbour each cable implies, no LLDP neighbour on Management0; (b) **the latest result of every check tool** with its read time. Prometheus **recording rules** join telemetry and intent into one state metric per check (`green`/`red`/`grey`); missing or stale data is grey by rule (`absent()`, a freshness limit per source). Rules live in the repo |
+| M6 | **Check tools on a schedule.** `collector ddi` every 15 minutes, `collector backups` hourly, compliance after every backup (M7), each from a systemd timer like the others. A result older than twice its interval is grey |
+| M7 | **Golden Config compliance per feature.** A setup script applies `compliance/arista_eos.yml` (features, rules, ordered, a hier-config RemediationSetting for `arista_eos`). Compliance runs after the daily backup and after each post-push backup. Per router and feature: compliant **green**; non-compliant **red**; backup older than 26 h, or intended config older than the last template commit, **grey**. **Live red proof: the known boot drift** (docs/02 §4.15, decision A): restarting br4 drops Management0's `no lldp` lines, which must turn br4's `interfaces` feature red and nothing else; a push turns it green |
+| M8 | **Run ID as `config_version`.** The exporter reads each router's newest confirmed run record from `netops-lab-backups` and serves `netops_config_version_info{device, run_id}` (docs/02 §4.10, MNO ch. 7). Every run is a Grafana annotation, so a change is visible on every graph it affects |
+| M9 | **Alerts.** Prometheus alerting rules in the repo, each with a `promtool test rules` unit test in CI, grey cases included. **Alertmanager** routes every alert to a small webhook receiver on the lab host that leaves `alert-<time>-<name>-FIRING.txt` (and `-RESOLVED.txt`) in Downloads, the same way the timers report anything not green. No outside notification service |
+| M10 | **Syslog as an evidence source (no Loki in v1).** A collector reader counts chosen messages in the receivers' files (`IF_MAXROUTESLIMIT`, `IF_MAXROUTESEARLYWARNING`, `AAA-4-LOGIN_FAILED`, BGP notifications) per router and serves the counts. It reads only; the receivers' files stay as they are |
+| M11 | **B11: per-secret SHA-256 in run records.** The executor records the SHA-256 of each secret it renders, keyed by Secrets Group and field, never the value. A push whose only diff lines are re-encoded type-7 keys with unchanged hashes reports them as "re-encoded, same secret" |
+| M12 | **Single-feature pushes from approved plans, as the last build step of Phase 7.** As designed in docs/02 §4.14: Golden Config's "Generate Config Plans" job makes a remediation plan; a person sets it Approved in Nautobot (§4.7 step 5); `orchestrator push <router> --plan <id>` cuts the full postprocessed config to that feature, checks it against the plan apart from secret values, has the executor merge it in an EOS config session, aborts if the session diff touches any other feature (scope check), commits with commit confirm, verifies, then sets the plan Completed or Failed. The plan's Change Control ID is the run ID. Golden Config's own deploy stays off |
+
+## 3. Telemetry (M1-M4)
+
+- **gnmic** runs one subscription per router target from a config file generated from Nautobot
+  (routers with platform `arista_eos` and status Active; address = management IP; TLS server name
+  `<router>.mgmt.netops.internal`). Output: gnmic's Prometheus endpoint, scraped by Prometheus.
+  gnmic's own target metrics (connected, last update) feed the freshness rules: a target that drops
+  turns every check on that router grey, never green.
+- **Prometheus** scrapes gnmic, the collector exporter (M5) and itself; retention **90 days** (the
+  same reasoning as syslog: the lab may run a long time before it is shown). Its web interface is
+  published on `127.0.0.1` only, as Nautobot's is.
+- **Grafana:** admin password from Vault, anonymous access off, sign-up off, published on
+  `127.0.0.1` only. Data source, dashboards and alert annotations are **provisioned from the repo**
+  (`observability/grafana/`), so nothing in Grafana needs a backup.
+- **Router side (rendered from intent, two-step commit as in the handover runbook):** `authorization
+  requests` and `accounting requests` under the gNMI transport (M3). The control-plane ACL and
+  `MGMT-ACCESS` already allow gNMI from `10.255.100.0/24` only.
+
+## 4. Evidence: the three states (M5, M6)
+
+Every check, whatever its source, ends as one metric with the same labels:
+
+```
+netops_evidence_state{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi", state="green"} 1
+netops_evidence_read_time_seconds{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"} 1.7653e9
+```
+
+| Check | Source | Green | Red | Grey |
+|---|---|---|---|---|
+| BGP session (each of 9 today) | gNMI + intent | Established, peer Active | not Established, peer Active | peer Planned/Staged (expected down, §4.7 rule); no data |
+| BFD with BGP | gNMI | BFD up while BGP up | BGP Established and BFD down | no data |
+| Port state | gNMI + intent | oper state as intended (enabled up, disabled down) | otherwise | no data |
+| Cable / LLDP | gNMI + intent | LLDP neighbour = the cabled device and port | wrong or missing neighbour | no data |
+| LLDP on Management0 | gNMI + intent | no neighbour | any neighbour (boot drift) | no data |
+| Compliance, per feature | Golden Config | compliant | non-compliant | stale backup or intended; no result |
+| Backups | `collector backups` | as docs/06 §5 | as docs/06 §5 | as docs/06 §5, or result stale |
+| DDI | `collector ddi` | as docs/02 §5.5 | as docs/02 §5.5 | as docs/02 §5.5, or result stale |
+| 802.1X port, supplicant | gNMI `eos_native` + collector | Authorized, supplicant AUTHENTICATED | not | no data |
+| Max routes | syslog reader + BGP state | no limit message since the session came up | limit message, session idle | reader stale |
+
+The **evidence dashboard** lists every check with its state, source and read time; any red or grey
+sorts to the top. A router's row also shows its `config_version` (M8).
+
+The 802.1X and supplicant checks move from `executor supplicants --check` to the collector, so the
+read path never uses the executor's credential (as I4 in docs/02 §5.5).
+
+## 5. Alerts (M9, M10)
+
+| Alert | Fires when | Found |
+|---|---|---|
+| `BgpSessionDown` | an expected session (peer Active) not Established for 1 min | Phase 4 |
+| `BgpMaxRoutesLimit` | `IF_MAXROUTESLIMIT` seen; the session needs `clear ip bgp` (it never recovers by itself) | session 12 |
+| `BgpUpBfdDown` | BGP Established, its BFD session down | session 12 |
+| `BootDriftManagement0` | an LLDP neighbour on Management0, or compliance `interfaces` red after a restart | sessions 11, 13, 18 |
+| `ComplianceDrift` | any feature non-compliant | Phase 7 |
+| `EvidenceStale` | any check grey for more than its freshness limit | Phase 7 |
+| `KeaHaNotHotStandby`, `DdnsNameMissing` | from the DDI result | Phase 5 |
+| `RadiusUnhealthy`, `Dot1xPortUnauthorized`, `SupplicantNotAuthenticated` | from the collector and gNMI | session 19 |
+| `SnoopingDrops` | snooping drop counters rising (threshold set from measured traffic) | session 18 |
+| `BackupNotGreen` | from the backup result | Phase 6 |
+
+The docs/03 §8 BGP tests become alert proofs: `bgp_fault_check.py bfd`, `link` and `maxroutes` must
+each fire exactly the expected alert, and clear after.
+
+## 6. Run records (M8, M11)
+
+- `config_version`: the newest record with outcome `confirmed` per router; a router with no record
+  since its last restart shows its last record and is not treated as drift by itself (compliance is).
+- Per-secret SHA-256 (M11): `secrets: {"lab-tacacs/key": "<sha256>", ...}`. Never a value; the record
+  stays in the private repo as today.
+
+## 7. Single-feature pushes (M12)
+
+Built last, on the compliance results of step g. Golden Config 3.1.0 behaviour as read from source in
+session 9 (docs/02 §4.14): plans are created only by its job, can be read and have their status set
+through the API, and carry `change_control_id`. The executor merges (NAPALM `replace=False`) inside a
+named EOS config session, so the session diff is read before the timed commit; the scope check runs on
+that diff with the same `section_config` rules as compliance. Removals come from the remediation plan
+(hier-config `no` lines). A first push of a router is still a full replace.
+
+## 8. Done when
+
+1. gnmic streams from all six routers as `svc-telemetry` over TLS verified against the lab root. A
+   stopped gnmic, or a router that can't be reached, turns its checks **grey** within the freshness
+   limit, never green.
+2. `svc-telemetry` can't run a gNMI Set or any configure command (`check_tacacs.py` and a live
+   refusal on a router), and accounting records its calls at both TACACS+ servers.
+3. Intent against observed, all green: every expected BGP session, every port, every cable against
+   LLDP. The `link` and `bfd` fault tests turn exactly the expected checks red, and green after.
+4. Compliance: six routers × nine features green. The br4 boot-drift proof turns only br4's
+   `interfaces` feature red; a push turns it green.
+5. One evidence dashboard shows DDI, backups, compliance and telemetry checks, each with source, read
+   time and state; a check tool stopped past its limit shows grey.
+6. `config_version` per router equals its newest confirmed run; runs appear as annotations.
+7. Every alert in section 5 has a rule with a `promtool` unit test in CI; `BgpMaxRoutesLimit`,
+   `BgpUpBfdDown` and `BootDriftManagement0` are proven live and leave their file in Downloads.
+8. A remediation plan for one feature, approved in Nautobot, is pushed with commit confirm and the
+   feature turns green; a plan whose session diff touches another feature is refused.
+9. Run records carry per-secret hashes; a re-push of an unchanged router reports "re-encoded, same
+   secret".
+10. Docs, README, ACKNOWLEDGMENTS (if a new source), the diagram and `status.json` phase 7 done, in the
+    same push.
+
+## 9. Build order
+
+| Step | What |
+|---|---|
+| a | br1 proofs, read-only first: gnmic `capabilities` and `get` for every path in M4; then one timed commit adding `authorization requests` and `accounting requests` (aborted), reading accounting for the call names; the advisory check (M3) |
+| b | `svc-telemetry`: tac_plus-ng profile `telemetry`, password into Vault, Vault policy and AppRole `telemetry` (root ceremony), `check_tacacs.py` and `check_vault.py` cases |
+| c | Template: the two gNMI lines; fixtures, goldens, candidate check on all six; push round; live refusal of Set |
+| d | `observability/`: gnmic, Prometheus, Grafana, Alertmanager; `sites.yaml` services; diagram; telemetry flowing, grey proof (gnmic stopped) |
+| e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools |
+| f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs |
+| g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof |
+| h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs |
+| i | M11 per-secret hashes |
+| j | M12 single-feature pushes |
+| k | Close: done criteria with evidence, docs, README, `status.json` |
+
+## Sources
+
+- NAF Framework: https://reference.networkautomation.forum/Framework/Framework/
+- Sif Baksh, *Observability Is Not Monitoring*: https://sifbaksh.com/blog/observability-is-not-monitoring-turning-network-state-into-evidence/
+- D. Flores, C. Adell, J. VanDeraa, *Modern Network Observability* (Packt, 2024), and
+  https://github.com/network-observability/network-observability-lab
+- C. Adell Querol, *Designing Network Automation at Scale*: https://designingnetworkautomation.com/
+- Arista, gNMI/OpenConfig AAA authorization and accounting: https://aristanetworks.github.io/openmgmt/configuration/openconfig
+- Arista Security Advisory 0099 (CVE-2024-27890, CVE-2024-27892): https://arista.com/jp/support/advisories-notices/security-advisory/19862-security-advisory-0099
+- Arista Security Advisories 0163 and 0170 (2026-09-09): https://www.arista.com/en/support/advisories-notices/security-advisory/24726-security-advisory-0170
+- gnmic changelog: https://gnmic.openconfig.net/changelog/
+- Prometheus release cycle and LTS: https://prometheus.io/docs/introduction/release-cycle/
+- Grafana release support: https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/
+- Golden Config compliance and config plans: https://docs.nautobot.com/projects/golden-config/en/latest/
