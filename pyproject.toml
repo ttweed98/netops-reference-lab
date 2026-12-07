@@ -44,4 +44,4 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]          # the executor and orchestrator packages live at the repo's top folder
-testpaths = ["tests/executor", "tests/orchestrator", "tests/diagram", "tests/collector"]
+testpaths = ["tests/executor", "tests/orchestrator", "tests/diagram", "tests/collector", "tests/backup_rules"]

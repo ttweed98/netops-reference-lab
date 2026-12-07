@@ -14,6 +14,13 @@ group has an empty filter, which matches EVERY device. This script adopts that
 setting and narrows its scope; it stops if it finds more than one setting.
 Deploy and plan stay off in nautobot_config.py; Nautobot never changes the network.
 
+With --backup [router ...] it runs Golden Config's "Backup Configurations" job (Phase 6,
+docs/06) for the named routers, or every router in scope, and reports each router's last
+attempt and last success. The job logs in with each router's Secrets Group (lab-backup,
+the read-only svc-backup) over eAPI with the router's certificate verified (config context
+lab-nornir), applies the Config Replace rules (backup_rules.py --apply first), and commits
+to netops-lab-backups. A router that fails is reported; the others are still committed.
+
 With --run it also runs Golden Config's "Generate Intended Configurations" job for
 the in-scope routers, then compares each stored intended config with the CI golden
 file tests/expected/<router>.cfg. Both hold secret REFERENCES, never values.
@@ -23,6 +30,8 @@ differs only by that last newline is reported as such, not as a failure.
 Usage (from the repo's top folder):
     uv run python nautobot/setup/golden_config.py          # apply the settings
     uv run python nautobot/setup/golden_config.py --run    # apply, generate, compare
+    uv run python nautobot/setup/golden_config.py --backup br1-rtr-01   # apply, back up one router
+    uv run python nautobot/setup/golden_config.py --backup               # apply, back up every router
 """
 
 import difflib
@@ -183,6 +192,67 @@ def run_intended(nb, session):
     return status == "SUCCESS"
 
 
+def run_backup(nb, session, names):
+    """Run Golden Config's backup job for these routers; report each one's attempt and success."""
+    print(f"\nBackup Configurations: {', '.join(names)}")
+    rules = session.get(f"{URL}/api/plugins/golden-config/config-replace/", params={"limit": 1000},
+                        timeout=30).json().get("results", [])
+    if not any(r["name"].startswith("10-intent-") for r in rules):
+        sys.exit("  No secret-replacement rules in Golden Config: run nautobot/setup/backup_rules.py --apply first.")
+    jobs = session.get(f"{URL}/api/extras/jobs/", timeout=30,
+                       params={"module_name": "nautobot_golden_config.jobs", "job_class_name": "BackupJob"}).json()
+    if not jobs.get("results"):
+        sys.exit("  Golden Config's BackupJob was not found.")
+    job = jobs["results"][0]
+    if not job.get("enabled"):
+        session.patch(f"{URL}/api/extras/jobs/{job['id']}/", json={"enabled": True}, timeout=30).raise_for_status()
+        print("  enabled    job Backup Configurations (Nautobot installs jobs disabled)")
+    ids = []
+    for name in names:
+        dev = nb.dcim.devices.get(name=name)
+        if dev is None:
+            sys.exit(f"  No device {name} in Nautobot.")
+        ids.append(str(dev.id))
+    started = time.time()
+    r = session.post(f"{URL}/api/extras/jobs/{job['id']}/run/", timeout=30, json={"data": {
+        "device": ids,
+        "fail_job_on_task_failure": False,   # one router's failure must not stop the others' backups
+        "commit_message": "Router configuration backups (Golden Config, read-only svc-backup)",
+    }})
+    if r.status_code >= 400:
+        sys.exit(f"  Job refused: HTTP {r.status_code}: {r.text[:500]}")
+    body = r.json()
+    result = body.get("job_result") or body
+    result_id = result["id"] if isinstance(result, dict) else result
+    status = "PENDING"
+    for _ in range(150):  # up to 5 minutes
+        status = session.get(f"{URL}/api/extras/job-results/{result_id}/", timeout=10).json()["status"]
+        status = status["value"] if isinstance(status, dict) else status
+        if status in ("SUCCESS", "FAILURE", "REVOKED"):
+            break
+        time.sleep(2)
+    print(f"  job        {status} ({time.time() - started:.0f} s)")
+    logs = session.get(f"{URL}/api/extras/job-logs/", params={"job_result": result_id, "limit": 500},
+                       timeout=10).json().get("results", [])
+    for entry in logs:
+        level = entry.get("log_level")
+        level = level["value"] if isinstance(level, dict) else level
+        message = entry.get("message", "")
+        if level in ("warning", "error", "critical", "failure") or "hash is" in message:
+            print(f"             {level}: {message[:300]}")
+    failed = 0
+    for name in names:
+        rows = session.get(f"{URL}/api/plugins/golden-config/golden-config/", params={"device": name},
+                           timeout=30).json().get("results", [])
+        attempt = rows[0].get("backup_last_attempt_date") if rows else None
+        success = rows[0].get("backup_last_success_date") if rows else None
+        ok = bool(attempt) and attempt == success
+        failed += not ok
+        print(f"  {'green' if ok else 'RED  '}      {name}: last attempt {attempt}, last success {success}")
+    print(f"\n{len(names) - failed} of {len(names)} backed up.")
+    return status == "SUCCESS" and failed == 0
+
+
 def compare(session, names):
     print("\nStored intended config vs tests/expected/ (both hold secret references)")
     report, failed = [], 0
@@ -221,6 +291,12 @@ def main():
     session = requests.Session()
     session.headers.update({"Authorization": f"Token {tok}", "Accept": "application/json"})
     names = apply_settings(nb, session)
+    if "--backup" in sys.argv:
+        wanted = sys.argv[sys.argv.index("--backup") + 1:]
+        unknown = sorted(set(wanted) - set(names))
+        if unknown:
+            sys.exit(f"Not in Golden Config's scope: {', '.join(unknown)}")
+        return 0 if run_backup(nb, session, wanted or names) else 1
     if "--run" not in sys.argv:
         return 0
     if not run_intended(nb, session):

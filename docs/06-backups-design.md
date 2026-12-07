@@ -93,15 +93,21 @@ Each rule replaces the whole line's secret part with the intended reference, so 
 equals the intended line. **The BGP group depends on the neighbor**, so there is one rule per
 neighbor address (18 endpoints today; 20 after br5).
 
-Rules as code, like `compliance/arista_eos.yml`:
-- `backup_rules/arista_eos.yml` is **generated from Nautobot intent** (the exported fixtures:
-  neighbor address → Secrets Group) by `nautobot/setup/backup_rules.py`, committed, and applied
-  to Golden Config by `nautobot/setup/golden_config.py`. It holds regexes and reference names only,
-  never a value.
-- **CI test:** render every router as today, turn each secret line into its device form
-  (`7 <stand-in>`, `sha512 $6$<stand-in>`), apply the rules exactly as netutils does, and require
-  the result to equal `tests/expected/<router>.cfg` with no stand-in left. A neighbor without a
-  rule fails the test.
+Rules as code, like `compliance/arista_eos.yml` (built session 21):
+- `backup_rules/arista_eos.yml` is **generated** by `nautobot/setup/backup_rules.py` from the
+  intended configs in `tests/expected/` (rendered from Nautobot intent, so the neighbor → Secrets
+  Group mapping comes from BGP Models): one `10-intent-NN` rule per distinct secret line, 21 today.
+  It holds regexes and Secrets Group names only, never a value. `backup_rules.py --apply` loads it
+  into Golden Config's Config Replaces (creates, corrects, and removes only its own rules).
+- **Catch-all rules** `90-catchall-01/02` run after them (Golden Config applies rules in name
+  order): any type-7 value or password hash still left, such as a neighbor or user added by hand,
+  becomes `<removed>`. A change outside intent shows as drift, never as a stored secret.
+- **CI test** (`tests/backup_rules/`, 16 tests, in `pytest`): the file equals what `tests/expected`
+  gives; every router's intended config, with each secret written as EOS writes it (a stand-in
+  type-7 value or SHA-512 hash), comes back through the rules equal to the intended config with no
+  stand-in left; keys and hashes added by hand are removed; a rule never touches a line already in
+  intended form; an unknown secret line stops the generator. Removing one neighbor's rule fails
+  three tests.
 - **Live check:** the backup check (section 5) fails if any backup file still holds a type-7 value
   or a `$6$` hash.
 
@@ -194,8 +200,8 @@ touches the live services.
 | a | `svc-backup`: TACACS+ user (read-only profile), password into Vault (`load-secrets.sh`), `check_tacacs.py` cases |
 | b | Vault: `nautobot` policy reads `svc-backup` (root ceremony); `check_vault.py` cases (Nautobot reads it; reads no other account; collector can't read it) |
 | c | Seed: two Secrets, Secrets Group `lab-backup`, device Secrets Group on the six routers; config context `tcp_port: 443` for platform `arista_eos` (with schema), so the connectivity test checks eAPI; seed rerun `0 created, 0 updated` |
-| d | Worker: CA bundle and `SSL_CERT_FILE`, NAPALM options (B1, B2); prove Git sync and a Vault secret lookup still work; one backup of br1 only |
-| e | Replacement rules: generator, CI test, applied to Golden Config; backups of all six; a second run to find lines for B6 |
+| d | Worker: CA bundle and `SSL_CERT_FILE` (worker only), NAPALM options in config context `lab-nornir` (B1, B2; no image rebuild); prove Git sync, TLS to a router and to GitHub, refusal without the lab root |
+| e | Replacement rules: generator, catch-alls, CI test, applied to Golden Config; **then the first backup** (br1, then all six), so no secret value ever reaches the backup repository's history; a second run to find lines for B6 |
 | f | `collector backups` and its offline tests |
 | g | The daily scheduled job in Nautobot; the orchestrator's post-push backup and run-record field |
 | h | Vault snapshot and Nautobot dump: `age` key pair (Tony), R2 bucket, lock, lifecycle and token (Tony, dashboard), `snapshot` AppRole (root ceremony), timer, restore tests |
