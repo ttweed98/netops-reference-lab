@@ -1,0 +1,14 @@
+# How Nautobot's Nornir plays reach the routers (docs/06-backups-design.md, step c).
+# Golden Config's backup job tests TCP reachability before it logs in, on the port
+# nornir-nautobot reads from the device's config context key `tcp_port` (default 22,
+# SSH). Our backups read over eAPI (HTTPS), so the test must check 443.
+_metadata:
+  name: lab-nornir
+  weight: 1000
+  description: Settings Nautobot's Nornir plays read per device (Golden Config backup connectivity test port).
+  is_active: true
+  config_context_schema: lab-nornir
+  platforms:
+    - name: arista_eos
+
+tcp_port: 443

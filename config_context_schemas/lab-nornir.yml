@@ -1,0 +1,16 @@
+# JSON Schema (Draft 7) for config context lab-nornir. Nautobot enforces it on
+# UI/API edits; tests/validate_config_contexts.py enforces it in CI, because
+# a Git sync saves config contexts without checking them.
+_metadata:
+  name: lab-nornir
+  description: Settings Nautobot's Nornir plays read per device (docs/06-backups-design.md).
+
+data_schema:
+  type: object
+  additionalProperties: false
+  required: [tcp_port]
+  properties:
+    tcp_port:
+      description: Port Golden Config's connectivity test checks; eAPI is HTTPS (docs/06 section 2)
+      type: integer
+      const: 443

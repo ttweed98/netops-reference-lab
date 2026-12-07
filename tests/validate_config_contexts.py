@@ -14,7 +14,8 @@ config contexts without that check. This script closes the gap in CI:
   - a self-test proves each schema REJECTS known-bad data: for lab-services a
     bad address, one server instead of two, an exec timeout over 5, an unknown
     key; for lab-bgp a missing or unknown endpoint role, GTSM over 254, a 100 %
-    warning, BFD as a string, a public community ASN
+    warning, BFD as a string, a public community ASN; for lab-nornir the SSH port, a
+    port written as a string, an unknown key
 
 Usage (from the repo's top folder):
     uv run python tests/validate_config_contexts.py
@@ -153,6 +154,11 @@ def main():
             "a hold time under 3 s (RFC 4271)": lambda d: roles(d)["bgp-core-ibgp"]["timers"].__setitem__("hold_s", 2),
             "timers without a hold time": lambda d: roles(d)["bgp-core-ibgp"]["timers"].pop("hold_s"),
             "a keepalive over a third of the hold time": lambda d: roles(d)["bgp-core-ibgp"]["timers"].__setitem__("keepalive_s", 5),
+        },
+        ("lab-nornir.yml", "lab-nornir"): {
+            "the SSH port (22): the backups read over eAPI": lambda d: d.__setitem__("tcp_port", 22),
+            "the port written as a string": lambda d: d.__setitem__("tcp_port", "443"),
+            "an unknown key": lambda d: d.__setitem__("tcp-port", 443),
         },
     }
     for (fname, schema_name), cases in bad_cases.items():

@@ -22,7 +22,9 @@ render_secrets resolves secrets only by group name
 lab-local-account (the SHA-512 hash only; the cleartext is the executor's), and
 one lab-bgp-as<ASN> per BGP peer AS, named the same as its Secret so the
 template can take the group name from each peer endpoint's secret.
-The collector's device group (backups) comes in Phase 6.
+Every router also gets the device Secrets Group lab-backup (docs/06 B4): the read-only
+svc-backup login, username and password, that Golden Config's backup job uses
+(nautobot-plugin-nornir's CredentialsNautobotSecrets reads the device's own group).
 
 DNS intent (docs/02 §5.3, §5.10) goes into the Nautobot DNS Models app. Lab services
 (sites.yaml `services`) are loaded into IPAM first, because an A record points at a
@@ -83,6 +85,16 @@ SERVICE_SECRETS = [
     ("lab-local-account", "lab-local-account-hash", "lab/aaa/local-hash", "sha512", "secret"),
 ]
 ACCESS_TYPE = "Generic"  # Golden Config's render_secrets default
+
+# The login Golden Config's backup job uses on every router (docs/06 B3, B4): the
+# read-only account svc-backup. Set as each router's device Secrets Group; never on
+# hosts or servers. Nautobot's AppRole may read this one account (policies/nautobot.hcl).
+#   (secret, Vault path, Vault field, secret type)
+BACKUP_GROUP = "lab-backup"
+BACKUP_SECRETS = [
+    ("lab-backup-username", "lab/aaa/accounts/svc-backup", "username", "username"),
+    ("lab-backup-password", "lab/aaa/accounts/svc-backup", "password", "password"),
+]
 
 
 # --------------------------------------------------------------------------
@@ -617,6 +629,19 @@ def apply_secrets(nb):
         ensure_secret_in_group(nb, group, secret, path, field, stype, labels[group])
 
 
+def apply_backup_login(nb, devices):
+    """The lab-backup Secrets Group (svc-backup, read only) on every router (docs/06 B4)."""
+    print("Backup login: Secrets Group lab-backup on every router")
+    label = "Golden Config backups: read-only login svc-backup"
+    for secret, path, field, stype in BACKUP_SECRETS:
+        ensure_secret_in_group(nb, BACKUP_GROUP, secret, path, field, stype, label)
+    grp = nb.extras.secrets_groups.get(name=BACKUP_GROUP)
+    for d in devices:
+        if d["platform"] == "arista_eos":
+            ensure(nb.dcim.devices, f"  secrets group {BACKUP_GROUP} on {d['name']}", {"name": d["name"]},
+                   {}, {"secrets_group": grp.id})
+
+
 def apply_bgp(nb, bgp):
     """Load the BGP intent into the BGP Models app. Adds objects; never touches the ones above."""
     active = nb.extras.statuses.get(name="Active")
@@ -772,6 +797,7 @@ def main():
     try:
         apply(nb, intent)
         apply_secrets(nb)
+        apply_backup_login(nb, intent["devices"])
         if not args.skip_bgp:
             apply_bgp(nb, intent["bgp"])
         if not args.skip_dns:
