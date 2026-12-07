@@ -403,6 +403,19 @@
       },
       "vrf": "MGMT"
     },
+    "nautobot_plugin_nornir": {
+      "connection_options": {
+        "napalm": {
+          "extras": {
+            "optional_args": {
+              "enforce_verification": true,
+              "force_no_enable": true,
+              "transport": "https"
+            }
+          }
+        }
+      }
+    },
     "ntp": {
       "key_algorithm": "sha1",
       "key_id": 2,
@@ -411,7 +424,8 @@
         "10.255.100.31",
         "10.255.100.32"
       ]
-    }
+    },
+    "tcp_port": 443
   },
   "hostname": "dc-core-01",
   "interfaces": [
