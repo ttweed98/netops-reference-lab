@@ -85,4 +85,12 @@ ${TACACS_KEY_OLD_LINE}
 		password pap = login
 		profile = read-only
 	}
+
+	# Nautobot's Golden Config backups (docs/06 B3): read only, its own account so
+	# accounting shows which system logged in and each can be rotated alone.
+	user svc-backup {
+		password login = crypt "${BACKUP_HASH}"
+		password pap = login
+		profile = read-only
+	}
 }

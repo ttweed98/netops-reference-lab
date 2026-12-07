@@ -153,6 +153,13 @@ and run records (`netops-lab-backups`); anything of the blog.
 | Lifecycle rule | **Delete after 30 days** | Lock rules take precedence over lifecycle rules, so nothing is removed inside its lock |
 | Upload client | An S3 client, pinned with its checksum (chosen at step h) | R2 speaks the S3 API; object tokens work only there |
 
+**Built 2026-12-07 (Tony, dashboard):** R2 subscription added ($0 due; charged only above the free
+tier); bucket `netops-lab-state` (Standard, location Eastern North America, public access disabled);
+lock rule `keep-7-days` (whole bucket, 7 days); lifecycle rule `delete-after-30-days` (delete after
+30 days, abort incomplete multipart uploads after 1 day, no transition to Infrequent Access); account
+token `netops-lab-state-upload` (Object Read & Write, this bucket only, no IP filter) **active until
+2027-12-07**. Its values are in Tony's password manager; they go into Vault at step h.
+
 Tony does the Cloudflare dashboard steps (turn on R2 — the checkout may ask for a payment method even
 inside the free tier; create the bucket, the lock and lifecycle rules, and the token). The token goes
 into Vault without passing through the chat.

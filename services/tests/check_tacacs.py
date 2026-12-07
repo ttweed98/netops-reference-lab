@@ -3,8 +3,8 @@
 For each server it checks:
   - each account logs in with its password, and a wrong password is refused
   - a client with the wrong shared key gets nothing
-  - the collector account may run show commands but not configure (read path
-    and write path stay separate); the executor account may configure
+  - the collector and backup accounts may run show commands but not configure
+    or enable (read path and write path stay separate); the executor account may configure
 
 Reads the key and passwords from services/.env. Prints one line per check and
 exits non-zero if any check fails.
@@ -50,6 +50,7 @@ def check_server(server, env):
         "netops": env["TACACS_NETOPS_PASSWORD"],
         "svc-executor": env["TACACS_EXECUTOR_PASSWORD"],
         "svc-collector": env["TACACS_COLLECTOR_PASSWORD"],
+        "svc-backup": env["TACACS_BACKUP_PASSWORD"],
     }
     checks = []
     for user, password in users.items():
@@ -60,6 +61,10 @@ def check_server(server, env):
         ("svc-collector may run 'show running-config'", may_run(server, key, "svc-collector", "show running-config"), True),
         ("svc-collector may not run 'configure terminal'", may_run(server, key, "svc-collector", "configure terminal"), False),
         ("svc-executor may run 'configure terminal'", may_run(server, key, "svc-executor", "configure terminal"), True),
+        ("svc-backup may run 'show running-config'", may_run(server, key, "svc-backup", "show running-config"), True),
+        ("svc-backup may not run 'configure terminal'", may_run(server, key, "svc-backup", "configure terminal"), False),
+        # docs/06 section 2: the backup must never need enable; Golden Config sets force_no_enable
+        ("svc-backup may not run 'enable'", may_run(server, key, "svc-backup", "enable"), False),
     ]
     return checks
 

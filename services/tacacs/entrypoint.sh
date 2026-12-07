@@ -9,12 +9,13 @@
 #   TACACS_NETOPS_PASSWORD      people (full access)
 #   TACACS_EXECUTOR_PASSWORD    Nornir change executor (full access)
 #   TACACS_COLLECTOR_PASSWORD   collectors (read only)
+#   TACACS_BACKUP_PASSWORD      Nautobot's Golden Config backups (read only, docs/06 B3)
 #
 # Passwords are converted to SHA-512 crypt hashes here, so the rendered
 # configuration never holds them in clear text.
 set -eu
 
-for var in TACACS_KEY TACACS_NETOPS_PASSWORD TACACS_EXECUTOR_PASSWORD TACACS_COLLECTOR_PASSWORD; do
+for var in TACACS_KEY TACACS_NETOPS_PASSWORD TACACS_EXECUTOR_PASSWORD TACACS_COLLECTOR_PASSWORD TACACS_BACKUP_PASSWORD; do
     eval "value=\${$var:-}"
     if [ -z "$value" ] || [ "$value" = "change-me" ]; then
         echo "entrypoint: $var is not set in services/.env" >&2
@@ -34,7 +35,11 @@ COLLECTOR_HASH=$(openssl passwd -6 -stdin <<END
 $TACACS_COLLECTOR_PASSWORD
 END
 )
-export NETOPS_HASH EXECUTOR_HASH COLLECTOR_HASH
+BACKUP_HASH=$(openssl passwd -6 -stdin <<END
+$TACACS_BACKUP_PASSWORD
+END
+)
+export NETOPS_HASH EXECUTOR_HASH COLLECTOR_HASH BACKUP_HASH
 
 # Key rotation (docs/02 5.14): the previous key, accepted with a warning per use.
 TACACS_KEY_OLD_LINE=""
@@ -49,7 +54,7 @@ fi
 export TACACS_KEY_OLD_LINE
 
 # Only these variables are replaced; any other "$" in the file is left alone.
-envsubst '${TACACS_KEY} ${TACACS_KEY_OLD_LINE} ${NETOPS_HASH} ${EXECUTOR_HASH} ${COLLECTOR_HASH}' \
+envsubst '${TACACS_KEY} ${TACACS_KEY_OLD_LINE} ${NETOPS_HASH} ${EXECUTOR_HASH} ${COLLECTOR_HASH} ${BACKUP_HASH}' \
     < /etc/tac_plus-ng/tac_plus-ng.cfg.template > /run/tac_plus-ng.cfg
 chmod 600 /run/tac_plus-ng.cfg
 
