@@ -469,9 +469,23 @@ The management plane and the data plane never route to each other, so each has i
 |---|---|---|---|
 | Forward + reverse lookup for every Nautobot record, against both secondaries | Answer matches intent | Missing or wrong | Server doesn't answer |
 | Kea leases vs Nautobot reservations | Match | Unknown lease, or reserved IP on the wrong client | Kea unreachable |
-| SOA serial on both secondaries vs hidden primary | Equal | Lagging past refresh | No answer |
+| SOA serial on both secondaries vs hidden primary | Equal | Still behind when asked again 15 s later (I3) | No answer |
+| Kea HA state, each server (I6) | hot-standby, partner in touch | Any other state | API unreachable |
+| DDNS name of every lease, on both data secondaries; a reserved client's name equals Nautobot's `<interface>.<device>` | A and PTR as leased | Missing or wrong | Server doesn't answer |
 
 `[NAF Collector: MUST read live data]` `[NAF Observability: SHOULD raise events when actual ≠ intended]` ADELL ch. 16: missing data is a failure, not a pass. SIF, *Observability Is Not Monitoring*: every result carries its source, freshness and collection status, and unknown or stale is never green. SIF, *Source of Truth*, names DNS/IPAM consistency as a candidate intent-based workflow. MNO ch. 5: synthetic DNS probes and DNS query metrics feed the Phase 7 dashboard.
+
+**Decided 2026-12-06 (I1-I8) and built (step i):**
+
+| Item | Decision |
+|---|---|
+| Where (I1) | A new `collector/` package, the lab's first Collector piece: `uv run python -m collector ddi`. Read-only: no DNS update, no device session; Kea gets only `status-get` and `lease4-get-all`, an allow-list in `collector/kea_api.py` checked by tests |
+| DNS (I2, I3) | Both views, each secondary: every Nautobot A and PTR record answers exactly its intent. Serials: each zone on each secondary against the hidden primary; behind is asked again after 15 s (NOTIFY brings a secondary up in 0.1-1 s, measured) and red only if still behind. Changed from "lagging past refresh": the tool keeps no history, so it can't know how long a secondary has been behind. A server that answers none of its zones' SOA queries is grey for every check on it, asked once per zone, not once per name |
+| Kea credential (I4) | A role `kea-collector` on `pki_kea` (client only, 1 hour, `collector.kea.netops.internal`) issued only to the `collector` AppRole (`services/vault/setup-collector-vault.sh`, root ceremony). **Limit, recorded:** Kea has no read-only API role (ISC's role-based access is a premium hook), and any certificate its CA signed may send any command; read-only rests on the collector's command allow-list, not on the credential. The read path never holds the executor's `kea-executor` role |
+| Leases (I5) | Read from both servers. Each reservation leased to its own client ID: green; leased to another client, not leased, or declined: red; a lease outside every Nautobot pool that is not a reservation: red; pool leases listed (green) with their names checked; expired-reclaimed leases ignored |
+| HA (I6) | Each server hot-standby with its partner in touch |
+| Evidence (I7) | Each check carries its source (server, query) and when it was read (UTC); the run is green only when every check is, red when any is red, else grey; `ddi-check-<time>.txt` and `.json` in Downloads; exit 0 only when green; no run record (it changes nothing) |
+| Proof (I8) | `services/tests/check_ddi_grey.py`: green; a data secondary stopped makes its DNS checks grey and the run grey, everything else green; started, green again; the Kea standby stopped makes its checks grey and the run not green; started, green again. Then §5.7 walked through and Phase 5 closed |
 
 ### 5.6 For the demo
 
