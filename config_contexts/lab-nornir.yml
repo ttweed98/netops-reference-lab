@@ -2,13 +2,31 @@
 # Golden Config's backup job tests TCP reachability before it logs in, on the port
 # nornir-nautobot reads from the device's config context key `tcp_port` (default 22,
 # SSH). Our backups read over eAPI (HTTPS), so the test must check 443.
+#
+# connection_options: nautobot-plugin-nornir lays these over nautobot_config.py's options,
+# per driver (use_config_context.connection_options is on), so the whole napalm block is
+# here. Proven on br1 (tests/ceos/collector_read_check.py, docs/06 section 2):
+#   force_no_enable       pyeapi otherwise sends "enable" first; TACACS+ refuses it for the
+#                         read-only account (the session is already at privilege 15)
+#   enforce_verification  pyeapi otherwise skips the certificate check; the worker trusts
+#                         the lab root (nautobot/compose.yaml), so each router's lab
+#                         certificate is verified, as the executor does
 _metadata:
   name: lab-nornir
   weight: 1000
-  description: Settings Nautobot's Nornir plays read per device (Golden Config backup connectivity test port).
+  description: Settings Nautobot's Nornir plays read per device (Golden Config backup connectivity test port, NAPALM options).
   is_active: true
   config_context_schema: lab-nornir
   platforms:
     - name: arista_eos
 
 tcp_port: 443
+
+nautobot_plugin_nornir:
+  connection_options:
+    napalm:
+      extras:
+        optional_args:
+          transport: https
+          force_no_enable: true
+          enforce_verification: true

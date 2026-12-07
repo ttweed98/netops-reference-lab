@@ -8,9 +8,43 @@ _metadata:
 data_schema:
   type: object
   additionalProperties: false
-  required: [tcp_port]
+  required: [tcp_port, nautobot_plugin_nornir]
   properties:
     tcp_port:
       description: Port Golden Config's connectivity test checks; eAPI is HTTPS (docs/06 section 2)
       type: integer
       const: 443
+    nautobot_plugin_nornir:
+      type: object
+      additionalProperties: false
+      required: [connection_options]
+      properties:
+        connection_options:
+          type: object
+          additionalProperties: false
+          required: [napalm]
+          properties:
+            napalm:
+              type: object
+              additionalProperties: false
+              required: [extras]
+              properties:
+                extras:
+                  type: object
+                  additionalProperties: false
+                  required: [optional_args]
+                  properties:
+                    optional_args:
+                      type: object
+                      additionalProperties: false
+                      required: [transport, force_no_enable, enforce_verification]
+                      properties:
+                        transport:
+                          description: eAPI over HTTPS only (in VRF MGMT)
+                          const: https
+                        force_no_enable:
+                          description: never send enable; the read-only account is refused it (docs/06 section 2)
+                          const: true
+                        enforce_verification:
+                          description: verify each router's lab certificate (docs/06 B1, B2)
+                          const: true

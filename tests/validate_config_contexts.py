@@ -15,7 +15,8 @@ config contexts without that check. This script closes the gap in CI:
     bad address, one server instead of two, an exec timeout over 5, an unknown
     key; for lab-bgp a missing or unknown endpoint role, GTSM over 254, a 100 %
     warning, BFD as a string, a public community ASN; for lab-nornir the SSH port, a
-    port written as a string, an unknown key
+    port written as a string, an unknown key, enable sent, the certificate check off,
+    plain HTTP, a missing NAPALM block
 
 Usage (from the repo's top folder):
     uv run python tests/validate_config_contexts.py
@@ -116,6 +117,7 @@ def main():
 
     print("Self-test: each schema must reject bad data")
     roles = lambda d: d["bgp"]["roles"]  # noqa: E731
+    napalm = lambda d: d["nautobot_plugin_nornir"]["connection_options"]["napalm"]["extras"]["optional_args"]  # noqa: E731
     bad_cases = {
         ("lab-services.yml", "lab-services"): {
             "an impossible address (10.255.100.311)": lambda d: d["ntp"]["servers"].__setitem__(0, "10.255.100.311"),
@@ -159,6 +161,11 @@ def main():
             "the SSH port (22): the backups read over eAPI": lambda d: d.__setitem__("tcp_port", 22),
             "the port written as a string": lambda d: d.__setitem__("tcp_port", "443"),
             "an unknown key": lambda d: d.__setitem__("tcp-port", 443),
+            "enable sent (force_no_enable false)": lambda d: napalm(d).__setitem__("force_no_enable", False),
+            "the certificate check off": lambda d: napalm(d).__setitem__("enforce_verification", False),
+            "eAPI over plain HTTP": lambda d: napalm(d).__setitem__("transport", "http"),
+            "no NAPALM block": lambda d: d["nautobot_plugin_nornir"]["connection_options"].pop("napalm"),
+            "a NAPALM secret in the context": lambda d: napalm(d).__setitem__("secret", "S3cr3t"),
         },
     }
     for (fname, schema_name), cases in bad_cases.items():

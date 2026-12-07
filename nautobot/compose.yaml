@@ -40,7 +40,17 @@ services:
 
   celery-worker:
     <<: *nautobot-common
-    entrypoint: ["nautobot-server", "celery", "worker", "--loglevel", "INFO", "--events"]
+    # Trust store for the worker only (docs/06 B2): the image's public CAs plus the lab
+    # root, rebuilt at every start, so Golden Config's backups verify each router's lab
+    # certificate (enforce_verification in config context lab-nornir) while GitHub and
+    # every other public site still verify. SSL_CERT_FILE is set for this process only.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        cat /etc/ssl/certs/ca-certificates.crt /opt/nautobot/vault-ca.pem > /tmp/ca-bundle.pem &&
+        export SSL_CERT_FILE=/tmp/ca-bundle.pem &&
+        exec nautobot-server celery worker --loglevel INFO --events
     depends_on:
       nautobot:
         condition: service_healthy
