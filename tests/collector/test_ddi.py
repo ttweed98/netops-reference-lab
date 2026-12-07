@@ -60,8 +60,9 @@ class Fake:
         self.records[(NAME.rstrip("."), "A")] = {"10.1.10.10"}
         self.records[(ipaddress.ip_address("10.1.10.10").reverse_pointer, "PTR")] = {NAME}
         self.down, self.asked, self.wrong = set(), [], {}
-        self.leases = {"10.255.0.10": [{"ip-address": "10.1.10.10", "client-id": CID, "hostname": NAME, "state": 0}],
-                       "10.255.0.11": [{"ip-address": "10.1.10.10", "client-id": CID, "hostname": NAME, "state": 0}]}
+        # Kea's API gives hostnames without the final dot (live, 2026-12-07)
+        self.leases = {"10.255.0.10": [{"ip-address": "10.1.10.10", "client-id": CID, "hostname": NAME.rstrip("."), "state": 0}],
+                       "10.255.0.11": [{"ip-address": "10.1.10.10", "client-id": CID, "hostname": NAME.rstrip("."), "state": 0}]}
         self.ha = {"10.255.0.10": ("hot-standby", True), "10.255.0.11": ("hot-standby", True)}
         self.kea_down, self.commands, self.lag_once = set(), [], {}
 
@@ -175,7 +176,7 @@ def test_a_reservation_leased_to_another_client_or_not_leased_is_red():
 
 def test_pool_lease_is_listed_and_a_lease_outside_every_pool_is_red():
     f = Fake()
-    extra = {"ip-address": "10.1.10.130", "client-id": "01:aa", "hostname": "dhcp-10-1-10-130.dyn.netops.internal.", "state": 0}
+    extra = {"ip-address": "10.1.10.130", "client-id": "01:aa", "hostname": "dhcp-10-1-10-130.dyn.netops.internal", "state": 0}
     stray = {"ip-address": "10.1.10.50", "client-id": "01:bb", "hostname": "", "state": 0}
     reclaimed = {"ip-address": "10.1.10.51", "client-id": "01:cc", "hostname": "", "state": 2}
     f.leases["10.255.0.11"] += [extra, stray, reclaimed]
@@ -274,3 +275,12 @@ def test_report_lists_only_what_is_not_green():
     lines = ddi.report(run(f))
     assert lines[0].endswith("GREY") and any(l.startswith("  grey") for l in lines)
     assert not any(l.startswith("  green") for l in lines)
+
+
+def test_a_lease_name_with_or_without_the_final_dot_is_the_same_name():
+    """Run 2026-12-07T00:38:48Z: 96 false reds from Kea's dotless hostname."""
+    for name in (NAME, NAME.rstrip(".")):
+        f = Fake()
+        for srv in f.leases.values():
+            srv[0]["hostname"] = name
+        assert run(f)["status"] == GREEN

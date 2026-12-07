@@ -227,7 +227,10 @@ def kea_checks(src, data_secondaries, sleep=time.sleep, down=frozenset()) -> lis
                 names_from = live
     if names_from:
         for ip, l in sorted(names_from.items(), key=lambda kv: ipaddress.ip_address(kv[0])):
-            name = l.get("hostname") or ""
+            # Kea's API gives the lease's hostname without the final dot (seen live, 2026-12-07):
+            # compare fully qualified names, ending in a dot, as DNS answers and intent are
+            name = (l.get("hostname") or "").rstrip(".")
+            name = f"{name}." if name else ""
             if ip in reserved and name != reserved[ip][1]:
                 out.append(c("kea names", f"{ip} name", RED, f"lease names {name or 'nothing'}, intent {reserved[ip][1]}",
                              "lease4-get-all"))
