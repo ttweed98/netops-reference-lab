@@ -5,6 +5,9 @@ For each server it checks:
   - a client with the wrong shared key gets nothing
   - the collector and backup accounts may run show commands but not configure
     or enable (read path and write path stay separate); the executor account may configure
+  - gNMI (docs/07 M3): the telemetry account may run OpenConfig.Get and nothing else; no
+    account may run OpenConfig.Set; the read-only accounts get no gNMI. Each gNMI case is
+    asked twice: as EOS sends it (with a <cr> argument) and without
 
 Reads the key and passwords from services/.env. Prints one line per check and
 exits non-zero if any check fails.
@@ -39,7 +42,7 @@ def login(server, key, user, password):
 
 
 def may_run(server, key, user, command):
-    words = command.split()
+    words = command.split()  # "OpenConfig.Get <cr>" is how EOS sends a gNMI call (docs/07 section 10)
     args = [b"service=shell", f"cmd={words[0]}".encode()] + [f"cmd-arg={w}".encode() for w in words[1:]]
     return TACACSClient(server, 49, key, timeout=5).authorize(user, arguments=args).status in PASS
 
@@ -51,6 +54,7 @@ def check_server(server, env):
         "svc-executor": env["TACACS_EXECUTOR_PASSWORD"],
         "svc-collector": env["TACACS_COLLECTOR_PASSWORD"],
         "svc-backup": env["TACACS_BACKUP_PASSWORD"],
+        "svc-telemetry": env["TACACS_TELEMETRY_PASSWORD"],
     }
     checks = []
     for user, password in users.items():
@@ -65,7 +69,21 @@ def check_server(server, env):
         ("svc-backup may not run 'configure terminal'", may_run(server, key, "svc-backup", "configure terminal"), False),
         # docs/06 section 2: the backup must never need enable; Golden Config sets force_no_enable
         ("svc-backup may not run 'enable'", may_run(server, key, "svc-backup", "enable"), False),
+        # docs/07 M3: gNMI calls, authorized per call once the routers send them
+        ("svc-telemetry may not run 'show running-config'", may_run(server, key, "svc-telemetry", "show running-config"), False),
+        ("svc-telemetry may not run 'configure terminal'", may_run(server, key, "svc-telemetry", "configure terminal"), False),
+        ("svc-telemetry may not run 'enable'", may_run(server, key, "svc-telemetry", "enable"), False),
     ]
+    for form in ("", " <cr>"):
+        checks += [
+            (f"svc-telemetry may run 'OpenConfig.Get{form}'", may_run(server, key, "svc-telemetry", f"OpenConfig.Get{form}"), True),
+            (f"svc-telemetry may not run 'OpenConfig.Set{form}'", may_run(server, key, "svc-telemetry", f"OpenConfig.Set{form}"), False),
+            (f"svc-executor may run 'OpenConfig.Get{form}'", may_run(server, key, "svc-executor", f"OpenConfig.Get{form}"), True),
+            (f"svc-executor may not run 'OpenConfig.Set{form}'", may_run(server, key, "svc-executor", f"OpenConfig.Set{form}"), False),
+            (f"netops may not run 'OpenConfig.Set{form}'", may_run(server, key, "netops", f"OpenConfig.Set{form}"), False),
+            (f"svc-collector may not run 'OpenConfig.Get{form}'", may_run(server, key, "svc-collector", f"OpenConfig.Get{form}"), False),
+            (f"svc-backup may not run 'OpenConfig.Get{form}'", may_run(server, key, "svc-backup", f"OpenConfig.Get{form}"), False),
+        ]
     return checks
 
 

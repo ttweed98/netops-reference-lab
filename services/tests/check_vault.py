@@ -37,9 +37,9 @@ OWN = {
     "collector": ["lab/aaa/accounts/svc-collector"],
 }
 NOT_OWN = {
-    "executor": ["lab/aaa/accounts/svc-collector", "lab/aaa/accounts/svc-backup", "lab/aaa/tacacs", "lab/aaa/local-hash", "lab/dns/mgmt-xfr",
+    "executor": ["lab/aaa/accounts/svc-collector", "lab/aaa/accounts/svc-backup", "lab/aaa/accounts/svc-telemetry", "lab/aaa/tacacs", "lab/aaa/local-hash", "lab/dns/mgmt-xfr",
                  "lab/dns/data-xfr", "lab/dns/data-ddns-dc-srv-01", "lab/dns/data-ddns-dc-srv-02"],
-    "collector": ["lab/aaa/accounts/svc-executor", "lab/aaa/accounts/svc-backup", "lab/aaa/local", "lab/ntp", "lab/dns/mgmt-executor",
+    "collector": ["lab/aaa/accounts/svc-executor", "lab/aaa/accounts/svc-backup", "lab/aaa/accounts/svc-telemetry", "lab/aaa/local", "lab/ntp", "lab/dns/mgmt-executor",
                   "lab/dns/mgmt-xfr", "lab/dns/data-executor", "lab/dns/data-xfr",
                   "lab/dns/data-ddns-dc-srv-01", "lab/dns/data-ddns-dc-srv-02"],
 }

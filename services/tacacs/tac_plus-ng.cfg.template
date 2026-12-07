@@ -36,7 +36,11 @@ id = tac_plus-ng {
 ${TACACS_KEY_OLD_LINE}
 	}
 
-	# Full access: people and the change executor (Nornir).
+	# Full access: people and the change executor (Nornir), except gNMI Set: nothing in
+	# the lab writes over gNMI (only the executor writes, over eAPI), so no account may
+	# (docs/07 M3; Arista Security Advisory 0099's workaround). EOS asks for it by the
+	# name OpenConfig.Set once the gNMI transport has "authorization requests"
+	# (proven on br3, docs/07 section 10).
 	profile admin {
 		script {
 			if (service == shell) {
@@ -44,7 +48,28 @@ ${TACACS_KEY_OLD_LINE}
 					set priv-lvl = 15
 					permit
 				}
+				if (cmd =~ /^OpenConfig\.Set( |$)/) {
+					message = "gNMI Set is not used in this lab: changes go through the executor"
+					deny
+				}
 				permit
+			}
+		}
+	}
+
+	# Telemetry: gnmic's gNMI reads (docs/07 M2, M3). EOS authorizes Capabilities, Get and
+	# Subscribe as OpenConfig.Get and Set as OpenConfig.Set (proven on br3, docs/07
+	# section 10). Only OpenConfig.Get is permitted: no CLI command, no Set, no enable.
+	profile telemetry {
+		script {
+			if (service == shell) {
+				if (cmd == "") {
+					set priv-lvl = 15
+					permit
+				}
+				if (cmd =~ /^OpenConfig\.Get( |$)/) permit
+				message = "telemetry account: gNMI reads only"
+				deny
 			}
 		}
 	}
@@ -92,5 +117,13 @@ ${TACACS_KEY_OLD_LINE}
 		password login = crypt "${BACKUP_HASH}"
 		password pap = login
 		profile = read-only
+	}
+
+	# gnmic (docs/07 M2): its own account, so accounting shows the telemetry reads apart
+	# and the account can be rotated or revoked alone.
+	user svc-telemetry {
+		password login = crypt "${TELEMETRY_HASH}"
+		password pap = login
+		profile = telemetry
 	}
 }

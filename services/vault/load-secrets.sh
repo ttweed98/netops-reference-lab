@@ -30,7 +30,8 @@ val TACACS_NETOPS_PASSWORD    | put lab/aaa/accounts/netops        username=neto
 val TACACS_EXECUTOR_PASSWORD  | put lab/aaa/accounts/svc-executor  username=svc-executor  password=-
 val TACACS_COLLECTOR_PASSWORD | put lab/aaa/accounts/svc-collector username=svc-collector password=-
 val TACACS_BACKUP_PASSWORD    | put lab/aaa/accounts/svc-backup    username=svc-backup    password=-
-echo "loaded  tacacs key, ntp key, 4 TACACS+ accounts (from $ENV)"
+val TACACS_TELEMETRY_PASSWORD | put lab/aaa/accounts/svc-telemetry username=svc-telemetry password=-
+echo "loaded  tacacs key, ntp key, 5 TACACS+ accounts (from $ENV)"
 
 if docker exec "$C" vault kv get -mount=secret lab/aaa/local >/dev/null 2>&1 && [ "${1:-}" != "--new-local" ]; then
     echo "kept    local account $LOCAL_USER (exists; --new-local to replace)"
@@ -43,7 +44,8 @@ else
 fi
 
 for p in lab/aaa/tacacs lab/ntp lab/aaa/accounts/netops lab/aaa/accounts/svc-executor \
-         lab/aaa/accounts/svc-collector lab/aaa/accounts/svc-backup lab/aaa/local lab/aaa/local-hash; do
+         lab/aaa/accounts/svc-collector lab/aaa/accounts/svc-backup lab/aaa/accounts/svc-telemetry \
+         lab/aaa/local lab/aaa/local-hash; do
     v=$(docker exec "$C" vault kv metadata get -mount=secret -format=json "$p" | sed -n 's/.*"current_version": \([0-9]*\).*/\1/p' | head -1)
     echo "check   secret/$p  version ${v:-MISSING}"
 done

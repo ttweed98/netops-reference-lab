@@ -220,6 +220,21 @@ and startup config hashes the same before and after, nothing pending, gNMI back 
   **restart gnmic after any change to the TACACS+ profiles**. Rule kept: never add a trusted
   certificate to `LAB-MGMT`.
 
+## 11. Step b: as built (2026-12-07)
+
+- **TACACS+** (`services/tacacs/`): profile `telemetry` permits `OpenConfig.Get` and denies everything
+  else; user `svc-telemetry` has it. Profile `admin` now denies `OpenConfig.Set`, so no account may
+  run a gNMI Set. Both servers rebuilt one at a time (tacacs-02, proven, then tacacs-01).
+  `check_tacacs.py`: 34 of 34 on each server, every gNMI case asked as EOS sends it (`OpenConfig.Get
+  <cr>`) and bare: telemetry Get yes and Set, show, configure, enable no; executor Get yes, Set no;
+  netops Set no; collector and backup no gNMI at all.
+- **Vault**: `secret/lab/aaa/accounts/svc-telemetry` (version 1); policy `telemetry` reads only that;
+  AppRole `telemetry` bound to `10.255.100.41/32`, 15-minute tokens (credentials issued with the stack,
+  step d). `setup-telemetry-vault.sh` read-back passed, and a 2-minute token read its own login and was
+  refused svc-collector, svc-executor, svc-backup, the TACACS+ key and a policy write.
+  `check_vault.py` all passed: executor and collector cannot read svc-telemetry.
+- These take effect on the routers only with step c, when they authorize each gNMI call.
+
 ## Sources
 
 - NAF Framework: https://reference.networkautomation.forum/Framework/Framework/
