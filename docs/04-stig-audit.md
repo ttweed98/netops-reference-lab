@@ -31,7 +31,7 @@ The DoD-specific parts of these STIGs (DoD banner wording, DODIN backbone, CAC) 
 | ARST-ND-000380 | 15-character password minimum | **Fixed** | `management security` `password minimum length 15` (the Vault password is 32) |
 | ARST-ND-000470 | FIPS-approved algorithms for authentication | **Fixed** | `fips restrictions`; `entropy source haveged` (cEOS: "hardware" not supported; the STIG fix text allows haveged) |
 | ARST-ND-000490 | End idle sessions after 10 minutes | Met | 5 minutes on SSH and console (standard F) |
-| ARST-ND-000550 | Role-based access control | Met | TACACS+ command authorization: `svc-collector` limited to `show`/`terminal` |
+| ARST-ND-000550 | Role-based access control | Met for CLI and eAPI; **gNMI: Phase 7** | TACACS+ command authorization: `svc-collector` and `svc-backup` limited to `show`/`terminal`. **Gap found 2026-12-07 (docs/07 §10):** without `authorization requests` on the gNMI transport, EOS authorizes only the login, so a read-only account could run a gNMI Set. Closed in Phase 7 (docs/07 M3): per-call authorization and accounting, and TACACS+ profiles that permit `OpenConfig.Get` only to the telemetry account and `OpenConfig.Set` to nobody |
 | ARST-ND-000600 | Redundant authenticated time sources | Met / **DV-10** | Two NTP servers, key 1, `ntp authenticate`; they serve the host clock, which syncs from time.windows.com |
 | ARST-ND-000660 | SNMP authenticated with FIPS HMAC | N/A | SNMP is off (EOS default) |
 | ARST-ND-000690 | FIPS HMAC for remote sessions | **Fixed** | `mac` SHA-2 only (the default also offers `hmac-sha1`) |
@@ -121,3 +121,4 @@ The v1 routers have one kind of layer-2 port that matters: the port to a host (e
 2. ~~Finish the L2S rule list from DISA's XCCDF (before Phase 5).~~ Done 2026-12-05: all 18 rules above, from DISA's zip (SHA-256 above).
 3. ~~Decide on suspending VLAN 1 (ARST-RT-000260).~~ Decided 2026-12-05: suspend it (Phase 5 template).
 4. ~~Prove 802.1X, DHCP snooping, IP source guard and ARP inspection on cEOS (Phase 5).~~ Syntax proven 2026-12-05 (`tests/ceos/phase5_check.sh`): 802.1X and DHCP snooping accepted (live proof in Phase 5); IP source guard and ARP inspection refused (DV-11); run 2: storm control refused (DV-11), loop guard and the STIG's 802.1X lines accepted.
+5. **gNMI role-based access (ARST-ND-000550), found 2026-12-07:** read-only accounts can run gNMI Set until docs/07 steps b and c are pushed. EOS 4.34.0F is also in the affected ranges of Arista Security Advisories 0163 and 0170; neither applies to this configuration (no trusted certificate on `LAB-MGMT`, username and password logins), docs/07 §10.

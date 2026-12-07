@@ -1,7 +1,9 @@
 # Phase 7: Monitoring and evidence (design)
 
 Status: **approved, session 23 (2026-12-07)**. Decisions M1-M12 taken by Tony in session 23, all as
-recommended; the build steps (section 9) follow in order, each proven before the next.
+recommended; the build steps (section 9) follow in order, each proven before the next. **Step a done**
+(section 10): the paths cEOS serves, the gNMI call names, and a gap found in today's routers that
+steps b and c close.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -45,8 +47,8 @@ Automation at Scale* ch. 16 (missing data is a failure, not a pass).
 |---|---|
 | M1 | **Stack and placement.** Compose project `netops-observability` in `observability/`, on `netops-mgmt`: gnmic `10.255.100.41`, Prometheus `.42`, Grafana `.43`, Alertmanager `.44` (M9). Every image pinned by digest. **gnmic v0.50.0** (2026-11-20); **Prometheus 3.13 LTS** (supported to 2027-07-31; regular releases are supported about six weeks), Alertmanager at the release Prometheus 3.13 documents; **Grafana 13.3** (security fixes to 2027-07-20). Every address declared once in `sites.yaml` `services` (CI) and drawn in `docs/img/topology.py` (CI) |
 | M2 | **gNMI login: a dedicated account `svc-telemetry`** (as B3: rotated or revoked alone; accounting names the system). Password in Vault `secret/lab/aaa/accounts/svc-telemetry`; a Vault policy and AppRole `telemetry` bound to `10.255.100.41` read it when gnmic starts. gnmic verifies each router's certificate against the lab root (no `skip-verify`) |
-| M3 | **gNMI stays read-only, enforced by the router.** Render `authorization requests` and `accounting requests` under `management api gnmi` / `transport grpc default`: EOS then authorizes and accounts every gNMI call through AAA as a command named after the call (for example `OpenConfig.Set`). A new tac_plus-ng profile `telemetry` for `svc-telemetry` permits only the read calls (Get, Subscribe, Capabilities) and denies everything else; no account is authorized for `OpenConfig.Set` (Arista's own workaround for CVE-2024-27892, Security Advisory 0099). The call names EOS actually sends are taken from accounting in a proof on br1 before the profile is written. Also checked before the build: whether 4.34.0F is affected by Security Advisories 0163 and 0170 (2026: gRPC authorization using the wrong privilege level); if it is, the deviation is recorded in docs/04 with the advisory's mitigation |
-| M4 | **What gnmic subscribes to.** On change: interface admin and oper state; BGP neighbour session state and prefixes received; BFD session state; LLDP neighbours. Sampled every 30 s: interface counters, CPU and memory. `eos_native` paths where OpenConfig has no model (802.1X port state, DHCP snooping counters). **Every path proven with `gnmic get` on br1** (read-only) before the subscription file is written; a path cEOS doesn't serve is recorded and its check comes from another source |
+| M3 | **gNMI stays read-only, enforced by the router.** Render `authorization requests` and `accounting requests` under `management api gnmi` / `transport grpc default`: EOS then authorizes and accounts every gNMI call through AAA as a command named after the call (for example `OpenConfig.Set`). A new tac_plus-ng profile `telemetry` for `svc-telemetry` permits only the read calls (Get, Subscribe, Capabilities) and denies everything else; no account is authorized for `OpenConfig.Set` (Arista's own workaround for CVE-2024-27892, Security Advisory 0099). The call names EOS actually sends are taken from accounting in a proof before the profile is written. **Proven (step a, br3):** EOS authorizes every gNMI call under two names only: `OpenConfig.Get` (Capabilities, Get and Subscribe) and `OpenConfig.Set`. The `telemetry` profile permits `OpenConfig.Get` and nothing else; the `admin` profile denies `OpenConfig.Set` (nothing in the lab writes over gNMI). Also checked before the build: Security Advisories 0163 and 0170 (2026: gRPC authorization using the wrong privilege level). **4.34.0F is in both affected ranges, but neither applies here** (section 10) |
+| M4 | **What gnmic subscribes to.** On change: interface admin and oper state; BGP neighbour session state and prefixes received; BFD session state; LLDP neighbours. Sampled every 30 s: interface counters, CPU and memory. `eos_native` paths where OpenConfig has no model (802.1X port state, DHCP snooping counters). **Every path proven with `gnmic get` on br1** (read-only) before the subscription file is written; a path cEOS doesn't serve is recorded and its check comes from another source. **Proven (step a):** BFD, 802.1X port state and DHCP snooping counters are not available over gNMI to a read-only account (section 10); they come from the collector's eAPI `show` reads as `svc-collector`, no `enable` (proven in Phase 6, docs/06 §2 case A) |
 | M5 | **Intent meets telemetry in Prometheus.** `python -m collector exporter` runs on the lab host as a systemd service, listening on the host's `netops-mgmt` address `10.255.255.254` only. It serves (a) **intent from Nautobot**: expected BGP sessions with the peer's status, every port's intended enabled/disabled state, cables and the LLDP neighbour each cable implies, no LLDP neighbour on Management0; (b) **the latest result of every check tool** with its read time. Prometheus **recording rules** join telemetry and intent into one state metric per check (`green`/`red`/`grey`); missing or stale data is grey by rule (`absent()`, a freshness limit per source). Rules live in the repo |
 | M6 | **Check tools on a schedule.** `collector ddi` every 15 minutes, `collector backups` hourly, compliance after every backup (M7), each from a systemd timer like the others. A result older than twice its interval is grey |
 | M7 | **Golden Config compliance per feature.** A setup script applies `compliance/arista_eos.yml` (features, rules, ordered, a hier-config RemediationSetting for `arista_eos`). Compliance runs after the daily backup and after each post-push backup. Per router and feature: compliant **green**; non-compliant **red**; backup older than 26 h, or intended config older than the last template commit, **grey**. **Live red proof: the known boot drift** (docs/02 §4.15, decision A): restarting br4 drops Management0's `no lldp` lines, which must turn br4's `interfaces` feature red and nothing else; a push turns it green |
@@ -85,14 +87,14 @@ netops_evidence_read_time_seconds{check="bgp_session", device="br1-rtr-01", item
 | Check | Source | Green | Red | Grey |
 |---|---|---|---|---|
 | BGP session (each of 9 today) | gNMI + intent | Established, peer Active | not Established, peer Active | peer Planned/Staged (expected down, §4.7 rule); no data |
-| BFD with BGP | gNMI | BFD up while BGP up | BGP Established and BFD down | no data |
-| Port state | gNMI + intent | oper state as intended (enabled up, disabled down) | otherwise | no data |
+| BFD with BGP | gNMI (BGP) + collector eAPI `show bfd peers` | BFD up while BGP up | BGP Established and BFD down | no data |
+| Port state (physical ports and Management0) | gNMI + intent | enabled: admin and oper up; disabled: admin down (absent cEOS ports report no oper state) | otherwise | no data |
 | Cable / LLDP | gNMI + intent | LLDP neighbour = the cabled device and port | wrong or missing neighbour | no data |
 | LLDP on Management0 | gNMI + intent | no neighbour | any neighbour (boot drift) | no data |
 | Compliance, per feature | Golden Config | compliant | non-compliant | stale backup or intended; no result |
 | Backups | `collector backups` | as docs/06 §5 | as docs/06 §5 | as docs/06 §5, or result stale |
 | DDI | `collector ddi` | as docs/02 §5.5 | as docs/02 §5.5 | as docs/02 §5.5, or result stale |
-| 802.1X port, supplicant | gNMI `eos_native` + collector | Authorized, supplicant AUTHENTICATED | not | no data |
+| 802.1X port, supplicant | collector eAPI `show dot1x` + supplicant read | Authorized, supplicant AUTHENTICATED | not | no data |
 | Max routes | syslog reader + BGP state | no limit message since the session came up | limit message, session idle | reader stale |
 
 The **evidence dashboard** lists every check with its state, source and read time; any red or grey
@@ -173,6 +175,50 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | i | M11 per-secret hashes |
 | j | M12 single-feature pushes |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
+
+## 10. Step a: proven (2026-12-07)
+
+**Part 1, read-only** (`tests/ceos/gnmi_paths_check.py` on br1 as `svc-collector`, gnmic 0.50.0 from
+`ops/install-gnmic.sh`; second run 18:22:56Z, PASS): a session verified against the lab root answers
+(gNMI 0.7.0; JSON, JSON_IETF, ASCII; 246 models, every OpenConfig model M4 names listed); with the
+system trust store only, refused (`x509: certificate signed by unknown authority`).
+
+| Path | Result |
+|---|---|
+| Port admin and oper state | Served for Ethernet1-7 and Management0. Ports the container lacks (Ethernet4-7 on a branch) report admin `DOWN` and no oper state |
+| Counters, CPU, memory | Served |
+| BGP session state; prefixes per neighbour (IPv4 unicast) | Served; Subscribe ONCE served too |
+| LLDP neighbours | Served (system name, port, management address); none on Management0, as intended |
+| Loopback0, Vlan10 by name | Empty: not in the OpenConfig interface list. The SVI's `routed-vlan` branch is served (address, ARP entries). Loopbacks are covered by the cores' iBGP, SVIs by the host and DDI checks |
+| BFD | The model is listed, but `/bfd` is empty: no BFD state over OpenConfig |
+| origin `eos_native` | `FailedPrecondition: Octa server is not running` (needs `provider eos-native`; not added) |
+| origin `cli` (show commands) | Refused for a read-only account: EOS sends `enable` first, and the read-only profile denies it (the same behaviour as pyeapi's default, docs/06 §2) |
+
+**Part 2, one timed commit aborted** (`tests/ceos/gnmi_authz_check.py` on br3, 18:26:15Z, PASS: running
+and startup config hashes the same before and after, nothing pending, gNMI back in 0.1 s):
+
+| Case | As | Without `authorization requests` (today) | With it |
+|---|---|---|---|
+| Capabilities | svc-collector | answered | refused, `PermissionDenied` |
+| Get | svc-collector | answered | refused |
+| Subscribe ONCE | svc-collector | answered (part 1) | refused |
+| Set, a no-op (Ethernet1's description to its own value) | svc-collector | **accepted** | refused |
+| Get | svc-executor | answered | answered |
+
+- **The gap, today:** without `authorization requests`, EOS asks TACACS+ only for the login (`shell`,
+  permit), never for the gNMI call. Any account that can log in may Set, so the read-only accounts
+  (`svc-collector`, `svc-backup`) can write over gNMI. Reaching gNMI needs `MGMT-ACCESS` (the services
+  subnet and the lab host) and a valid login. Recorded in docs/04 (ARST-ND-000550); closed by steps b
+  and c, which come next.
+- **Call names** (tacacs-01's authorization log): `OpenConfig.Get` for Capabilities, Get and Subscribe;
+  `OpenConfig.Set` for Set. Accounting records the RPC and the request path
+  (`OpenConfig.Get addr=… rpc=/gnmi.gNMI/Get request={"path":…}`).
+- **Advisories 0163 and 0170** (EOS 4.34.0F is in both affected ranges, fixed in 4.34.8M): 0163 needs
+  mutual TLS, a trusted certificate on the gNMI SSL profile; `LAB-MGMT` has none (only `LAB-SYSLOG`
+  and `LAB-RADIUS` do), so it does not apply. 0170's mitigations are username and password instead of
+  mutual TLS (already so) and ending gNMI subscriptions after an AAA policy change: runbook rule,
+  **restart gnmic after any change to the TACACS+ profiles**. Rule kept: never add a trusted
+  certificate to `LAB-MGMT`.
 
 ## Sources
 
