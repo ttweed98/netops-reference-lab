@@ -1,0 +1,23 @@
+# Daily backup of the lab's own state (docs/06 §6, B10): Vault Raft snapshot and Nautobot dump,
+# encrypted with age, kept 14 days on the NUC and uploaded to Cloudflare R2.
+# Runs `python -m labstate backup` once; started by netops-lab-backup.timer.
+# Install (from the repo's top folder):
+#   sudo cp ops/systemd/netops-lab-backup.service ops/systemd/netops-lab-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now netops-lab-backup.timer
+# Read the result: journalctl -u netops-lab-backup -n 20 --no-pager
+# Anything not green also leaves lab-state-backup-<time>-<STATUS>.txt in Downloads.
+
+[Unit]
+Description=NetOps lab: daily lab-state backup (Vault snapshot, Nautobot dump) to R2
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+Environment=PATH=/home/ttweed98/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env uv run python -m labstate backup
+# About 2 MB in all (first run, 2026-12-07): seconds. The limit only stops a hung upload.
+TimeoutStartSec=30min

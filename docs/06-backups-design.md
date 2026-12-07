@@ -145,14 +145,43 @@ and run records (`netops-lab-backups`); anything of the blog.
 - A systemd timer on the lab host, `netops-lab-backup`, daily at 01:43 New York, like the renewal and
   clock-watch timers. It first checks the host clock (`check_host_clock.sh`) and that Vault is unsealed;
   anything not green leaves a file in Downloads.
-- **Vault:** `vault operator raft snapshot save` with a new AppRole `snapshot` (policy: read
+- **Vault:** a Raft snapshot with a new AppRole `snapshot` (policy: read
   `sys/storage/raft/snapshot` and read the R2 credentials, nothing else; bound to the lab host).
 - **Nautobot:** `pg_dump` inside the PostgreSQL container.
 - **Encryption:** each file is encrypted with **`age`** to a public key before it leaves the lab host.
   Only the public key is on the NUC; the private key is in Tony's password manager. The NUC can write
   backups but cannot read them back.
 - **Kept:** 14 daily copies on the NUC (`~/backups/lab-state/`), and the copy off the NUC below.
-  Sizes are measured at the first run and recorded here.
+
+**As built (step h, session 21).** `uv run python -m labstate backup` (`labstate/backup.py`, 29
+offline tests), run by `ops/systemd/netops-lab-backup.timer`:
+- **h1** `age` 1.0.0 from Ubuntu 22.04's signed archive (`age=1.0.0-1ubuntu0.1`; the file format
+  is unchanged since 1.0). Key pair made in RAM (`/dev/shm`), private key copied to the clipboard,
+  saved in Tony's password manager and shredded; the saved copy was proved by decrypting a test file
+  encrypted to `services/lab-backup/age-recipient.txt` (the public key, committed).
+- **h2** policy and AppRole `snapshot` (`setup-snapshot-vault.sh`, root ceremony): 15-minute tokens,
+  role and secret ID bound to 10.255.255.254. Proved live with a 2-minute token of that policy only:
+  it took a snapshot and was refused an account, a policy write and a PKI read. Taking a snapshot
+  needs `read` only (not on Vault's list of root-protected paths). Credentials in
+  `vault-snapshot.env` (mode 600, git-ignored), written by `issue-snapshot-approle.sh`; also in
+  `bootstrap.sh` for a rebuild.
+- **h3** R2 token in Vault at `secret/lab/backup/r2` (`load-r2-key.sh`: hidden prompts, shape
+  checks, lengths-only read-back; `bucket` and `expires` beside it). Upload client **rclone
+  v1.76.0**, pinned by SHA-256 from rclone's signed `SHA256SUMS` (`ops/install-rclone.sh`),
+  configured only from environment variables (`RCLONE_CONFIG=/dev/null`, `no_check_bucket`, which the
+  object-only token needs). `services/tests/check_r2.sh` proved the path end to end: upload and
+  list work; **delete refused by the bucket lock** (the object stayed); listing the account's buckets
+  refused (one-bucket token).
+- **h4** the snapshot (HTTPS GET by the AppRole) and `pg_dump -Fc` are **streamed straight into
+  `age`**: plain text never touches the disk. Each stream is checked without decrypting it, by its
+  first bytes (gzip `1f 8b` for a snapshot, `PGDMP` for a custom-format dump) and a minimum size,
+  and is otherwise neither kept nor uploaded. Files go to `~/backups/lab-state/<UTC date>/` (700/600)
+  with a manifest of sizes and SHA-256; uploads use unique UTC names (the lock refuses overwrites) under
+  `vault/`, `nautobot/` and `manifests/`, and each is listed back at the same size. Every part runs
+  on its own: a sealed Vault still lets the dump run and upload.
+- **Measured, first run 2026-12-07 15:46Z (all green):** snapshot 233,059 bytes (233,307
+  encrypted), dump 1,683,478 bytes (1,684,078 encrypted): about 1.9 MB a day, about 57 MB for 30
+  days in R2 (under 1% of the free 10 GB-month).
 
 ### Off the NUC: Cloudflare R2 (decided session 21)
 
@@ -163,7 +192,7 @@ and run records (`netops-lab-backups`); anything of the blog.
 | Credential | **Account API token, "Object Read & Write", limited to this bucket**, with an expiry date (on the dated list) | Object permissions can read, write and list objects only; changing bucket settings (the lock included) needs Admin. An account token stays valid if a user changes; the secret is shown once and goes straight into Vault |
 | Bucket lock | **7 days** on the whole bucket | Locked objects can't be deleted or overwritten; new uploads still work. With the object-only token, a stolen key can add files but can't remove the last week's backups |
 | Lifecycle rule | **Delete after 30 days** | Lock rules take precedence over lifecycle rules, so nothing is removed inside its lock |
-| Upload client | An S3 client, pinned with its checksum (chosen at step h) | R2 speaks the S3 API; object tokens work only there |
+| Upload client | **rclone v1.76.0**, pinned by SHA-256 (chosen at step h3) | R2 speaks the S3 API; object tokens work only there. One static binary with a Cloudflare provider; settings from environment variables only, so the key never reaches the disk |
 
 **Built 2026-12-07 (Tony, dashboard):** R2 subscription added ($0 due; charged only above the free
 tier); bucket `netops-lab-state` (Standard, location Eastern North America, public access disabled);

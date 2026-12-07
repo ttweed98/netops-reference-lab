@@ -1,0 +1,16 @@
+# Daily trigger for netops-lab-backup.service (docs/06 §6, B10).
+# Persistent=true: a run missed while WSL or the NUC was down runs at the next start.
+# 01:43 New York time: off the hour, 30 minutes before Nautobot's router backups (07:13 UTC,
+# 02:13 New York in winter) and well before the 05:47 certificate renewal, so none overlap
+# in winter; in summer the router backups move to 03:13 and the gap only grows.
+
+[Unit]
+Description=NetOps lab: daily lab-state backup
+
+[Timer]
+OnCalendar=*-*-* 01:43:00 America/New_York
+Persistent=true
+Unit=netops-lab-backup.service
+
+[Install]
+WantedBy=timers.target
