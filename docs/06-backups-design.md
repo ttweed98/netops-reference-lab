@@ -69,7 +69,7 @@ Two facts from source explain the refusals and the fix:
 | B3 | A **dedicated read-only TACACS+ account `svc-backup`**, used only by Nautobot: same `read-only` profile as `svc-collector`; its own password in Vault (`secret/lab/aaa/accounts/svc-backup`). Accounting shows which system logged in; each account is rotated or revoked alone |
 | B4 | Nautobot Secrets `lab-backup-username` / `lab-backup-password` (provider HashiCorp Vault, that path) in **Secrets Group `lab-backup`** (Generic). **The seed sets it as the device Secrets Group of every router** (and of every router it creates later, br5 included). Nautobot's Vault policy gains read on that one path; hosts and servers get no group |
 | B5 | **Config Replace rules rewrite every secret value to the reference text the intended configuration already holds** (below). No secret value is stored, compliance (Phase 7) compares the lines equal, and type-7 re-encoding no longer makes a commit |
-| B6 | **Config Removals** only for lines seen changing between two backups of an unchanged router, decided from the first runs |
+| B6 | **Config Removals** only for lines seen changing between two backups of an unchanged router, decided from the first runs. **Result (session 21): none needed.** A second backup of all six committed nothing (`dc7fb7f` stayed the head); each backup equals its intended config apart from EOS's two header lines (`! Command: show running-config`, `! device: … EOS-4.34.0F …`), which don't change between reads and record the EOS release, so they stay |
 | B7 | A **Nautobot scheduled job, daily at 02:13 New York**, and **a backup of the router after every confirmed push**, asked for by the orchestrator through Nautobot's job API and recorded in the run record |
 | B8 | **No standing approval**: a backup reads routers and writes to Git only |
 | B9 | Backups stay in **`netops-lab-backups`** (private: EOS shows keys reversibly), site folders beside `runs/`. The run-record code already pulls with `--rebase` before it pushes. The public repo's empty `backups/` placeholder and its README line are removed |
@@ -116,11 +116,14 @@ Rules as code, like `compliance/arista_eos.yml` (built session 21):
 
 ## 5. Evidence: is every router backed up?
 
-`python -m collector backups` (read-only, the collector package), per Active router:
+`python -m collector backups` (read-only, the collector package; built session 21, 16 offline
+tests), per Active router (checks `login`, `attempt`, `fresh`, `secrets`, `in git`):
 - **green**: last success = last attempt, within 26 hours, file present in `netops-lab-backups`,
   no secret value in it;
-- **red**: last attempt failed, file missing, a secret value found, or the router has no Secrets Group;
-- **grey**: Golden Config holds no attempt for the router, or Nautobot/GitHub can't be read.
+- **red**: last attempt failed, file missing or different on `origin/main`, a secret value or a
+  `<removed>` line found, or the router has no `lab-backup` Secrets Group;
+- **grey**: no attempt, a success older than 26 hours (stale), a router not yet Active, or
+  Nautobot or Git can't be read. The secret check reports a count, never a value.
 
 Unknown or stale is never green (handover §1). Output to Downloads like `collector ddi`.
 
