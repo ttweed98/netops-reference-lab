@@ -53,6 +53,9 @@ MUST_HAVE = {
     "MGMT default route": r"ip route vrf MGMT 0\.0\.0\.0/0 10\.255\.255\.254",
     "eAPI in VRF MGMT": r"management api http-commands\n(   .*\n)*?   vrf MGMT\n      no shutdown",
     "gNMI in VRF MGMT": r"management api gnmi\n   transport grpc default\n(      .*\n)*?      vrf MGMT",
+    # docs/07 M3: without these, a read-only account could run a gNMI Set (docs/07 section 10)
+    "gNMI calls authorized per call": r"management api gnmi\n   transport grpc default\n(      .*\n)*?      authorization requests",
+    "gNMI calls accounted": r"management api gnmi\n   transport grpc default\n(      .*\n)*?      accounting requests",
     "AAA login with local fallback": r"aaa authentication login default group \S+ local",
     "AAA exec authorization with local fallback": r"aaa authorization exec default group \S+ local",
     "local account of last resort": r"username breakglass privilege 15 role network-admin secret sha512 \S+",

@@ -51,11 +51,16 @@ management api http-commands
 {% endmacro %}
 
 {% macro gnmi() %}
+{# docs/07 M3: EOS asks TACACS+ about every gNMI call (OpenConfig.Get, OpenConfig.Set) and
+   accounts it; without these lines it authorizes only the login, and a read-only account
+   could run a gNMI Set (proven on br3, docs/07 section 10). #}
 management api gnmi
    transport grpc default
       ssl profile {{ _tls.profile }}
       vrf {{ _m.vrf }}
       ip access-group MGMT-ACCESS
+      authorization requests
+      accounting requests
 !
 {% endmacro %}
 
