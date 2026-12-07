@@ -1,44 +1,67 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="640" viewBox="0 0 920 640" font-family="Segoe UI, Helvetica, Arial, sans-serif">
-<title>NetOps Reference Lab v1 topology</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="892" viewBox="0 0 920 892" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>NetOps Reference Lab v1: network and management plane</title>
 <defs><marker id="wa" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff"/></marker></defs>
-<rect width="920" height="640" fill="#ffffff"/>
-<text x="460" y="36" text-anchor="middle" font-size="20" font-weight="600" fill="#2C2C2A">NetOps Reference Lab · v1 topology</text>
+<rect width="920" height="892" fill="#ffffff"/>
+<text x="460" y="36" text-anchor="middle" font-size="20" font-weight="600" fill="#2C2C2A">NetOps Reference Lab · v1</text>
 <text x="460" y="58" text-anchor="middle" font-size="13" font-weight="400" fill="#5F5E5A">Arista cEOS · eBGP hub-and-spoke · site N = 10.N.0.0/16 = AS 6500N</text>
-<line x1="360" y1="194" x2="56" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="560" y1="194" x2="56" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="360" y1="194" x2="231" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="560" y1="194" x2="231" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="360" y1="194" x2="406" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="560" y1="194" x2="406" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="360" y1="194" x2="581" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="560" y1="194" x2="581" y2="368" stroke="#888780" stroke-width="1.5"/>
-<line x1="360" y1="194" x2="756" y2="368" stroke="#993C1D" stroke-dasharray="6 4" stroke-width="1.5"/>
-<line x1="560" y1="194" x2="756" y2="368" stroke="#993C1D" stroke-dasharray="6 4" stroke-width="1.5"/>
-<rect x="200" y="80" width="520" height="170" rx="14" fill="#EEEDFE" fill-opacity="0.88" stroke="#534AB7" stroke-width="1" stroke-dasharray="6 4"/>
-<text x="220" y="104" text-anchor="start" font-size="13" font-weight="600" fill="#3C3489">Data center · site 0 · AS 65000 · 10.0.0.0/16</text>
-<line x1="384" y1="170" x2="536" y2="170" stroke="#534AB7" stroke-width="3"/>
-<text x="460" y="162" text-anchor="middle" font-size="11" font-weight="400" fill="#3C3489">10.0.1.0/31 · iBGP</text>
-<line x1="336" y1="170" x2="264" y2="170" stroke="#888780" stroke-width="1.5"/>
-<circle cx="360" cy="170" r="24" fill="#534AB7"/>
-<line x1="348" y1="164" x2="371" y2="164" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
-<line x1="372" y1="176" x2="349" y2="176" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
-<circle cx="560" cy="170" r="24" fill="#534AB7"/>
-<line x1="548" y1="164" x2="571" y2="164" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
-<line x1="572" y1="176" x2="549" y2="176" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
-<text x="360" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#3C3489">dc-core-01</text>
-<text x="360" y="140" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Lo0 10.0.0.1</text>
-<text x="560" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#3C3489">dc-core-02</text>
-<text x="560" y="140" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Lo0 10.0.0.2</text>
-<rect x="236" y="148" width="28" height="46" rx="3" fill="#F1EFE8" stroke="#444441" stroke-width="1.2"/>
-<line x1="241" y1="158" x2="259" y2="158" stroke="#444441" stroke-width="1"/>
-<line x1="241" y1="168" x2="259" y2="168" stroke="#444441" stroke-width="1"/>
-<line x1="241" y1="178" x2="259" y2="178" stroke="#444441" stroke-width="1"/>
-<circle cx="250" cy="187" r="2" fill="#0F6E56"/>
-<text x="250" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#444441">dc-srv-01</text>
-<text x="250" y="140" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">10.0.30.10</text>
-<rect x="20" y="330" width="160" height="196" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1" />
+<line x1="360" y1="207" x2="56" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="560" y1="207" x2="56" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="360" y1="207" x2="231" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="560" y1="207" x2="231" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="360" y1="207" x2="406" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="560" y1="207" x2="406" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="360" y1="207" x2="581" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="560" y1="207" x2="581" y2="368" stroke="#888780" stroke-width="1.5"/>
+<line x1="360" y1="207" x2="756" y2="368" stroke="#993C1D" stroke-width="1.5" stroke-dasharray="6 4"/>
+<line x1="560" y1="207" x2="756" y2="368" stroke="#993C1D" stroke-width="1.5" stroke-dasharray="6 4"/>
+<rect x="20" y="76" width="880" height="222" rx="12" fill="#EEEDFE" fill-opacity="0.92" stroke="#534AB7" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="40" y="288" text-anchor="start" font-size="13" font-weight="600" fill="#3C3489">Data center · site 0 · AS 65000 · 10.0.0.0/16</text>
+<line x1="384" y1="183" x2="536" y2="183" stroke="#534AB7" stroke-width="3"/>
+<text x="460" y="175" text-anchor="middle" font-size="11" font-weight="400" fill="#3C3489">10.0.1.0/31 · iBGP</text>
+<line x1="336" y1="183" x2="264" y2="183" stroke="#888780" stroke-width="1.5"/>
+<polyline points="346,202 346,246 120,246 120,206" fill="none" stroke="#888780" stroke-width="1.5"/>
+<line x1="584" y1="183" x2="676" y2="183" stroke="#888780" stroke-width="1.5"/>
+<circle cx="360" cy="183" r="24" fill="#534AB7"/>
+<line x1="348" y1="177" x2="371" y2="177" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
+<line x1="372" y1="189" x2="349" y2="189" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
+<text x="360" y="128" text-anchor="middle" font-size="13" font-weight="600" fill="#3C3489">dc-core-01</text>
+<text x="360" y="143" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Lo0 10.0.0.1</text>
+<circle cx="560" cy="183" r="24" fill="#534AB7"/>
+<line x1="548" y1="177" x2="571" y2="177" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
+<line x1="572" y1="189" x2="549" y2="189" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
+<text x="560" y="128" text-anchor="middle" font-size="13" font-weight="600" fill="#3C3489">dc-core-02</text>
+<text x="560" y="143" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Lo0 10.0.0.2</text>
+<rect x="106" y="160" width="28" height="46" rx="3" fill="#F1EFE8" stroke="#444441" stroke-width="1.2"/>
+<line x1="111" y1="170" x2="129" y2="170" stroke="#444441" stroke-width="1"/>
+<line x1="111" y1="180" x2="129" y2="180" stroke="#444441" stroke-width="1"/>
+<line x1="111" y1="190" x2="129" y2="190" stroke="#444441" stroke-width="1"/>
+<circle cx="120" cy="199" r="2" fill="#0F6E56"/>
+<text x="120" y="126" text-anchor="middle" font-size="13" font-weight="600" fill="#444441">dc-ns-01</text>
+<text x="120" y="140" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">10.0.30.12</text>
+<text x="120" y="154" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">DNS hidden primary</text>
+<rect x="236" y="160" width="28" height="46" rx="3" fill="#F1EFE8" stroke="#444441" stroke-width="1.2"/>
+<line x1="241" y1="170" x2="259" y2="170" stroke="#444441" stroke-width="1"/>
+<line x1="241" y1="180" x2="259" y2="180" stroke="#444441" stroke-width="1"/>
+<line x1="241" y1="190" x2="259" y2="190" stroke="#444441" stroke-width="1"/>
+<circle cx="250" cy="199" r="2" fill="#0F6E56"/>
+<text x="250" y="112" text-anchor="middle" font-size="13" font-weight="600" fill="#444441">dc-srv-01</text>
+<text x="250" y="126" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">10.0.30.10</text>
+<text x="250" y="140" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Kea primary · DDNS</text>
+<text x="250" y="154" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">DNS secondary</text>
+<rect x="676" y="160" width="28" height="46" rx="3" fill="#F1EFE8" stroke="#444441" stroke-width="1.2"/>
+<line x1="681" y1="170" x2="699" y2="170" stroke="#444441" stroke-width="1"/>
+<line x1="681" y1="180" x2="699" y2="180" stroke="#444441" stroke-width="1"/>
+<line x1="681" y1="190" x2="699" y2="190" stroke="#444441" stroke-width="1"/>
+<circle cx="690" cy="199" r="2" fill="#0F6E56"/>
+<text x="690" y="112" text-anchor="middle" font-size="13" font-weight="600" fill="#444441">dc-srv-02</text>
+<text x="690" y="126" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">10.0.31.11</text>
+<text x="690" y="140" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Kea standby · DDNS</text>
+<text x="690" y="154" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">DNS secondary</text>
+<text x="810" y="258" text-anchor="middle" font-size="11" font-weight="400" fill="#3C3489">DHCP and DNS for every</text>
+<text x="810" y="272" text-anchor="middle" font-size="11" font-weight="400" fill="#3C3489">branch network</text>
+<rect x="20" y="330" width="160" height="212" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1"/>
 <text x="100" y="352" text-anchor="middle" font-size="13" font-weight="600" fill="#085041">Branch 1</text>
-<line x1="56" y1="416" x2="56" y2="460" stroke="#0F6E56" stroke-width="1.5" />
+<line x1="56" y1="416" x2="56" y2="460" stroke="#0F6E56" stroke-width="1.5"/>
 <circle cx="56" cy="392" r="24" fill="#0F6E56"/>
 <line x1="44" y1="386" x2="67" y2="386" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
 <line x1="68" y1="398" x2="45" y2="398" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
@@ -51,9 +74,11 @@
 <text x="88" y="471" text-anchor="start" font-size="12" font-weight="600" fill="#444441">br1-host-01</text>
 <text x="88" y="486" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">VLANs 10–200</text>
 <text x="88" y="500" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.1.x.10</text>
-<rect x="195" y="330" width="160" height="196" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1" />
+<text x="88" y="514" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">DHCP · 802.1X</text>
+<text x="100" y="532" text-anchor="middle" font-size="10" font-weight="400" fill="#085041">802.1X port, DHCP snooping</text>
+<rect x="195" y="330" width="160" height="212" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1"/>
 <text x="275" y="352" text-anchor="middle" font-size="13" font-weight="600" fill="#085041">Branch 2</text>
-<line x1="231" y1="416" x2="231" y2="460" stroke="#0F6E56" stroke-width="1.5" />
+<line x1="231" y1="416" x2="231" y2="460" stroke="#0F6E56" stroke-width="1.5"/>
 <circle cx="231" cy="392" r="24" fill="#0F6E56"/>
 <line x1="219" y1="386" x2="242" y2="386" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
 <line x1="243" y1="398" x2="220" y2="398" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
@@ -66,9 +91,11 @@
 <text x="263" y="471" text-anchor="start" font-size="12" font-weight="600" fill="#444441">br2-host-01</text>
 <text x="263" y="486" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">VLANs 10–200</text>
 <text x="263" y="500" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.2.x.10</text>
-<rect x="370" y="330" width="160" height="196" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1" />
+<text x="263" y="514" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">DHCP · 802.1X</text>
+<text x="275" y="532" text-anchor="middle" font-size="10" font-weight="400" fill="#085041">802.1X port, DHCP snooping</text>
+<rect x="370" y="330" width="160" height="212" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1"/>
 <text x="450" y="352" text-anchor="middle" font-size="13" font-weight="600" fill="#085041">Branch 3</text>
-<line x1="406" y1="416" x2="406" y2="460" stroke="#0F6E56" stroke-width="1.5" />
+<line x1="406" y1="416" x2="406" y2="460" stroke="#0F6E56" stroke-width="1.5"/>
 <circle cx="406" cy="392" r="24" fill="#0F6E56"/>
 <line x1="394" y1="386" x2="417" y2="386" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
 <line x1="418" y1="398" x2="395" y2="398" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
@@ -81,9 +108,11 @@
 <text x="438" y="471" text-anchor="start" font-size="12" font-weight="600" fill="#444441">br3-host-01</text>
 <text x="438" y="486" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">VLANs 10–200</text>
 <text x="438" y="500" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.3.x.10</text>
-<rect x="545" y="330" width="160" height="196" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1" />
+<text x="438" y="514" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">DHCP · 802.1X</text>
+<text x="450" y="532" text-anchor="middle" font-size="10" font-weight="400" fill="#085041">802.1X port, DHCP snooping</text>
+<rect x="545" y="330" width="160" height="212" rx="12" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1"/>
 <text x="625" y="352" text-anchor="middle" font-size="13" font-weight="600" fill="#085041">Branch 4</text>
-<line x1="581" y1="416" x2="581" y2="460" stroke="#0F6E56" stroke-width="1.5" />
+<line x1="581" y1="416" x2="581" y2="460" stroke="#0F6E56" stroke-width="1.5"/>
 <circle cx="581" cy="392" r="24" fill="#0F6E56"/>
 <line x1="569" y1="386" x2="592" y2="386" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
 <line x1="593" y1="398" x2="570" y2="398" stroke="#fff" stroke-width="3" marker-end="url(#wa)"/>
@@ -96,7 +125,9 @@
 <text x="613" y="471" text-anchor="start" font-size="12" font-weight="600" fill="#444441">br4-host-01</text>
 <text x="613" y="486" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">VLANs 10–200</text>
 <text x="613" y="500" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.4.x.10</text>
-<rect x="720" y="330" width="160" height="196" rx="12" fill="#FAECE7" stroke="#993C1D" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="613" y="514" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">DHCP · 802.1X</text>
+<text x="625" y="532" text-anchor="middle" font-size="10" font-weight="400" fill="#085041">802.1X port, DHCP snooping</text>
+<rect x="720" y="330" width="160" height="212" rx="12" fill="#FAECE7" stroke="#993C1D" stroke-width="1" stroke-dasharray="6 4"/>
 <text x="800" y="352" text-anchor="middle" font-size="13" font-weight="600" fill="#712B13">Branch 5 · demo</text>
 <line x1="756" y1="416" x2="756" y2="460" stroke="#993C1D" stroke-width="1.5" stroke-dasharray="6 4"/>
 <circle cx="756" cy="392" r="24" fill="#993C1D"/>
@@ -111,11 +142,74 @@
 <text x="788" y="471" text-anchor="start" font-size="12" font-weight="600" fill="#444441">br5-host-01</text>
 <text x="788" y="486" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">VLANs 10–200</text>
 <text x="788" y="500" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.5.x.10</text>
-<rect x="20" y="546" width="880" height="38" rx="8" fill="#F1EFE8" stroke="#888780" stroke-width="1" stroke-dasharray="5 4"/>
-<text x="460" y="563" text-anchor="middle" font-size="12" font-weight="600" fill="#444441">Out-of-band management 10.255.0.0/16 — every device</text>
-<text x="460" y="578" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">Nautobot · TACACS+ · gnmic · Prometheus · Grafana at 10.255.100.x</text>
-<line x1="250" y1="615" x2="280" y2="615" stroke="#888780" stroke-width="1.5"/>
-<text x="288" y="619" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">eBGP WAN link (/31)</text>
-<line x1="430" y1="615" x2="460" y2="615" stroke="#993C1D" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="468" y="619" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">cabled, configured live in the demo</text>
+<text x="788" y="514" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">DHCP · 802.1X</text>
+<text x="800" y="532" text-anchor="middle" font-size="10" font-weight="400" fill="#712B13">802.1X port, DHCP snooping</text>
+<rect x="20" y="560" width="880" height="280" rx="10" fill="#F1EFE8" stroke="#888780" stroke-width="1" stroke-dasharray="5 4"/>
+<text x="460" y="584" text-anchor="middle" font-size="13" font-weight="600" fill="#444441">Management plane · out of band · 10.255.0.0/16</text>
+<text x="460" y="601" text-anchor="middle" font-size="11" font-weight="400" fill="#5F5E5A">every device's Management0 (VRF MGMT) reaches these; nothing here routes into the data plane</text>
+<rect x="30" y="614" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="40" y="634" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">Nautobot</text>
+<text x="40" y="650" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.10 · .11</text>
+<text x="40" y="670" text-anchor="start" font-size="11" font-weight="400" fill="#444441">Intent: IPAM, VLANs,</text>
+<text x="40" y="684" text-anchor="start" font-size="11" font-weight="400" fill="#444441">BGP, DNS, config context;</text>
+<text x="40" y="698" text-anchor="start" font-size="11" font-weight="400" fill="#444441">Golden Config renders</text>
+<rect x="205" y="614" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="215" y="634" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">Orchestration</text>
+<text x="215" y="650" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">lab host 10.255.255.254</text>
+<text x="215" y="670" text-anchor="start" font-size="11" font-weight="400" fill="#444441">Nornir · NAPALM · eAPI;</text>
+<text x="215" y="684" text-anchor="start" font-size="11" font-weight="400" fill="#444441">approval, verify, undo;</text>
+<text x="215" y="698" text-anchor="start" font-size="11" font-weight="400" fill="#444441">daily cert renewal</text>
+<rect x="380" y="614" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="390" y="634" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">Vault</text>
+<text x="390" y="650" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.51</text>
+<text x="390" y="670" text-anchor="start" font-size="11" font-weight="400" fill="#444441">Secrets and 3 CAs:</text>
+<text x="390" y="684" text-anchor="start" font-size="11" font-weight="400" fill="#444441">lab · Kea · 802.1X;</text>
+<text x="390" y="698" text-anchor="start" font-size="11" font-weight="400" fill="#444441">an AppRole per service</text>
+<rect x="555" y="614" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="565" y="634" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">TACACS+ ×2</text>
+<text x="565" y="650" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.21 · .22</text>
+<text x="565" y="670" text-anchor="start" font-size="11" font-weight="400" fill="#444441">tac_plus-ng from source:</text>
+<text x="565" y="684" text-anchor="start" font-size="11" font-weight="400" fill="#444441">device logins and</text>
+<text x="565" y="698" text-anchor="start" font-size="11" font-weight="400" fill="#444441">command authorization</text>
+<rect x="730" y="614" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="740" y="634" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">RADIUS ×2</text>
+<text x="740" y="650" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.81 · .82</text>
+<text x="740" y="670" text-anchor="start" font-size="11" font-weight="400" fill="#444441">FreeRADIUS 3.2.11:</text>
+<text x="740" y="684" text-anchor="start" font-size="11" font-weight="400" fill="#444441">RadSec to the routers,</text>
+<text x="740" y="698" text-anchor="start" font-size="11" font-weight="400" fill="#444441">EAP-TLS for 802.1X</text>
+<rect x="30" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="40" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">NTP ×2</text>
+<text x="40" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.31 · .32</text>
+<text x="40" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#444441">chrony 4.9 from source:</text>
+<text x="40" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#444441">authenticated time</text>
+<text x="40" y="814" text-anchor="start" font-size="11" font-weight="400" fill="#444441">for every device</text>
+<rect x="205" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="215" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">Syslog ×2</text>
+<text x="215" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.71 · .72</text>
+<text x="215" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#444441">rsyslog, mutual TLS,</text>
+<text x="215" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#444441">RFC 5424, 90 days;</text>
+<text x="215" y="814" text-anchor="start" font-size="11" font-weight="400" fill="#444441">both get every message</text>
+<rect x="380" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="390" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">DNS, management ×3</text>
+<text x="390" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.60 · .61 · .62</text>
+<text x="390" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#444441">BIND 9.20: hidden</text>
+<text x="390" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#444441">primary + 2 secondaries;</text>
+<text x="390" y="814" text-anchor="start" font-size="11" font-weight="400" fill="#444441">records from Nautobot</text>
+<rect x="555" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="565" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">Git (GitHub)</text>
+<text x="565" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">3 repositories</text>
+<text x="565" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#444441">templates, intended</text>
+<text x="565" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#444441">configs, run records;</text>
+<text x="565" y="814" text-anchor="start" font-size="11" font-weight="400" fill="#444441">CI on every commit</text>
+<rect x="730" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="740" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#5F5E5A">Telemetry · planned</text>
+<text x="740" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.41 · .42 · .43</text>
+<text x="740" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A" font-style="italic">gnmic · Prometheus ·</text>
+<text x="740" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A" font-style="italic">Grafana (Phase 7)</text>
+<line x1="150" y1="868" x2="180" y2="868" stroke="#888780" stroke-width="1.5"/>
+<text x="188" y="872" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">eBGP WAN link (/31) · server link</text>
+<line x1="390" y1="868" x2="420" y2="868" stroke="#993C1D" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="428" y="872" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">cabled, configured live in the demo</text>
+<rect x="640" y="861" width="30" height="14" rx="3" fill="#ffffff" stroke="#888780" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="678" y="872" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">planned</text>
 </svg>
