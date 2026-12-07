@@ -1,9 +1,10 @@
 # Phase 7: Monitoring and evidence (design)
 
 Status: **approved, session 23 (2026-12-07)**. Decisions M1-M12 taken by Tony in session 23, all as
-recommended; the build steps (section 9) follow in order, each proven before the next. **Step a done**
-(section 10): the paths cEOS serves, the gNMI call names, and a gap found in today's routers that
-steps b and c close.
+recommended; the build steps (section 9) follow in order, each proven before the next. **Steps a, b
+and c done** (sections 10-12): the paths cEOS serves, the gNMI call names, a gap in the routers found
+and closed (every gNMI call now authorized per call through TACACS+). **Step d built, proof pending**
+(section 13): the observability stack.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -68,8 +69,8 @@ Automation at Scale* ch. 16 (missing data is a failure, not a pass).
 - **Prometheus** scrapes gnmic, the collector exporter (M5) and itself; retention **90 days** (the
   same reasoning as syslog: the lab may run a long time before it is shown). Its web interface is
   published on `127.0.0.1` only, as Nautobot's is.
-- **Grafana:** admin password from Vault, anonymous access off, sign-up off, published on
-  `127.0.0.1` only. Data source, dashboards and alert annotations are **provisioned from the repo**
+- **Grafana:** admin password from Vault (section 13, D3), anonymous access off, sign-up off,
+  published on `127.0.0.1` only. Data source, dashboards and alert annotations are **provisioned from the repo**
   (`observability/grafana/`), so nothing in Grafana needs a backup.
 - **Router side (rendered from intent, two-step commit as in the handover runbook):** `authorization
   requests` and `accounting requests` under the gNMI transport (M3). The control-plane ACL and
@@ -254,6 +255,86 @@ and startup config hashes the same before and after, nothing pending, gNMI back 
   record for that reason, fixed before the round); `executor diff` prints the section
   `management api gnmi` as `anagement api gnmi` (cosmetic, carried).
 
+## 13. Step d: as built (2026-12-07; proof pending)
+
+**What runs** (`observability/compose.yaml`, project `netops-observability`, on `netops-mgmt`):
+
+| Service | Address | Image | Published |
+|---|---|---|---|
+| gnmic | 10.255.100.41 | `netops-gnmic:0.50.0`: the 0.50.0 binary from `ghcr.io/openconfig/gnmic` (by digest) on the lab's pinned alpine:3.24.4 with curl and jq | no |
+| Prometheus | .42 | `prom/prometheus:v3.13.5` (LTS line), by digest | `127.0.0.1:9090` |
+| Grafana | .43 | `grafana/grafana:13.3.2`, by digest | `127.0.0.1:3000` |
+| Alertmanager | .44 | `prom/alertmanager:v0.35.0`, by digest | no |
+
+Every address is declared once in `nautobot/seed/sites.yaml` `services` (so the seed gives each
+an A and PTR record in `mgmt.netops.internal`), and `tests/observability/test_stack.py` fails CI if
+the stack uses another, publishes anything else, or loses a digest. The diagram draws the four as
+built. Versions and digests: `standards/versions.md`.
+
+**gnmic.** The entrypoint logs in to Vault with AppRole `telemetry` (credentials in the
+git-ignored `observability/.env`, written by `services/vault/issue-telemetry-approle.sh`), reads
+`secret/lab/aaa/accounts/svc-telemetry`, revokes the token and hands the login to gnmic in
+`GNMIC_USERNAME` / `GNMIC_PASSWORD` only; it refuses to start if Vault returns another account.
+gnmic runs as a non-root user, never in debug mode, and its API hides target passwords
+(`expose-target-secrets: false`). Every router is reached at its management address on port 6030
+over TLS verified against the lab root, server name `<router>.mgmt.netops.internal` (no
+`skip-verify`, no `insecure`, TLS 1.2 minimum). Targets come from
+`observability/gnmic/targets.yaml`, generated from Nautobot by `uv run python -m collector
+targets` (Active `arista_eos` routers only; `--check` compares, and `tests/collector/test_targets.py`
+renders it from the fixtures in CI). gnmic rereads it every minute.
+
+**Subscriptions (M4 as proven in section 10):** on change, port admin and oper state and BGP
+session state; sampled every 30 s, interface counters, BGP IPv4 prefixes, CPU and memory, and
+LLDP neighbours (D2). Three Prometheus endpoints on gnmic: 9804 (on change), 9805 (sampled), 9806
+(LLDP), plus gnmic's own metrics on 7890 (`gnmic_target_up`, `gnmic_target_connection_state`, per
+router). Every series carries `source` = the router's name.
+
+**Prometheus** scrapes every 15 s: gnmic's four endpoints, itself, Grafana and Alertmanager;
+keeps 90 days. Rules come in steps f and h (`observability/prometheus/rules/`, empty now).
+**Alertmanager** runs with one receiver that delivers nothing (no rule exists yet; the webhook
+receiver is step h). **Grafana** provisions its data source and a first per-router dashboard
+("Router (telemetry)") from `observability/grafana/`; the evidence dashboard is step f.
+
+### Decisions taken in the build (for Tony's review)
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Two kinds of telemetry endpoint.** On-change values never expire in gnmic (a value that hasn't changed is still true); sampled values expire after 90 s (three missed samples). States become numbers (IF-MIB numbering for ports, 1 up; BGP4-MIB for BGP, 6 Established), so each state is one series whose value changes | gnmic's Prometheus output drops a value after `expiration` (default 60 s) unless it is sent again; an on-change value is sent only when it changes, so a default expiry would turn a steady port grey after a minute. A state kept as a label would leave the old label's series behind after a change. Freshness of on-change data comes from gnmic's own `gnmic_target_up` and Prometheus' scrape: a stopped gnmic or an unreachable router turns the checks grey (section 3) |
+| D2 | **LLDP sampled every 30 s, not on change** (amends M4 and Z.6's list) | A neighbour's names (system, port) are strings: they become labels. On change, a neighbour that went away would stay listed for ever (nothing expires on-change data, D1); sampled, it is gone within 90 s. LLDP neighbours change rarely, so 30 s costs nothing that matters |
+| D3 | **Grafana's admin password: Vault is the source, rendered to a file** (option 2, Tony, session 24). `services/vault/load-grafana-admin.sh` (admin login) creates `secret/lab/observability/grafana-admin` once (random, 48 hex characters, never printed; an existing one is kept) and writes it to `observability/secrets/grafana-admin` (folder 700, file 644; git-ignored), which Compose hands to Grafana as a secret file (`GF_SECURITY_ADMIN_PASSWORD__FILE`) | No AppRole for Grafana: Grafana reads the password only when it creates its database, so a login at every start would add moving parts and buy nothing. A file, not an environment variable, so the password never shows in `docker inspect`. The file is 644 because Grafana runs as uid 472 and Compose bind-mounts the file itself; the 700 folder keeps every other user on the NUC out |
+| D4 | **The target generator is a `collector` command** (`python -m collector targets`) | It only reads Nautobot; the read path builds what reads |
+| D5 | **gnmic image built locally** from the upstream binary on the lab's pinned Alpine | The upstream image is built on `alpine:latest` (unpinned) and has no Vault client |
+
+Changing Grafana's admin password later (never on a command line): write a new version of
+`secret/lab/observability/grafana-admin` from the Vault container, run `load-grafana-admin.sh`
+(it keeps the secret and re-renders the file), then have Grafana take the password from that file:
+`docker exec netops-observability-grafana-1 sh -c 'grafana cli admin reset-admin-password --password-from-stdin < /run/secrets/grafana_admin'`.
+
+### Proof (to run; section 8 criterion 1)
+
+`uv run python observability/tests/check_telemetry.py --grey`:
+1. every router in `targets.yaml` has its gNMI session up in gnmic's own metrics, and Prometheus
+   scrapes all four gnmic endpoints;
+2. per router, fresh (newest sample at most 60 s old): every BGP session Nautobot expects,
+   Established; port admin and oper state; a sampled value (CPU);
+3. gnmic stopped: past the limit every router check is grey and none green; started again: all
+   green again.
+
+Results: (pending).
+
+### Runbook
+
+- **Start order:** lab → Vault (unseal) → Nautobot → services → **observability**
+  (`cd observability && docker compose up -d`). gnmic needs Vault unsealed at start.
+- **After a power-loss redeploy:** the observability stack comes up last, after the DDI recovery
+  list; nothing in it needs recreating (it joins `netops-mgmt` by address, not a node's namespace).
+- **Restart gnmic after any change to the TACACS+ profiles** (advisory 0170):
+  `cd observability && docker compose restart gnmic`.
+- **A router becomes Active** (Phase 8's br5): `uv run python -m collector targets`, commit the
+  file; gnmic picks it up within a minute.
+- **gnmic's AppRole secret ID** has no expiry (as executor, collector and snapshot). A new one:
+  admin login, `sh services/vault/issue-telemetry-approle.sh`, `docker compose up -d gnmic`.
+
 ## Sources
 
 - NAF Framework: https://reference.networkautomation.forum/Framework/Framework/
@@ -267,4 +348,6 @@ and startup config hashes the same before and after, nothing pending, gNMI back 
 - gnmic changelog: https://gnmic.openconfig.net/changelog/
 - Prometheus release cycle and LTS: https://prometheus.io/docs/introduction/release-cycle/
 - Grafana release support: https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/
+- gnmic Prometheus output, event processors, file target loader: https://gnmic.openconfig.net/user_guide/outputs/prometheus_output/
+- IF-MIB (RFC 2863) ifAdminStatus/ifOperStatus; BGP4-MIB (RFC 4273) bgpPeerState: the numbering of states
 - Golden Config compliance and config plans: https://docs.nautobot.com/projects/golden-config/en/latest/

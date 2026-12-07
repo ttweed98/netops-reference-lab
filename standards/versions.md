@@ -4,7 +4,7 @@ Every image and tool in this lab is pinned to an exact version.
 "Pinned" = tested in this lab. "Target" = current release, confirmed
 and pinned when its phase starts.
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-07
 
 ## Host (Intel NUC, WSL2 Ubuntu)
 
@@ -41,9 +41,10 @@ Last reviewed: 2026-12-03
 | Kea DHCP-DDNS (D2) | 3.0.3-r0 (Alpine v3.24 `kea-dhcp-ddns`), same image `netops-kea:3.0.3` | 5 | Chosen | Step (e) (docs/02 §5.12): one D2 per Kea server, TSIG key from a `secret-file` in tmpfs (Kea 3.1 refuses an inline secret) |
 | FreeRADIUS | 3.2.11, built from tag `release_3_2_11` (commit `6f62142bc4bada1fcfe189d8a54855594f4ad68f`) on alpine:3.24.4, image `netops-radius:3.2.11` | 5 | Chosen | Step (h) (docs/02 §5.16, R1): RADIUS/TLS (RFC 6614) and EAP-TLS. Alpine v3.24 ships only 3.0.27, from the branch FreeRADIUS is ending (3.0.28 "likely the last"). The build refuses a tag that no longer points at the commit. Config checked and every EAP-TLS and RADIUS/TLS case run against this build on 2026-12-06 before the image existed |
 | wpa_supplicant | 2.11-r4 (Alpine v3.24) | 5 | Chosen | The branch hosts' 802.1X supplicant (wired driver) in image `netops-supplicant:2.11` (`services/supplicant/`), and `eapol_test` (same package) in the RADIUS image for `check_radius.py` |
-| gnmic | - | 7 | Target | |
-| Prometheus | - | 7 | Target | |
-| Grafana | - | 7 | Target | |
+| gnmic | 0.50.0 (2026-11-20), binary from `ghcr.io/openconfig/gnmic:0.50.0@sha256:b93295aed11b06ff18b1825c9fbc1772a9593b6f7494d0e1244340f09050147c` on alpine:3.24.4 (with Alpine v3.24 `curl`, `jq`), image `netops-gnmic:0.50.0` | 7 | Pinned | `observability/gnmic/` (docs/07 M1, step d). The upstream image is built on `alpine:latest`, so the lab copies the binary onto its pinned base, which also carries the Vault client the entrypoint needs. Host copy for proofs: `ops/install-gnmic.sh`, tarball SHA-256 86b39675…e44319e |
+| Prometheus | 3.13.5 (`prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9`) | 7 | Pinned | 3.13 is the LTS line (supported to 2027-07-31); 3.13.5 (2026-10-21) its newest patch on 2026-12-07. Regular releases (3.16 then) get fixes for about six weeks only |
+| Alertmanager | 0.35.0 (`prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c`) | 7 | Pinned | Newest release on 2026-12-07 (2026-11-09); Alertmanager has no LTS line |
+| Grafana (OSS) | 13.3.2 (`grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101`) | 7 | Pinned | 13.3.2 (2026-11-24) carries the November security fixes; 13.3 gets security fixes to 2027-07-20 |
 
 ## Nautobot apps (in `netops-nautobot:3.2.10-lab2`)
 

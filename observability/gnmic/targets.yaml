@@ -1,0 +1,24 @@
+# gnmic targets (docs/07 M1, section 3). GENERATED from Nautobot: do not edit by hand.
+#     uv run python -m collector targets            rewrite from Nautobot
+#     uv run python -m collector targets --check    compare with Nautobot
+# Active arista_eos routers only. Each inherits tls-ca, the login and the subscriptions from
+# gnmic.yaml; tls-server-name is the name on the router's lab certificate.
+
+br1-rtr-01:
+  address: 10.255.1.1:6030
+  tls-server-name: br1-rtr-01.mgmt.netops.internal
+br2-rtr-01:
+  address: 10.255.2.1:6030
+  tls-server-name: br2-rtr-01.mgmt.netops.internal
+br3-rtr-01:
+  address: 10.255.3.1:6030
+  tls-server-name: br3-rtr-01.mgmt.netops.internal
+br4-rtr-01:
+  address: 10.255.4.1:6030
+  tls-server-name: br4-rtr-01.mgmt.netops.internal
+dc-core-01:
+  address: 10.255.0.1:6030
+  tls-server-name: dc-core-01.mgmt.netops.internal
+dc-core-02:
+  address: 10.255.0.2:6030
+  tls-server-name: dc-core-02.mgmt.netops.internal

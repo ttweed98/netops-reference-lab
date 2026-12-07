@@ -1,0 +1,14 @@
+# Dashboards provisioned from observability/grafana/dashboards/ (docs/07 §3). Changes made in
+# Grafana's editor are not saved back: edit the JSON in the repo instead.
+apiVersion: 1
+
+providers:
+  - name: netops
+    folder: NetOps Reference Lab
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

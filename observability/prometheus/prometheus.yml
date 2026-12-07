@@ -1,0 +1,50 @@
+# Prometheus (docs/07 M1, section 3; step d). Mounted read-only at /etc/prometheus/prometheus.yml.
+# Every address here is declared once in nautobot/seed/sites.yaml `services`
+# (tests/observability/test_stack.py checks they match). Retention (90 days) is a command-line
+# flag in observability/compose.yaml.
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+# Recording and alerting rules arrive in steps f and h, each tested with promtool in CI.
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["10.255.100.44:9093"]   # alertmanager
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  # gnmic's three telemetry endpoints (observability/gnmic/gnmic.yaml): on-change state,
+  # sampled values, LLDP neighbours. Each series carries `source` = the router's name.
+  - job_name: gnmic-state
+    static_configs:
+      - targets: ["10.255.100.41:9804"]   # gnmic
+  - job_name: gnmic-sample
+    static_configs:
+      - targets: ["10.255.100.41:9805"]   # gnmic
+  - job_name: gnmic-lldp
+    static_configs:
+      - targets: ["10.255.100.41:9806"]   # gnmic
+
+  # gnmic's own metrics: gnmic_target_up / gnmic_target_connection_state per router (`name`),
+  # and messages received per router. These decide freshness (docs/07 §3).
+  - job_name: gnmic
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["10.255.100.41:7890"]   # gnmic
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["10.255.100.44:9093"]   # alertmanager
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["10.255.100.43:3000"]   # grafana

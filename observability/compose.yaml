@@ -1,0 +1,134 @@
+# Observability stack (docs/07 M1, section 3; step d): gnmic streams gNMI from every Active
+# router, Prometheus stores it, Grafana shows it, Alertmanager will route alerts (step h).
+# Joins containerlab's netops-mgmt network at the addresses declared in
+# nautobot/seed/sites.yaml `services` (tests/observability checks they match).
+#
+# Order: lab -> Vault (unseal) -> Nautobot -> services -> this stack. gnmic logs in to Vault at
+# start (AppRole telemetry, bound to 10.255.100.41) for its gNMI login, so Vault must be
+# unsealed first. Before the first start, once:
+#     sh services/vault/issue-telemetry-approle.sh     # writes observability/.env
+#     sh services/vault/load-grafana-admin.sh          # writes observability/secrets/grafana-admin
+#     uv run python -m collector targets               # observability/gnmic/targets.yaml from Nautobot
+# Then, from this folder:  docker compose up -d --build
+#
+# Grafana:     http://localhost:3000   (user admin; password: services/vault/load-grafana-admin.sh)
+# Prometheus:  http://localhost:9090
+# Both are published on 127.0.0.1 only, as Nautobot is. Alertmanager is not published.
+# Restart gnmic after any change to the TACACS+ profiles (docs/07 §10, Arista advisory 0170):
+#     docker compose restart gnmic
+
+name: netops-observability
+
+services:
+  # gnmic: one gNMI subscription per Active router, as svc-telemetry (OpenConfig.Get only, decided
+  # by TACACS+ per call), each router's certificate verified against the lab root. Serves what it
+  # receives on 9804 (on-change state) and 9805 (sampled), and its own target metrics on 7890.
+  gnmic:
+    build: ./gnmic
+    image: netops-gnmic:0.50.0
+    pull_policy: never
+    environment:
+      TELEMETRY_ROLE_ID: ${TELEMETRY_ROLE_ID:?run services/vault/issue-telemetry-approle.sh}
+      TELEMETRY_SECRET_ID: ${TELEMETRY_SECRET_ID:?run services/vault/issue-telemetry-approle.sh}
+    volumes:
+      - ../services/vault/tls/ca.pem:/etc/gnmic/lab-root.pem:ro
+      - ./gnmic/gnmic.yaml:/etc/gnmic/gnmic.yaml:ro
+      - ./gnmic/targets.yaml:/etc/gnmic/targets.yaml:ro
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.41
+
+  prometheus:
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=90d   # docs/07 §3: as syslog, the lab may run a long time before it is shown
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.42
+
+  grafana:
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    environment:
+      # The admin password is read from a file (a Compose secret), so it never shows in
+      # `docker inspect`. Grafana uses it only when it creates its database (first start);
+      # a later change: docs/07 §13 (never on a command line).
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    secrets:
+      - grafana_admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.43
+
+  # Alertmanager (docs/07 M9): pinned and running with one receiver that drops everything.
+  # The webhook receiver that leaves alert files in Downloads comes in step h.
+  alertmanager:
+    image: prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=0.0.0.0:9093
+      - --cluster.listen-address=   # one instance: no gossip port
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      mgmt:
+        ipv4_address: 10.255.100.44
+
+secrets:
+  grafana_admin:
+    # Written by services/vault/load-grafana-admin.sh from Vault (secret/lab/observability/
+    # grafana-admin). Git-ignored (any folder named secrets/); the folder is mode 700.
+    file: ./secrets/grafana-admin
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:
+
+networks:
+  mgmt:
+    name: netops-mgmt
+    external: true

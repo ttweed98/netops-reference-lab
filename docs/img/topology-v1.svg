@@ -201,15 +201,14 @@
 <text x="565" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#444441">templates, intended</text>
 <text x="565" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#444441">configs, run records;</text>
 <text x="565" y="814" text-anchor="start" font-size="11" font-weight="400" fill="#444441">CI on every commit</text>
-<rect x="730" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1" stroke-dasharray="4 3"/>
-<text x="740" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#5F5E5A">Telemetry · planned</text>
-<text x="740" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.41 · .42 · .43</text>
-<text x="740" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A" font-style="italic">gnmic · Prometheus ·</text>
-<text x="740" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A" font-style="italic">Grafana (Phase 7)</text>
+<rect x="730" y="730" width="160" height="104" rx="8" fill="#ffffff" stroke="#888780" stroke-width="1"/>
+<text x="740" y="750" text-anchor="start" font-size="12" font-weight="600" fill="#2C2C2A">Observability ×4</text>
+<text x="740" y="766" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">10.255.100.41–.44</text>
+<text x="740" y="786" text-anchor="start" font-size="11" font-weight="400" fill="#444441">gnmic: gNMI from every</text>
+<text x="740" y="800" text-anchor="start" font-size="11" font-weight="400" fill="#444441">router · Prometheus ·</text>
+<text x="740" y="814" text-anchor="start" font-size="11" font-weight="400" fill="#444441">Grafana · Alertmanager</text>
 <line x1="150" y1="868" x2="180" y2="868" stroke="#888780" stroke-width="1.5"/>
 <text x="188" y="872" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">eBGP WAN link (/31) · server link</text>
 <line x1="390" y1="868" x2="420" y2="868" stroke="#993C1D" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="428" y="872" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">cabled, configured live in the demo</text>
-<rect x="640" y="861" width="30" height="14" rx="3" fill="#ffffff" stroke="#888780" stroke-width="1" stroke-dasharray="4 3"/>
-<text x="678" y="872" text-anchor="start" font-size="11" font-weight="400" fill="#5F5E5A">planned</text>
 </svg>

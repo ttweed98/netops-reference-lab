@@ -1,0 +1,130 @@
+# gnmic configuration (docs/07 M1-M4, section 10; step d). Mounted read-only at
+# /etc/gnmic/gnmic.yaml. The gNMI login is NOT here: the entrypoint reads it from Vault and
+# passes it as GNMIC_USERNAME / GNMIC_PASSWORD. Targets come from targets.yaml, generated from
+# Nautobot (uv run python -m collector targets); gnmic rereads it every minute, so a new Active
+# router is picked up without a restart.
+#
+# Every router is reached over TLS verified against the lab root (no skip-verify, no insecure),
+# with the server name <router>.mgmt.netops.internal its certificate carries (set per target).
+
+# Global target defaults (each target in targets.yaml inherits them)
+tls-ca: /etc/gnmic/lab-root.pem
+tls-min-version: "1.2"
+skip-verify: false
+insecure: false
+timeout: 15s
+retry: 10s
+encoding: json_ietf
+log: true   # to stderr (docker logs); never debug: gnmic's debug output includes the password
+
+loader:
+  type: file
+  path: /etc/gnmic/targets.yaml
+  interval: 60s
+
+# gnmic's own API: health (the container healthcheck) and its own metrics, including
+# gnmic_target_up and gnmic_target_connection_state per router (docs/07 §3: a router gnmic
+# can't reach turns its checks grey). Target passwords are never returned (expose-target-secrets).
+api-server:
+  address: :7890
+  enable-metrics: true
+  expose-target-secrets: false
+
+# What each router streams (docs/07 M4, every path proven on br1 in step a, section 10).
+# BFD, 802.1X port state and DHCP snooping counters are not served over gNMI to a read-only
+# account: they come from the collector's eAPI reads (docs/07 M4 as amended, step e).
+subscriptions:
+  # On change: the state the evidence compares with intent.
+  state:
+    mode: stream
+    stream-mode: on-change
+    encoding: json_ietf
+    paths:
+      - /interfaces/interface/state/admin-status
+      - /interfaces/interface/state/oper-status
+      - /network-instances/network-instance[name=default]/protocols/protocol[identifier=BGP][name=BGP]/bgp/neighbors/neighbor/state/session-state
+    outputs: [prom-state]
+  # Sampled every 30 s.
+  counters:
+    mode: stream
+    stream-mode: sample
+    sample-interval: 30s
+    encoding: json_ietf
+    paths:
+      - /interfaces/interface/state/counters
+      - /network-instances/network-instance[name=default]/protocols/protocol[identifier=BGP][name=BGP]/bgp/neighbors/neighbor/afi-safis/afi-safi[afi-safi-name=IPV4_UNICAST]/state/prefixes
+      - /system/cpus/cpu/state/total
+      - /system/memory/state
+    outputs: [prom-sample]
+  # LLDP neighbours, sampled every 30 s (docs/07 §13, D2: a neighbour's names are labels, and
+  # a sampled output drops a neighbour that is gone within 90 s; on change, it would stay).
+  lldp:
+    mode: stream
+    stream-mode: sample
+    sample-interval: 30s
+    encoding: json_ietf
+    paths:
+      - /lldp/interfaces/interface/neighbors/neighbor/state
+    outputs: [prom-lldp]
+
+# Two kinds of Prometheus endpoint (docs/07 §13, D1):
+#   prom-state   on-change values never expire here: a value that has not changed is still true.
+#                Freshness comes from gnmic_target_up and Prometheus' own scrape (a stopped gnmic
+#                or an unreachable router turns the checks grey, never green).
+#   prom-sample  sampled values expire after 90 s (three missed samples): stale data disappears.
+#   prom-lldp    as prom-sample, with the neighbour's names (strings) as labels.
+outputs:
+  prom-state:
+    type: prometheus
+    listen: :9804
+    path: /metrics
+    metric-prefix: gnmi
+    expiration: -1s
+    strings-as-labels: false
+    event-processors: [interface-status-to-number, bgp-state-to-number, state-to-int]
+  prom-sample:
+    type: prometheus
+    listen: :9805
+    path: /metrics
+    metric-prefix: gnmi
+    expiration: 90s
+    strings-as-labels: false
+  prom-lldp:
+    type: prometheus
+    listen: :9806
+    path: /metrics
+    metric-prefix: gnmi
+    expiration: 90s
+    strings-as-labels: true
+
+# Enumerations become numbers, so each state is one series whose value changes (a state as a
+# label would leave the old label's series behind). The numbering follows the SNMP MIBs the
+# OpenConfig enums come from: IF-MIB ifAdminStatus/ifOperStatus (RFC 2863) and BGP4-MIB
+# bgpPeerState (RFC 4273). A value not listed stays a string, is dropped by state-to-int, and
+# shows as missing (grey), never as a guess. json_ietf may prefix a value with its module name.
+processors:
+  interface-status-to-number:
+    event-strings:
+      value-names: [".*/admin-status$", ".*/oper-status$"]
+      transforms:
+        - replace: {apply-on: value, old: "^(.*:)?UP$", new: "1"}
+        - replace: {apply-on: value, old: "^(.*:)?DOWN$", new: "2"}
+        - replace: {apply-on: value, old: "^(.*:)?TESTING$", new: "3"}
+        - replace: {apply-on: value, old: "^(.*:)?UNKNOWN$", new: "4"}
+        - replace: {apply-on: value, old: "^(.*:)?DORMANT$", new: "5"}
+        - replace: {apply-on: value, old: "^(.*:)?NOT_PRESENT$", new: "6"}
+        - replace: {apply-on: value, old: "^(.*:)?LOWER_LAYER_DOWN$", new: "7"}
+  bgp-state-to-number:
+    event-strings:
+      value-names: [".*/session-state$"]
+      transforms:
+        - replace: {apply-on: value, old: "^(.*:)?IDLE$", new: "1"}
+        - replace: {apply-on: value, old: "^(.*:)?CONNECT$", new: "2"}
+        - replace: {apply-on: value, old: "^(.*:)?ACTIVE$", new: "3"}
+        - replace: {apply-on: value, old: "^(.*:)?OPENSENT$", new: "4"}
+        - replace: {apply-on: value, old: "^(.*:)?OPENCONFIRM$", new: "5"}
+        - replace: {apply-on: value, old: "^(.*:)?ESTABLISHED$", new: "6"}
+  state-to-int:
+    event-convert:
+      value-names: [".*/admin-status$", ".*/oper-status$", ".*/session-state$"]
+      type: int

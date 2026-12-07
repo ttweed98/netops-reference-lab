@@ -54,7 +54,7 @@ l2_vlans:
 # IPAM (10.255.0.0/16) and gives it an A and a PTR record in the management zones below.
 # Every service address a config context names (lab-services: TACACS+, NTP, syslog, DNS
 # servers) must be listed here: tests/validate_config_contexts.py checks it in CI, so an
-# address has one declaration. Telemetry (.41-.43) joins when built.
+# address has one declaration. The observability stack (docs/07 M1, step d) is .41-.44.
 services:
   nautobot: 10.255.100.10
   nautobot-worker: 10.255.100.11
@@ -62,6 +62,10 @@ services:
   tacacs-02: 10.255.100.22
   ntp-01: 10.255.100.31
   ntp-02: 10.255.100.32
+  gnmic: 10.255.100.41
+  prometheus: 10.255.100.42
+  grafana: 10.255.100.43
+  alertmanager: 10.255.100.44
   vault: 10.255.100.51
   ns-mgmt-pri: 10.255.100.60
   ns-mgmt-01: 10.255.100.61

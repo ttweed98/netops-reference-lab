@@ -5,4 +5,5 @@ state. Its Vault identity is the `collector` AppRole, never the executor's.
 
     uv run python -m collector ddi        DNS and DHCP against Nautobot (docs/02 §5.5)
     uv run python -m collector backups    every router backed up, no secret stored (docs/06 §5)
+    uv run python -m collector targets    gnmic's targets from Nautobot (docs/07 step d)
 """

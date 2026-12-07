@@ -1,0 +1,14 @@
+# Alertmanager (docs/07 M9; step d). Pinned and running with one receiver that delivers
+# nothing: no alerting rule exists yet. Step h adds the webhook receiver on the lab host that
+# leaves alert-<time>-<name>-FIRING.txt / -RESOLVED.txt in Downloads. No outside notification
+# service, ever (M9).
+
+route:
+  receiver: none
+  group_by: [alertname, device]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: none

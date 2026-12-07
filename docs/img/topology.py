@@ -54,8 +54,8 @@ CARDS = [
      "lines": ["BIND 9.20: hidden", "primary + 2 secondaries;", "records from Nautobot"]},
     {"title": "Git (GitHub)", "where": "3 repositories",
      "lines": ["templates, intended", "configs, run records;", "CI on every commit"]},
-    {"title": "Telemetry · planned", "where": "10.255.100.41 · .42 · .43", "planned": ["gnmic", "prometheus", "grafana"],
-     "lines": ["gnmic · Prometheus ·", "Grafana (Phase 7)"]},
+    {"title": "Observability ×4", "services": ["gnmic", "prometheus", "grafana", "alertmanager"],
+     "lines": ["gnmic: gNMI from every", "router · Prometheus ·", "Grafana · Alertmanager"]},
 ]
 
 # The data center's server nodes and what runs in each (Compose services in their namespaces).
@@ -122,9 +122,14 @@ class Svg:
 
 
 def addresses(seed: dict, names: list[str]) -> str:
-    """'10.255.100.21 · .22' from the seed's addresses, in the card's order."""
+    """'10.255.100.21 · .22' from the seed's addresses, in the card's order. Four or more
+    consecutive addresses in one /24 are written as a range ('10.255.100.41–.44'), to fit."""
     ips = [str(seed["services"][n]) for n in names]
     first = ips[0]
+    nets = {ip.rsplit(".", 1)[0] for ip in ips}
+    last = [int(ip.rsplit(".", 1)[1]) for ip in ips]
+    if len(ips) >= 4 and len(nets) == 1 and last == list(range(last[0], last[0] + len(ips))):
+        return f"{first}–.{last[-1]}"
     return " · ".join([first] + ["." + ip.rsplit(".", 1)[1] for ip in ips[1:]])
 
 
@@ -203,8 +208,9 @@ def draw(seed: dict) -> str:
     s.text(188, y + 4, "eBGP WAN link (/31) · server link", 11)
     s.line(390, y, 420, y, DEMO_LINE, 1.5, "6 4")
     s.text(428, y + 4, "cabled, configured live in the demo", 11)
-    s.rect(640, y - 7, 30, 14, "#ffffff", MG_LINE, rx=3, dash="4 3")
-    s.text(678, y + 4, "planned", 11)
+    if any("planned" in card for card in CARDS):   # the key only while something is planned
+        s.rect(640, y - 7, 30, 14, "#ffffff", MG_LINE, rx=3, dash="4 3")
+        s.text(678, y + 4, "planned", 11)
     return s.render()
 
 
