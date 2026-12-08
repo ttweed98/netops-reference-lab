@@ -1,0 +1,12 @@
+# Hourly (docs/07 M6): a result older than 2 hours is grey (step f's rules). Minute 23: clear of the
+# DDI check (02/17/32/47) and the clock watch (04/19/34/49).
+
+[Unit]
+Description=NetOps lab: router backup check hourly
+
+[Timer]
+OnCalendar=*-*-* *:23:00
+Unit=netops-collector-backups.service
+
+[Install]
+WantedBy=timers.target

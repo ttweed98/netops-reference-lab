@@ -23,7 +23,6 @@ The secret check reports a count, never the value.
 """
 
 import datetime as dt
-import json
 import re
 import subprocess
 import sys
@@ -95,8 +94,8 @@ class Live:
     def git_file(self, path: str) -> str | None:
         """The file on origin/main of netops-lab-backups (fetch updates remote refs only)."""
         if self.fetched is None:
-            f = subprocess.run(["git", "-C", str(BACKUPS_CLONE), "fetch", "-q", "origin"],
-                               capture_output=True, text=True, timeout=60)
+            from collector import gitread     # the read-only deploy key (docs/07 E5b)
+            f = gitread.fetch(BACKUPS_CLONE)
             if f.returncode != 0:
                 raise RuntimeError(f"git fetch: {f.stderr.strip()[:200]}")
             self.fetched = True
@@ -200,20 +199,18 @@ def report(result: dict) -> list[str]:
     return lines
 
 
-def main(downloads: Path = DOWNLOADS) -> int:
+def main(downloads: Path = DOWNLOADS, timer: bool = False) -> int:
+    """By hand: print and write to Downloads. With --timer (systemd, docs/07 M6): print, and write
+    to Downloads only when the status changes to red or grey. Both store the result for the
+    exporter (collector/evidence.py)."""
+    from collector import evidence
     result = run()
     lines = report(result)
     print("\n".join(lines))
-    stamp = result["started"].replace("-", "").replace(":", "")
-    out = downloads / f"backups-check-{stamp}"
-    try:
-        out.with_suffix(".txt").write_text("\n".join(lines) + "\n")
-        out.with_suffix(".json").write_text(json.dumps(result, indent=2) + "\n")
-        print(f"Wrote {out}.txt and .json")
-    except OSError as err:
-        print(f"could not write {out}: {err}")
-    return 0 if result["status"] == GREEN else 1
-
+    evidence.finish("backups", "backups", result, lines, downloads, timer)
+    # A timer run that completes exits 0 whatever it found: the verdict is in the stored result.
+    # Only a crash fails the systemd unit then. By hand, the exit code is the verdict as before.
+    return 0 if timer or result["status"] == GREEN else 1
 
 if __name__ == "__main__":
     sys.exit(main())

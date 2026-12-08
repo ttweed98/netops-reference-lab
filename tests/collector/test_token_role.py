@@ -60,6 +60,7 @@ def test_every_collector_command_runs_as_the_collector(monkeypatch, check):
     monkeypatch.setattr(module, "main", fake)
     monkeypatch.setattr(inventory, "TOKEN_ROLE", "orchestrator")
     monkeypatch.setattr(sys, "argv", ["collector", check])
+    monkeypatch.delitem(sys.modules, "collector.__main__", raising=False)   # run it fresh, as python -m does
     with pytest.raises(SystemExit) as done:
         runpy.run_module("collector", run_name="__main__")
     assert done.value.code == 0

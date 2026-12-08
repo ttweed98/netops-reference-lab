@@ -5,7 +5,9 @@ recommended; the build steps (section 9) follow in order, each proven before the
 and c done** (sections 10-12): the paths cEOS serves, the gNMI call names, a gap in the routers found
 and closed (every gNMI call now authorized per call through TACACS+). **Step d done** (section 13):
 the observability stack runs, all six routers stream over verified TLS, and missing telemetry is
-grey (proven by stopping gnmic).
+grey (proven by stopping gnmic). **Step e done** (section 14): the collector exporter serves intent
+from Nautobot, the check tools' latest results, the eAPI readings gNMI can't give and
+`config_version`; the tools run on timers; a stopped exporter or a stale result is grey.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -170,7 +172,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | b | `svc-telemetry`: tac_plus-ng profile `telemetry`, password into Vault, Vault policy and AppRole `telemetry` (root ceremony), `check_tacacs.py` and `check_vault.py` cases |
 | c | Template: the two gNMI lines; fixtures, goldens, candidate check on all six; push round; live refusal of Set |
 | d | `observability/`: gnmic, Prometheus, Grafana, Alertmanager; `sites.yaml` services; diagram; telemetry flowing, grey proof (gnmic stopped) |
-| e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools |
+| e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools (done, section 14) |
 | f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs |
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs |
@@ -357,6 +359,88 @@ step f, where the recording rules turn a target's `gnmic_target_up` 0 into grey 
   file; gnmic picks it up within a minute.
 - **gnmic's AppRole secret ID** has no expiry (as executor, collector and snapshot). A new one:
   admin login, `sh services/vault/issue-telemetry-approle.sh`, `docker compose up -d gnmic`.
+
+## 14. Step e: as built and proven (2026-12-08)
+
+**What runs** (all on the lab host, all read-only):
+
+| Unit | What | When |
+|---|---|---|
+| `netops-collector-exporter.service` | `python -m collector exporter` on `10.255.255.254:9810` (the `netops-mgmt` gateway), Prometheus job `collector` | always; `Restart=on-failure` (the lab's first restart policy) |
+| `netops-collector-ddi.timer` | `collector ddi --timer` | every 15 min, minutes 02/17/32/47 |
+| `netops-collector-backups.timer` | `collector backups --timer` | hourly, minute 23 |
+
+**The exporter** (`collector/exporter.py`) serves inputs, never a verdict on telemetry; step f's
+recording rules join them with gnmic's series. Three loops fill its state; a scrape only renders it:
+- **intent, every 5 min:** Golden Config's SoTAgg query per `arista_eos` router (Secret names
+  removed), keeping the last good copy if Nautobot fails: routers and status, expected BGP sessions
+  with the peer's status, every physical and management port's intended state, cables (the LLDP
+  neighbour each port should see; none on Management0), the ports where the router enforces 802.1X
+  and the host behind each, the DHCP snooping gateways;
+- **eAPI, every 30 s:** on each Active router as `svc-collector` (lab certificate verified, no
+  `enable`): `show bfd peers`; `show dot1x interface <port> details` where 802.1X is enforced;
+  `show ip dhcp snooping counters` on the relay gateways; and `wpa_cli status` in each host's
+  sidecar. Each reading carries its read time; a failed reading is dropped and only the time of its
+  last success remains, so it can never look green;
+- **run records, every 5 min:** `config_version` = each router's newest record with outcome
+  `confirmed` that changed it (a `push` of that router, or a `rekey` listing it) on `origin/main` of
+  `netops-lab-backups` (M8).
+
+The check tools leave their latest result in `~/.local/state/netops-lab/evidence/<tool>.json`,
+replaced whole (`collector/evidence.py`); by hand they still write to Downloads, under a timer only
+when the status changes to red or grey. A timer run that completes exits 0 (its verdict is in the
+result); only a crash fails the unit. Metric names and labels: the exporter's docstring.
+
+### Decisions (Tony, session 25; all as recommended unless noted)
+
+| # | Decision |
+|---|---|
+| E1 | Timers run the tools; the exporter only reads their result files |
+| E2 | Raw inputs (intent, tool results as numbers 0 green / 1 red / 2 grey, readings); the evidence metric is made by step f's rules, which promtool can test |
+| E3 | eAPI readings inside the exporter, every 30 s. **Proven first** (`tests/ceos/collector_eapi_check.py`): svc-collector may run all three commands, every one answers in JSON on all six routers. The 802.1X state is read from `portAuthorizationState` (the short form of the command lacks it). The supplicant checks move from the executor to the collector (§4) |
+| E4 | Intent read live every 5 min, last good copy kept; `check_telemetry.py`'s fixtures stay for CI |
+| E5 | **The collector reads Nautobot with its own token, never the superuser's.** User `svc-collector`: no password, one view-only permission on dcim, ipam, the DNS and BGP Models, Golden Config, config contexts, statuses, roles and tags; token `write_enabled` off, in `collector.env` (git-ignored, 600); `executor/inventory.py` gives a process in the collector role only that token. **Found:** Golden Config's postprocessing answers any caller who can view Golden Config and the device, and resolves each secret only for a caller who can view that secret's Secrets Group (3.1.0, `get_secret_by_secret_group_name`); otherwise the value becomes "You have no permission to read this secret …". **Option A (Tony):** a second permission, view on Secrets Groups constrained to `name = lab-backup`, because Nautobot hides a linked object the caller can't view and `collector backups` must see each router's group name. Proven by `nautobot/setup/collector_user.py`, 18 of 18: br1's postprocessed config came back with 5 of 5 secrets hidden and none resolved |
+| E5b | **The collector fetches `netops-lab-backups` with its own read-only deploy key** (Tony, option 1). Found at install: Git on the NUC has no saved GitHub login; every fetch and push took it from VS Code's terminal (`GIT_ASKPASS`), so a systemd unit had none. Key `~/.config/netops-lab/backups-read` (Ed25519, 600), on that one repository, write access off; GitHub's Ed25519 host key pinned in `ops/ssh/github_known_hosts` from GitHub's published fingerprint (no other host key accepted); the clone's own remote is unchanged (`collector/gitread.py`). `ops/backups-read-key.sh check` 6 of 6, GitHub refusing the key for writing ("marked as read only") |
+| E6 | `netops_config_version_info{device, run_id}` from the run records; Grafana annotations in step f |
+| E7 | `10.255.255.254:9810`, plain HTTP (serves nothing secret); the host firewall accepts it (`INPUT ACCEPT`, ufw inactive; Prometheus' container reached the host before the build). `test_stack.py` allows the gateway, read from `topology/lab.clab.yml` |
+| E8 | The three units above; stale = older than twice the interval (DDI 30 min, backups 2 h), applied by step f's rules |
+| E9 | `pki_kea/roles/kea-collector` `no_store=true` (root ceremony): Vault no longer keeps the DDI check's 1-hour client certificates (about 35,000 a year at 15 minutes) |
+
+### Proof (`observability/tests/check_collector.py`, 2026-12-08)
+
+Expected values come from the committed fixtures, so the exporter's live intent is compared with
+something it did not produce. 45 checks: the exporter scraped; intent read within 2 cycles, the same
+6 routers and 18 expected BGP session ends, every peer Active; both tool results present, fresh and
+green (DDI 578, backups 30 checks); BFD up on all 16 eBGP session ends (none on iBGP, docs/03),
+802.1X authorized on br1-br4 Ethernet3 and all four supplicants AUTHENTICATED, snooping counters
+from the four gateways, each read within 90 s; one `config_version` per router: step c's runs.
+
+| Run | Result |
+|---|---|
+| `collector-check-20261208T113133Z` | 45 of 45 green |
+| `-113145Z --grey`: exporter stopped 80 s | 45 of 45 grey, 0 green, 0 red; all green 10 s after it started |
+| `-113315Z --stale`: DDI limit 120 s for the proof | the DDI result at 140 s grey, the other 44 green; one run of `netops-collector-ddi.service`: 45 green |
+
+Also seen: Prometheus scrapes 1,600 collector series; DDI now has 578 checks (562 in session 20; the
+four observability names add 16). Turning a stopped exporter or a stale result into grey *evidence*
+is step f's rules; step e proves the inputs carry what they need (`up`, read times, read_ok).
+
+### Runbook
+
+- **Start order:** unchanged; the exporter starts with the host and keeps trying (Restart) until
+  Docker's `netops-mgmt` network exists. Health: `uv run python observability/tests/check_collector.py`.
+- **Units:** `sudo cp ops/systemd/netops-collector-*.service ops/systemd/netops-collector-*.timer /etc/systemd/system/`,
+  `sudo systemctl daemon-reload`, `sudo systemctl enable --now netops-collector-exporter.service netops-collector-ddi.timer netops-collector-backups.timer`.
+  After a change to `collector/`: `sudo systemctl restart netops-collector-exporter`.
+- **Prometheus config changes** need `docker compose up -d --force-recreate prometheus` (the file is
+  bind-mounted on its own: an edited file is a new inode the running container never sees).
+- **Nautobot token rotation:** `uv run python nautobot/setup/collector_user.py --new-token`, then restart the exporter.
+- **Deploy key rotation:** delete the key file and the GitHub deploy key, `sh ops/backups-read-key.sh create`,
+  add the new one (write access off), `sh ops/backups-read-key.sh check`.
+- **Open, dated (before about 2026-12-23):** the scheduled renewal pushes a run record when something
+  falls due (br1 about 12-24). Under systemd that push has no GitHub login either; it needs its own
+  write credential (a write deploy key on `netops-lab-backups`, orchestrator only), designed as its
+  own small piece.
 
 ## Sources
 

@@ -6,7 +6,7 @@ Offline: reads observability/ and nautobot/seed/sites.yaml only.
   - Grafana and Prometheus are published on 127.0.0.1 only; nothing else is published
   - gnmic verifies every router (no skip-verify, no insecure, no debug) and holds no login
   - Grafana: password from a secret file, anonymous access and sign-up off
-  - Prometheus keeps 90 days and scrapes only declared addresses
+  - Prometheus keeps 90 days and scrapes only declared addresses (and the lab host's exporter)
 """
 
 import re
@@ -17,6 +17,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent.parent
 OBS = ROOT / "observability"
 SEED = yaml.safe_load((ROOT / "nautobot" / "seed" / "sites.yaml").read_text())["services"]
+# The lab host on netops-mgmt (the bridge gateway): where the collector exporter listens (docs/07 E7).
+LAB_HOST = yaml.safe_load((ROOT / "topology" / "lab.clab.yml").read_text())["mgmt"]["ipv4-gw"]
 COMPOSE = yaml.safe_load((OBS / "compose.yaml").read_text())
 SERVICES = COMPOSE["services"]
 GNMIC = yaml.safe_load((OBS / "gnmic" / "gnmic.yaml").read_text())
@@ -87,7 +89,7 @@ def test_prometheus_keeps_90_days():
 
 
 def test_prometheus_scrapes_only_declared_addresses():
-    declared = set(SEED.values()) | {"127.0.0.1"}
+    declared = set(SEED.values()) | {"127.0.0.1", LAB_HOST}
     for job in PROM["scrape_configs"]:
         for sc in job["static_configs"]:
             for t in sc["targets"]:
@@ -121,3 +123,13 @@ def test_state_enums_become_numbers():
 def test_grafana_data_source_is_prometheus_at_its_address():
     ds = yaml.safe_load((OBS / "grafana" / "provisioning" / "datasources" / "prometheus.yaml").read_text())
     assert ds["datasources"][0]["url"] == f"http://{SEED['prometheus']}:9090"
+
+
+def test_prometheus_scrapes_the_collector_exporter_on_the_lab_host():
+    from collector import exporter
+    host, port = exporter.LISTEN
+    assert host == LAB_HOST == "10.255.255.254"
+    jobs = {j["job_name"]: j for j in PROM["scrape_configs"]}
+    assert [t for sc in jobs["collector"]["static_configs"] for t in sc["targets"]] == [f"{host}:{port}"]
+    others = [t for name, j in jobs.items() if name != "collector" for sc in j["static_configs"] for t in sc["targets"]]
+    assert not [t for t in others if t.startswith(LAB_HOST + ":")]

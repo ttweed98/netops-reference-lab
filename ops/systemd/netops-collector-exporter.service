@@ -1,0 +1,31 @@
+# The collector exporter (docs/07 M5, E1-E8; step e): Prometheus at 10.255.100.42 scrapes it on
+# the lab host's netops-mgmt address, http://10.255.255.254:9810/metrics (job "collector").
+# Read-only: Nautobot with the collector's own token (collector.env), routers as svc-collector over
+# eAPI (verified TLS, no enable), the 802.1X sidecars, run records from netops-lab-backups.
+# Install (from the repo's top folder):
+#   sudo cp ops/systemd/netops-collector-*.service ops/systemd/netops-collector-*.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now netops-collector-exporter.service
+# Read it: journalctl -u netops-collector-exporter -n 20 --no-pager (one line per change, not per scrape)
+
+[Unit]
+Description=NetOps lab: collector exporter for Prometheus (intent, check results, eAPI readings)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+Environment=PATH=/home/ttweed98/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/env uv run python -m collector exporter
+# The lab's first restart policy (E8): the exporter needs no unseal or approval, and while it is
+# down Prometheus sees up{job="collector"} 0 and every collector series goes stale (grey).
+# The netops-mgmt address exists only while Docker's network does: a start before it fails, and
+# systemd tries again.
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# Every 15 minutes (docs/07 M6): a result older than 30 minutes is grey (step f's rules).
+# Minutes 02/17/32/47: clear of the clock watch (04/19/34/49), whose probe address check_ntp.sh shares.
+
+[Unit]
+Description=NetOps lab: DDI check every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:02,17,32,47:00
+Unit=netops-collector-ddi.service
+
+[Install]
+WantedBy=timers.target

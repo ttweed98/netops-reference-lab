@@ -1,6 +1,7 @@
 # Prometheus (docs/07 M1, section 3; step d). Mounted read-only at /etc/prometheus/prometheus.yml.
-# Every address here is declared once in nautobot/seed/sites.yaml `services`
-# (tests/observability/test_stack.py checks they match). Retention (90 days) is a command-line
+# Every address here is declared once in nautobot/seed/sites.yaml `services`, apart from the lab
+# host (the netops-mgmt gateway in topology/lab.clab.yml), where the collector exporter listens
+# (tests/observability/test_stack.py checks both). Retention (90 days) is a command-line
 # flag in observability/compose.yaml.
 
 global:
@@ -40,6 +41,14 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["10.255.100.41:7890"]   # gnmic
+
+  # The collector exporter (docs/07 M5, E1-E7; step e) on the lab host's netops-mgmt address, the
+  # bridge gateway from topology/lab.clab.yml (not a service in sites.yaml): intent from Nautobot,
+  # the check tools' latest results, eAPI readings (BFD, 802.1X, DHCP snooping), supplicants and
+  # config_version. Plain HTTP like gnmic's endpoints; it serves nothing secret.
+  - job_name: collector
+    static_configs:
+      - targets: ["10.255.255.254:9810"]   # lab host (a scrape reads cached state, never a router)
 
   - job_name: alertmanager
     static_configs:

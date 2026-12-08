@@ -1,0 +1,21 @@
+# The DDI check on a schedule (docs/07 M6, E1, E8), started by netops-collector-ddi.timer.
+# Stores its result for the exporter (~/.local/state/netops-lab/evidence/ddi.json); writes
+# ddi-check-<time>-RED/GREY.txt to Downloads only when the status changes to red or grey.
+# Read the last run: journalctl -u netops-collector-ddi -n 15 --no-pager
+
+[Unit]
+Description=NetOps lab: DDI check (collector ddi) for the evidence view
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+Environment=PATH=/home/ttweed98/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env uv run python -m collector ddi --timer
+# A completed run exits 0 whatever it found (the verdict is in the stored result): only a crash
+# fails the unit.
+# About 30 s when green; a stopped name server is grey after one SOA query per zone.
+TimeoutStartSec=10min
