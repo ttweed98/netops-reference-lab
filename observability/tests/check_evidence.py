@@ -3,8 +3,9 @@
 
     uv run python observability/tests/check_evidence.py
         snapshot: every row green, and each intent check has exactly the rows the committed fixtures
-        give (BGP session ends, eBGP BFD ends, ports, router-to-router cables, routers, 802.1X ports)
-    uv run python observability/tests/check_evidence.py --watch 330 --expect brlink:4|bfd:4|pause:4
+        give (BGP session ends, eBGP BFD ends, ports, router-to-router cables, routers, 802.1X ports),
+        and one compliance row per Active router and feature of compliance/arista_eos.yml
+    uv run python observability/tests/check_evidence.py --watch 330 --expect brlink:4|bfd:4|pause:4|restart:4
         sample every 15 s while a fault is made in another terminal (start this first), and judge:
           must     rows that must turn red (brlink, bfd) or grey (pause), all of them at once at the peak
           may      rows allowed to turn red as well (a fact the fault makes true elsewhere), listed
@@ -24,6 +25,14 @@ The expected sets (docs/07 §15):
             rows. May red: the cores' BGP, BFD and cable rows for brN, and brN's host supplicant row
             (true from where they sit). Tool results (ddi, backups) keep their verdict until their next
             run; neither reads a router.
+  restart N brN's container restarted (containerlab restart), then backed up, compliance run and read,
+            then pushed (docs/07 M7, step g, G7). Must red, 2: brN's compliance `interfaces` row and
+            its mgmt_lldp row (EOS rejects Management0's `no lldp` lines at boot, docs/02 4.15).
+            Must grey at some sample while it is down: brN's live checks (as pause). May red: what a
+            reboot makes true for a while: brN's own BGP, BFD, port, cable and 802.1X rows, its host's
+            supplicant, and the cores' BGP, BFD and cable rows for brN. May grey: brN's other
+            compliance rows (between its new backup and the compliance run). No other compliance row
+            of any router may turn red or grey: the drift is in `interfaces` only.
 """
 
 import datetime as dt
@@ -33,6 +42,7 @@ import time
 from pathlib import Path
 
 import requests
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -44,6 +54,7 @@ DOWNLOADS = Path("/mnt/c/Users/tonyt/Downloads")
 STATE = {0: "green", 1: "red", 2: "grey"}
 POLL_S = 15
 INTENT_CHECKS = ("bgp_session", "bfd", "port", "cable", "mgmt_lldp", "dot1x_port", "supplicant")
+FEATURES = [f["name"] for f in yaml.safe_load((ROOT / "compliance" / "arista_eos.yml").read_text())["features"]]
 
 
 def now() -> str:
@@ -80,6 +91,7 @@ def expected_counts(fixtures: Path = ROOT / "tests" / "fixtures") -> dict:
         "mgmt_lldp": len(routers),
         "dot1x_port": sum(len(i["dot1x"]) for i in routers.values()),
         "supplicant": sum(len(i["dot1x"]) for i in routers.values()),
+        "compliance": len(routers) * len(FEATURES),
     }
 
 
@@ -92,18 +104,33 @@ def expectation(spec: str) -> dict:
                 ("bgp_session", br, f"10.{n}.1.0"), ("bgp_session", "dc-core-01", f"10.{n}.1.1"),
                 ("bfd", br, f"10.{n}.1.0"), ("bfd", "dc-core-01", f"10.{n}.1.1"),
                 ("cable", br, "Ethernet1"), ("cable", "dc-core-01", f"Ethernet{n}")}
-        return {"name": spec, "must_red": must, "may_red": set(), "must_grey": set(), "grey_of": None}
+        return {"name": spec, "must_red": must, "may_red": set(), "must_grey": set(), "may_grey": set(),
+                "grey_of": None}
     if name == "bfd":
         return {"name": spec, "must_red": {("bfd", br, f"10.{n}.1.2"), ("bfd", "dc-core-02", f"10.{n}.1.3")},
                 "may_red": {("bgp_session", br, f"10.{n}.1.2"), ("bgp_session", "dc-core-02", f"10.{n}.1.3")},
-                "must_grey": set(), "grey_of": None}
+                "must_grey": set(), "may_grey": set(), "grey_of": None}
     if name == "pause":
         may = {(c, core, item) for c in ("bgp_session", "bfd")
                for core, item in (("dc-core-01", f"10.{n}.1.1"), ("dc-core-02", f"10.{n}.1.3"))}
         may |= {("cable", core, f"Ethernet{n}") for core in ("dc-core-01", "dc-core-02")}
         may.add(("supplicant", br, f"br{n}-host-01"))
-        return {"name": spec, "must_red": set(), "may_red": may, "must_grey": set(), "grey_of": br}
-    raise SystemExit(f"--expect: brlink:N, bfd:N or pause:N, not {spec!r}")
+        return {"name": spec, "must_red": set(), "may_red": may, "must_grey": set(), "may_grey": set(),
+                "grey_of": br}
+    if name == "restart":
+        cores = (("dc-core-01", f"10.{n}.1.1", f"10.{n}.1.0", "Ethernet1"),
+                 ("dc-core-02", f"10.{n}.1.3", f"10.{n}.1.2", "Ethernet2"))
+        may = {(c, core, item) for c in ("bgp_session", "bfd") for core, item, _, _ in cores}
+        may |= {("cable", core, f"Ethernet{n}") for core, _, _, _ in cores}
+        may |= {(c, br, own) for c in ("bgp_session", "bfd") for _, _, own, _ in cores}
+        may |= {("port", br, port) for _, _, _, port in cores} | {("port", br, "Ethernet3"), ("port", br, "Management0")}
+        may |= {("cable", br, port) for _, _, _, port in cores}
+        may |= {("dot1x_port", br, "Ethernet3"), ("supplicant", br, f"br{n}-host-01")}
+        must = {("compliance", br, "interfaces"), ("mgmt_lldp", br, "Management0")}
+        may_grey = {("compliance", br, f) for f in FEATURES}
+        return {"name": spec, "must_red": must, "may_red": may, "must_grey": set(), "may_grey": may_grey,
+                "grey_of": br, "restart": True}
+    raise SystemExit(f"--expect: brlink:N, bfd:N, pause:N or restart:N, not {spec!r}")
 
 
 def pause_grey(rows: dict, br: str) -> set:
@@ -153,9 +180,10 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
         if exp["grey_of"] and not exp["must_grey"] and must_grey:
             exp["must_grey"] = must_grey
         hit = (exp["must_red"] <= red) if exp["must_red"] else (bool(exp["must_grey"]) and exp["must_grey"] <= grey)
+        down = bool(exp["must_grey"]) and exp["must_grey"] <= grey
         seen |= hit
         calm = calm + 1 if (seen and not red and not grey) else 0
-        samples.append({"t": t, "red": sorted(red), "grey": sorted(grey), "peak": hit})
+        samples.append({"t": t, "red": sorted(red), "grey": sorted(grey), "peak": hit, "down": down})
         say(f"  +{t:>4}s  {len(rows)} rows, {len(red)} red, {len(grey)} grey" + ("  <- the expected set" if hit else ""))
         for k in sorted(red - allowed):
             say(f"           unexpected red: {' '.join(k)}")
@@ -171,11 +199,13 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
     checks = [
         ("the expected set was seen, all at once", seen),
         ("nothing red outside the expected set", union_red <= allowed),
-        ("nothing grey outside the expected set", union_grey <= exp["must_grey"]),
+        ("nothing grey outside the expected set", union_grey <= exp["must_grey"] | exp["may_grey"]),
         ("every must-red row was red", exp["must_red"] <= union_red),
         ("all green at the end (two samples in a row)", calm >= 2),
     ]
-    if exp["grey_of"]:
+    if exp.get("restart"):
+        checks.append((f"{exp['grey_of']}: its live checks all grey while it was down", any(s["down"] for s in samples)))
+    elif exp["grey_of"]:
         peak_green = [s for s in samples if s["peak"]]
         checks.append((f"{exp['grey_of']}: none of its live checks green at the peak", bool(peak_green)))
     say("")
@@ -185,10 +215,11 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
         say(f"        unexpected red: {' '.join(k)}")
     for k in sorted(exp["must_red"] - union_red):
         say(f"        never red: {' '.join(k)}")
-    for k in sorted(union_grey - exp["must_grey"]):
+    for k in sorted(union_grey - exp["must_grey"] - exp["may_grey"]):
         say(f"        unexpected grey: {' '.join(k)}")
     return all(ok for _, ok in checks), {"samples": samples, "must_red": sorted(exp["must_red"]),
-                                         "may_red": sorted(exp["may_red"]), "must_grey": sorted(exp["must_grey"])}
+                                         "may_red": sorted(exp["may_red"]), "must_grey": sorted(exp["must_grey"]),
+                                         "may_grey": sorted(exp["may_grey"])}
 
 
 def main(argv: list[str]) -> int:
@@ -197,13 +228,15 @@ def main(argv: list[str]) -> int:
         seconds = int(argv[argv.index("--watch") + 1])
         spec = argv[argv.index("--expect") + 1] if "--expect" in argv else None
         if not spec:
-            raise SystemExit("--watch needs --expect brlink:N, bfd:N or pause:N")
+            raise SystemExit("--watch needs --expect brlink:N, bfd:N, pause:N or restart:N")
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = [f"check_evidence {now()}" + (f" --watch {seconds} --expect {spec}" if spec else "")]
     if spec:
         exp = expectation(spec)
         out.append(f"must red: {sorted(exp['must_red'])}")
         out.append(f"may red:  {sorted(exp['may_red'])}" + (f"; must grey: every live check of {exp['grey_of']}" if exp["grey_of"] else ""))
+        if exp["may_grey"]:
+            out.append(f"may grey: {sorted(exp['may_grey'])}")
         print("\n".join(out), flush=True)
         ok, data = watch(seconds, exp, out)
     else:

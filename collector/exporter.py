@@ -233,8 +233,10 @@ class Metrics:
 
 
 def check_device(tool: str, group: str) -> str:
-    """The router a check is about, where its group names one ("backup br1-rtr-01")."""
-    m = re.fullmatch(r"backup (\S+)", group) if tool == "backups" else None
+    """The router a check is about, where its group names one ("backup br1-rtr-01",
+    "compliance br1-rtr-01")."""
+    prefix = {"backups": "backup", "compliance": "compliance"}.get(tool)
+    m = re.fullmatch(rf"{prefix} (\S+)", group) if prefix else None
     return m.group(1) if m else ""
 
 

@@ -1,0 +1,12 @@
+# Hourly (docs/07 M6, G4): a result older than 2 hours is grey (the evidence rules). Minute 33: after
+# the backup check (23), clear of the DDI check (02/17/32/47) and the clock watch (04/19/34/49).
+
+[Unit]
+Description=NetOps lab: Golden Config compliance check hourly
+
+[Timer]
+OnCalendar=*-*-* *:33:00
+Unit=netops-collector-compliance.service
+
+[Install]
+WantedBy=timers.target

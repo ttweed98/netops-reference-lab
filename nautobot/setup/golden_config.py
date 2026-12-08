@@ -21,17 +21,27 @@ the read-only svc-backup) over eAPI with the router's certificate verified (conf
 lab-nornir), applies the Config Replace rules (backup_rules.py --apply first), and commits
 to netops-lab-backups. A router that fails is reported; the others are still committed.
 
+With --compliance [router ...] it runs Golden Config's "Perform Configuration Compliance" job
+(docs/07 M7, step g) for the named routers, or every router in scope: the job compares each
+router's backup with its intended config, feature by feature (compliance/arista_eos.yml, loaded by
+compliance_rules.py --apply). It reports each router's last compliance attempt and success and
+its non-compliant features. It changes nothing on a router.
+
 With --run it also runs Golden Config's "Generate Intended Configurations" job for
 the in-scope routers, then compares each stored intended config with the CI golden
 file tests/expected/<router>.cfg. Both hold secret REFERENCES, never values.
 Golden Config writes the rendered text without Jinja's final newline, so a file that
-differs only by that last newline is reported as such, not as a failure.
+differs only by that last newline is reported as such, not as a failure. Then it runs
+compliance for every router, so compliance always compares against the new intended configs
+(a compliance result older than the intended config is grey in the evidence, G5).
 
 Usage (from the repo's top folder):
     uv run python nautobot/setup/golden_config.py          # apply the settings
     uv run python nautobot/setup/golden_config.py --run    # apply, generate, compare
     uv run python nautobot/setup/golden_config.py --backup br1-rtr-01   # apply, back up one router
     uv run python nautobot/setup/golden_config.py --backup               # apply, back up every router
+    uv run python nautobot/setup/golden_config.py --compliance br4-rtr-01   # apply, compliance for one router
+    uv run python nautobot/setup/golden_config.py --compliance           # apply, compliance for every router
 """
 
 import difflib
@@ -253,6 +263,76 @@ def run_backup(nb, session, names):
     return status == "SUCCESS" and failed == 0
 
 
+def run_compliance(nb, session, names):
+    """Run Golden Config's compliance job for these routers; report each one's result per feature."""
+    print(f"\nPerform Configuration Compliance: {', '.join(names)}")
+    rules = session.get(f"{URL}/api/plugins/golden-config/compliance-rule/", timeout=30,
+                        params={"platform": PLATFORM, "depth": 1, "limit": 1000}).json().get("results", [])
+    if not rules:
+        sys.exit("  No compliance rules in Golden Config: run nautobot/setup/compliance_rules.py --apply first.")
+    feature_of = {r["id"]: (r.get("feature") or {}).get("name") for r in rules}
+    jobs = session.get(f"{URL}/api/extras/jobs/", timeout=30,
+                       params={"module_name": "nautobot_golden_config.jobs", "job_class_name": "ComplianceJob"}).json()
+    if not jobs.get("results"):
+        sys.exit("  Golden Config's ComplianceJob was not found.")
+    job = jobs["results"][0]
+    if not job.get("enabled"):
+        session.patch(f"{URL}/api/extras/jobs/{job['id']}/", json={"enabled": True}, timeout=30).raise_for_status()
+        print("  enabled    job Perform Configuration Compliance (Nautobot installs jobs disabled)")
+    ids = []
+    for name in names:
+        dev = nb.dcim.devices.get(name=name)
+        if dev is None:
+            sys.exit(f"  No device {name} in Nautobot.")
+        ids.append(str(dev.id))
+    started = time.time()
+    r = session.post(f"{URL}/api/extras/jobs/{job['id']}/run/", timeout=30, json={"data": {
+        "device": ids, "fail_job_on_task_failure": False}})
+    if r.status_code >= 400:
+        sys.exit(f"  Job refused: HTTP {r.status_code}: {r.text[:500]}")
+    body = r.json()
+    result = body.get("job_result") or body
+    result_id = result["id"] if isinstance(result, dict) else result
+    status = "PENDING"
+    for _ in range(150):  # up to 5 minutes
+        status = session.get(f"{URL}/api/extras/job-results/{result_id}/", timeout=10).json()["status"]
+        status = status["value"] if isinstance(status, dict) else status
+        if status in ("SUCCESS", "FAILURE", "REVOKED"):
+            break
+        time.sleep(2)
+    print(f"  job        {status} ({time.time() - started:.0f} s)")
+    logs = session.get(f"{URL}/api/extras/job-logs/", params={"job_result": result_id, "limit": 500},
+                       timeout=10).json().get("results", [])
+    for entry in logs:
+        level = entry.get("log_level")
+        level = level["value"] if isinstance(level, dict) else level
+        if level in ("warning", "error", "critical", "failure"):
+            print(f"             {level}: {entry.get('message', '')[:300]}")
+    bad, total, compliant = 0, 0, 0
+    for name in names:
+        rows = session.get(f"{URL}/api/plugins/golden-config/golden-config/", params={"device": name},
+                           timeout=30).json().get("results", [])
+        attempt = rows[0].get("compliance_last_attempt_date") if rows else None
+        success = rows[0].get("compliance_last_success_date") if rows else None
+        results = session.get(f"{URL}/api/plugins/golden-config/config-compliance/", timeout=30,
+                              params={"device": name, "limit": 1000}).json().get("results", [])
+        by_feature = {}
+        for row in results:
+            rule = row.get("rule")
+            by_feature[feature_of.get(rule.get("id") if isinstance(rule, dict) else rule)] = row.get("compliance")
+        red = sorted(f for f, ok in by_feature.items() if ok is False)
+        ran = bool(attempt) and attempt == success
+        total += len(by_feature)
+        compliant += sum(1 for ok in by_feature.values() if ok is True)
+        good = ran and not red and len(by_feature) == len(rules)
+        bad += not good
+        print(f"  {'green' if good else 'RED  '}      {name}: {sum(1 for ok in by_feature.values() if ok is True)} of "
+              f"{len(rules)} features compliant" + (f"; non-compliant: {', '.join(red)}" if red else "")
+              + ("" if ran else f"; last attempt {attempt}, last success {success}"))
+    print(f"\n{compliant} of {len(names) * len(rules)} router-features compliant.")
+    return status == "SUCCESS" and bad == 0
+
+
 def compare(session, names):
     print("\nStored intended config vs tests/expected/ (both hold secret references)")
     report, failed = [], 0
@@ -297,11 +377,19 @@ def main():
         if unknown:
             sys.exit(f"Not in Golden Config's scope: {', '.join(unknown)}")
         return 0 if run_backup(nb, session, wanted or names) else 1
+    if "--compliance" in sys.argv:
+        wanted = sys.argv[sys.argv.index("--compliance") + 1:]
+        unknown = sorted(set(wanted) - set(names))
+        if unknown:
+            sys.exit(f"Not in Golden Config's scope: {', '.join(unknown)}")
+        return 0 if run_compliance(nb, session, wanted or names) else 1
     if "--run" not in sys.argv:
         return 0
     if not run_intended(nb, session):
         return 1
-    return 0 if compare(session, names) else 1
+    same = compare(session, names)
+    complied = run_compliance(nb, session, names)
+    return 0 if same and complied else 1
 
 
 if __name__ == "__main__":

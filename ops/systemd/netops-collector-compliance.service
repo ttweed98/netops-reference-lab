@@ -1,0 +1,22 @@
+# The compliance check on a schedule (docs/07 M7, G4), started by netops-collector-compliance.timer.
+# Reads what Golden Config's compliance job stored (the job itself runs from Nautobot's schedule
+# "Daily compliance (docs/07 M7)" and after each push); judges every router x feature green, red or
+# grey. Stores its result for the exporter (~/.local/state/netops-lab/evidence/compliance.json);
+# writes compliance-check-<time>-RED/GREY.txt to Downloads only when the status changes to red or grey.
+# Read the last run: journalctl -u netops-collector-compliance -n 15 --no-pager
+
+[Unit]
+Description=NetOps lab: Golden Config compliance check (collector compliance) for the evidence view
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+Environment=PATH=/home/ttweed98/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env uv run python -m collector compliance --timer
+# A completed run exits 0 whatever it found (the verdict is in the stored result): only a crash
+# fails the unit.
+TimeoutStartSec=5min

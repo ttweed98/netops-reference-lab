@@ -20,7 +20,8 @@
 #               failed read drops its values, so it must never count as "answered, item missing".
 #   supplicant  the same, with the supplicant's own read_ok and read time.
 #   intent      read from Nautobot within 660 s (2 cycles + 60 s), exporter scraped.
-#   tools       DDI result younger than 1800 s, backups younger than 7200 s (2 x the timer, E8).
+#   tools       DDI result younger than 1800 s, backups and compliance younger than 7200 s (2 x the
+#               timer, E8, G4).
 #
 # A live source that has no reading for an intended item makes the row RED (the router answers
 # and the session, port or neighbour is not there); a source that is not live makes it GREY.
@@ -29,9 +30,10 @@
 # port and Management0), cable (router to router: the Alpine hosts and servers send no LLDP, F5;
 # their side is covered by ddi, dot1x_port and supplicant), mgmt_lldp (no neighbour on
 # Management0: the boot drift), dot1x_port, supplicant, ddi and backups (each tool check passed
-# through with its own source), and source rows (check="source": each scrape, gnmic per router,
-# eAPI per router and command, each supplicant, intent, each tool, config_version), green or grey.
-# Compliance joins in step g, max routes in step h.
+# through with its own source), compliance (step g, G4-G5: Golden Config per router and feature,
+# judged by `collector compliance`; item = the feature), and source rows (check="source": each
+# scrape, gnmic per router, eAPI per router and command, each supplicant, intent, each tool,
+# config_version), green or grey. Max routes joins in step h.
 
 groups:
   - name: netops_evidence
@@ -325,6 +327,21 @@ groups:
             (label_join(last_over_time(netops_check_status{tool="backups"}[1h]), "item", ": ", "group", "check") * 0 + 2)
           )
 
+      # Golden Config compliance per router and feature (docs/07 M7, step g, G4-G5): the tool's
+      # verdict passed through, item = the feature; grey when its result is older than 2 h.
+      - record: netops_evidence
+        labels: {check: compliance}
+        expr: |
+          max by (device, item, source) (
+            (
+              label_replace(netops_check_status{tool="compliance"}, "item", "$1", "check", "(.*)")
+              and on() ((time() - max(netops_tool_run_time_seconds{tool="compliance"})) < 7200)
+              and on() (max(up{job="collector"}) == 1)
+            )
+            or on(device, item, source)
+            (label_replace(last_over_time(netops_check_status{tool="compliance"}[1h]), "item", "$1", "check", "(.*)") * 0 + 2)
+          )
+
       # ---- source rows: green when the source is answering, grey when not ------------------------
       - record: netops_evidence
         labels: {check: source, source: prometheus}
@@ -365,6 +382,12 @@ groups:
         labels: {check: source, source: collector, item: tool backups}
         expr: |
           (vector(0) and on() ((time() - max(netops_tool_run_time_seconds{tool="backups"})) < 7200) and on() (max(up{job="collector"}) == 1))
+          or on() vector(2)
+
+      - record: netops_evidence
+        labels: {check: source, source: collector, item: tool compliance}
+        expr: |
+          (vector(0) and on() ((time() - max(netops_tool_run_time_seconds{tool="compliance"})) < 7200) and on() (max(up{job="collector"}) == 1))
           or on() vector(2)
 
       - record: netops_evidence
@@ -428,3 +451,9 @@ groups:
         expr: |
           max by (device, item, source) (label_join(netops_check_read_time_seconds{tool="backups"}, "item", ": ", "group", "check"))
           and on(device, item, source) (netops_evidence{check="backups"} < 2)
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: compliance}
+        expr: |
+          max by (device, item, source) (label_replace(netops_check_read_time_seconds{tool="compliance"}, "item", "$1", "check", "(.*)"))
+          and on(device, item, source) (netops_evidence{check="compliance"} < 2)

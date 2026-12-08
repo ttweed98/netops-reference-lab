@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "observability" / "prometheus" / "rules" / "evidence.yml"
 TESTS = ROOT / "observability" / "prometheus" / "tests" / "evidence_test.yml"
 DASH = ROOT / "observability" / "grafana" / "dashboards"
-CHECKS = {"bgp_session", "bfd", "port", "cable", "mgmt_lldp", "dot1x_port", "supplicant", "ddi", "backups", "source"}
+CHECKS = {"bgp_session", "bfd", "port", "cable", "mgmt_lldp", "dot1x_port", "supplicant", "ddi", "backups",
+          "compliance", "source"}
 
 
 def rules():
@@ -78,7 +79,23 @@ def test_expected_rows_from_the_fixtures():
     ce = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ce)
     assert ce.expected_counts() == {"bgp_session": 18, "bfd": 16, "port": 50, "cable": 18, "mgmt_lldp": 6,
-                                    "dot1x_port": 4, "supplicant": 4}
+                                    "dot1x_port": 4, "supplicant": 4, "compliance": 54}
     assert len(ce.expectation("brlink:4")["must_red"]) == 8
     assert ce.expectation("bfd:4")["must_red"] == {("bfd", "br4-rtr-01", "10.4.1.2"), ("bfd", "dc-core-02", "10.4.1.3")}
     assert ce.expectation("pause:4")["grey_of"] == "br4-rtr-01"
+
+
+def test_restart_proof_expects_only_interfaces_red_among_compliance_rows():
+    """docs/07 M7, G7: a restarted br4 turns its compliance `interfaces` row red and its Management0
+    LLDP row red; no other compliance row may turn red, and only br4's may turn grey."""
+    spec = importlib.util.spec_from_file_location("check_evidence", ROOT / "observability" / "tests" / "check_evidence.py")
+    ce = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ce)
+    exp = ce.expectation("restart:4")
+    assert exp["must_red"] == {("compliance", "br4-rtr-01", "interfaces"), ("mgmt_lldp", "br4-rtr-01", "Management0")}
+    assert not [k for k in exp["may_red"] if k[0] == "compliance"]
+    assert {k[1] for k in exp["may_grey"]} == {"br4-rtr-01"} and {k[0] for k in exp["may_grey"]} == {"compliance"}
+    assert len(exp["may_grey"]) == 9
+    assert exp["grey_of"] == "br4-rtr-01" and exp["restart"] is True
+    for other in ("brlink:4", "bfd:4", "pause:4"):
+        assert ce.expectation(other)["may_grey"] == set()

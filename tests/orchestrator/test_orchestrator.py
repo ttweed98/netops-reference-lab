@@ -77,13 +77,14 @@ def ok_verify(client, rec, deadline):
     return {"ok": True, "status": GREEN, "checks": []}
 
 
-def run(tmp_path, typed="RUNID", verify=ok_verify, intent=None, store=None, rehearse=False, backup=None, **over):
+def run(tmp_path, typed="RUNID", verify=ok_verify, intent=None, store=None, rehearse=False, backup=None,
+        compliance=None, **over):
     client = FakeClient("br1-rtr-01", **over)
     intent, store = intent or Intent(), store or Store()
     out = []
     rec = workflow.run_change("br1-rtr-01", lambda d: client, intent, store, verify, rehearse=rehearse,
                               read=lambda prompt: typed_for(rec_box, typed),
-                              write=out.append, lock_root=tmp_path, backup=backup)
+                              write=out.append, lock_root=tmp_path, backup=backup, compliance=compliance)
     return rec, client, intent, store, out
 
 
@@ -293,3 +294,29 @@ def test_no_backup_is_asked_for_unless_the_push_is_confirmed(tmp_path, kw):
     asked = []
     rec, *_ = run(tmp_path, backup=lambda d: asked.append(d) or {"status": "green"}, **kw)
     assert rec.data["outcome"] != "confirmed" and asked == [] and "backup" not in rec.data
+
+
+# Compliance after the backup (docs/07 M7, step g, G3)
+
+def test_compliance_follows_the_backup_and_is_recorded(tmp_path):
+    calls = []
+    rec, client, intent, store, out = run(
+        tmp_path,
+        backup=lambda d: calls.append(("backup", d)) or {"status": "green", "detail": "commit abc1234"},
+        compliance=lambda d, backup: calls.append(("compliance", d, backup["status"]))
+        or {"status": "red", "red_features": ["interfaces"], "detail": "non-compliant: interfaces"})
+    assert calls == [("backup", "br1-rtr-01"), ("compliance", "br1-rtr-01", "green")]
+    assert rec.data["outcome"] == "confirmed"
+    assert store.saved[0]["compliance"]["red_features"] == ["interfaces"]
+    assert any(line.startswith("Compliance: red") for line in out)
+
+
+@pytest.mark.parametrize("kw", [
+    {"verify": lambda c, r, d: {"ok": False, "status": RED, "checks": []}},   # rolled back
+    {"rehearse": True},                                                       # rehearsed
+])
+def test_no_compliance_unless_the_push_is_confirmed(tmp_path, kw):
+    asked = []
+    rec, *_ = run(tmp_path, backup=lambda d: {"status": "green"},
+                  compliance=lambda d, backup: asked.append(d) or {"status": "green"}, **kw)
+    assert asked == [] and "compliance" not in rec.data

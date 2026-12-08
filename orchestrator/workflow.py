@@ -17,7 +17,8 @@ Safety:
     practise a push);
   - the record is saved whatever happens; the run refuses to start if it can't be saved;
   - after a confirmed push, `backup` (when given) asks Nautobot to back up the router
-    (docs/06 B7); its result goes in the record and never changes the outcome.
+    (docs/06 B7); then `compliance` (when given) asks for Golden Config's compliance on that
+    backup (docs/07 M7, G3). Both results go in the record and never change the outcome.
 """
 
 import time
@@ -41,7 +42,7 @@ class Stop(Exception):
 
 def run_change(device: str, client_factory, intent, store, verify, rehearse: bool = False,
                timer: int = TIMER_S, read=input, write=print, lock_root=None,
-               allow_bgp_key: bool = False, backup=None) -> RunRecord:
+               allow_bgp_key: bool = False, backup=None, compliance=None) -> RunRecord:
     rec = RunRecord(device, "rehearse" if rehearse else "push")
     write(f"Run {rec.run_id} ({rec.data['mode']}) on {device}")
     problem = store.ready()
@@ -70,6 +71,11 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
         b = backup(device)
         rec.set(backup=b)
         write(f"Backup: {b.get('status')}  {b.get('detail', '')}")
+        if compliance is not None:
+            write("Compliance: asking Golden Config to compare the new backup with intent (docs/07 M7)")
+            cp = compliance(device, backup=b)
+            rec.set(compliance=cp)
+            write(f"Compliance: {cp.get('status')}  {cp.get('detail', '')}")
     saved = store.save(rec)
     rec.data["saved"] = saved
     write(f"Outcome: {rec.data['outcome']} ({rec.data.get('reason', '')})")

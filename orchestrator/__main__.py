@@ -11,9 +11,12 @@
     uv run python -m orchestrator dns [view]
     uv run python -m orchestrator rekey <asn>
     uv run python -m orchestrator backup-schedule
+    uv run python -m orchestrator compliance-schedule
 
     push         one change (design doc §4.7); once confirmed, Nautobot backs up the router
-                 (docs/06 B7) and the run record names the backup commit
+                 (docs/06 B7) and the run record names the backup commit; after a green backup,
+                 Golden Config's compliance runs for the router and its result per feature goes
+                 in the record too (docs/07 M7, step g)
       --rehearse   every step, real commit, then always roll back
       --timer      commit-confirm timer; default 120 s, set from br1's measured runs
       --bgp-key    let the push change an existing BGP MD5 key (refused otherwise, docs/02 §5.15);
@@ -49,13 +52,16 @@
                  all rolled back (§5.15)
     backup-schedule  create, once, Nautobot's daily scheduled job "Backup Configurations" for every
                  router (docs/06 B7): crontab 13 7 * * * UTC; nothing changes if it exists
+    compliance-schedule  create, once, Nautobot's daily scheduled job "Perform Configuration
+                 Compliance" for every router (docs/07 M7, G3): crontab 23 7 * * * UTC, ten minutes
+                 after the backup; nothing changes if it exists
 
 Needs: Vault unsealed, Nautobot up, and a clone of the private netops-lab-backups
 repo at ~/projects/netops-lab-backups with your Git identity set (run records).
 The exit code is 0 only for "confirmed" (or "rehearsed" with --rehearse); for renew,
 "renewed" or "no change"; for renew --scheduled, everything green; for topology,
-"applied" or "applied (push required)", or nothing to add; for hosts and supplicants, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change"; for backup-schedule, created or unchanged.
-A push's backup result is in its run record and never changes its exit code.
+"applied" or "applied (push required)", or nothing to add; for hosts and supplicants, "applied" or "no change"; for dns, "published" or "no change"; for rekey, "confirmed" or "no change"; for backup-schedule and compliance-schedule, created or unchanged.
+A push's backup and compliance results are in its run record and never change its exit code.
 """
 
 import sys
@@ -101,6 +107,9 @@ def main(argv: list[str]) -> int:
     if args[:1] == ["backup-schedule"]:
         from orchestrator.backup import ensure_schedule
         return ensure_schedule()
+    if args[:1] == ["compliance-schedule"]:
+        from orchestrator.compliance import ensure_schedule as ensure_compliance_schedule
+        return ensure_compliance_schedule()
     if args[:1] == ["rekey"]:
         if len(args) != 2 or not args[1].isdigit():
             print("rekey: exactly one AS number, e.g. rekey 65001")
@@ -151,8 +160,10 @@ def main(argv: list[str]) -> int:
         print("push: exactly one router per run (waves are separate runs)")
         return 2
     from orchestrator.backup import request_backup
+    from orchestrator.compliance import request_compliance
     rec = run_change(names[0], ExecutorClient, intent, Store, verify, rehearse=rehearse, timer=timer,
-                     allow_bgp_key=bgp_key, backup=None if rehearse else request_backup)
+                     allow_bgp_key=bgp_key, backup=None if rehearse else request_backup,
+                     compliance=None if rehearse else request_compliance)
     want = "rehearsed" if rehearse else "confirmed"
     return 0 if rec.data["outcome"] == want else 1
 

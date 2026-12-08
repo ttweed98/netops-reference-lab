@@ -142,6 +142,12 @@ tests:
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
         values: 0+15x48
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
+        values: 0+15x48
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x48'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+15x48
       - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
         values: 1x48
       - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
@@ -151,7 +157,7 @@ tests:
         eval_time: 10m
         exp_samples:
           - labels: '{}'
-            value: 39
+            value: 41
       - expr: netops_evidence != 0
         eval_time: 10m
         exp_samples: []
@@ -184,7 +190,17 @@ tests:
         eval_time: 10m
         exp_samples:
           - labels: '{}'
-            value: 17
+            value: 18
+      - expr: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+            value: 0
+      - expr: netops_evidence_read_time_seconds{check="compliance", device="br1-rtr-01", item="interfaces"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence_read_time_seconds{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+            value: 600
       - expr: netops_evidence{check="bfd", item=~"10.0.0.."}
         eval_time: 10m
         exp_samples: []
@@ -351,6 +367,12 @@ tests:
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
         values: 0+15x48
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
+        values: 0+15x48
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '1x48'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+15x48
       - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
         values: 1x48
       - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
@@ -364,7 +386,12 @@ tests:
         eval_time: 10m
         exp_samples:
           - labels: '{}'
-            value: 12
+            value: 13
+      - expr: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+            value: 1
       - expr: netops_evidence == 2
         eval_time: 10m
         exp_samples: []
@@ -574,6 +601,12 @@ tests:
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
         values: 0+15x48
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
+        values: -8000x48
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x48'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+15x48
       - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
         values: 1x48
       - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
@@ -658,6 +691,16 @@ tests:
         eval_time: 10m
         exp_samples:
           - labels: netops_evidence{check="source", device="dc-core-01", item="eapi bfd", source="eapi"}
+            value: 2
+      - expr: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
+            value: 2
+      - expr: netops_evidence{check="source", item="tool compliance", source="collector"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="source", item="tool compliance", source="collector"}
             value: 2
       - expr: netops_evidence{check="source", item="tool ddi", source="collector"}
         eval_time: 10m
@@ -804,6 +847,12 @@ tests:
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x16'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+15x16
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
+        values: 0+15x16
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x16'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: 0+15x16
       - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
         values: 1x16
@@ -991,6 +1040,12 @@ tests:
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
         values: 0+15x48
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
+        values: 0+15x48
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x48'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+15x48
       - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
         values: 1x48
       - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
@@ -1156,6 +1211,12 @@ tests:
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+15x48
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
+        values: 0+15x48
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x48'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: 0+15x48
       - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
         values: 1x48

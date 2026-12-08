@@ -2,7 +2,7 @@
 
     ~/.local/state/netops-lab/evidence/<tool>.json      (folder 700, file 644)
 
-Every run of `collector ddi` and `collector backups` replaces its file whole (written beside it,
+Every run of `collector ddi`, `collector backups` and `collector compliance` replaces its file whole (written beside it,
 then renamed over it), so the exporter never reads half a result. The exporter only reads these
 files; it never runs a tool itself. A result carries its own times ("started", "finished") and
 each check its "read_at", which is what makes a stale result grey (docs/07 M6, step f).
@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 
 STATE_DIR = Path.home() / ".local" / "state" / "netops-lab" / "evidence"
-TOOLS = ("ddi", "backups")
+TOOLS = ("ddi", "backups", "compliance")
 
 
 def path(tool: str, directory: Path | None = None) -> Path:
