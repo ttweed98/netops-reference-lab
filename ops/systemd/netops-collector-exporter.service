@@ -26,6 +26,10 @@ ExecStart=/usr/bin/env uv run python -m collector exporter
 # systemd tries again.
 Restart=on-failure
 RestartSec=30
+# A stop (systemctl stop/restart, shutdown) sends SIGTERM; uv passes it on and exits 143, which
+# systemd would log as "Failed". 143 is only ever the answer to SIGTERM, so a crash (exit 1) or a
+# start failure still counts as a failure and still restarts (session 26).
+SuccessExitStatus=143
 
 [Install]
 WantedBy=multi-user.target

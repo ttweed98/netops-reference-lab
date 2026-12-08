@@ -13,6 +13,7 @@
     { "n": 8, "name": "README and recorded demo", "status": "next" }
   ],
   "log": [
+    {"date": "2026-12-08", "phase": 7, "title": "Records of automatic changes now reach the repository on their own, and a miss is never shown as healthy", "body": "Every change the lab makes leaves a record in a private repository. Changes made by hand were pushed with the person's own login, which exists only in the editor's terminal, so the daily certificate renewal, which runs on its own, would have kept its record on the lab host without saying so; the first such renewal falls due in about two weeks. The automation now pushes every record with its own key, which the repository accepts for writing to that one repository only, and the read-only collector keeps its separate key that can only read. If a record still cannot be pushed, the renewal stands but the daily summary turns grey and leaves a note, instead of reporting green. A check from an environment with no personal login proved the key, and a real record reached the repository from it. Next: the rules that turn the evidence into green, red and grey."},
     {
       "date": "2026-12-08",
       "phase": 7,

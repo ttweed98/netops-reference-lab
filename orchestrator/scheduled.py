@@ -31,8 +31,11 @@ else is approved. In order:
 
 Every router renewal and every receiver restart gets a run record; a router that was
 not due ("no change") gets only a line in the summary, so the backups repo holds
-changes, not a daily heartbeat. The summary goes to the journal (journalctl -u
-netops-cert-renewal) and, whenever anything is not green, to a file in Downloads.
+changes, not a daily heartbeat. A record that could not be pushed to GitHub (or not
+committed) adds one grey line, "run records", naming each run (docs/07 W3): the renewal
+itself stands and the order of the run is unchanged, but the evidence is not where it
+belongs yet. The summary goes to the journal (journalctl -u netops-cert-renewal) and,
+whenever anything is not green, to a file in Downloads.
 Exit code 0 only when everything is green.
 """
 
@@ -375,6 +378,34 @@ class _Stop(Exception):
         self.outcome, self.reason = outcome, reason
 
 
+# --- run records that did not reach GitHub (docs/07 W3) ---------------------------------------
+
+def record_problem(saved) -> str | None:
+    """Why a saved run record is not on GitHub, or None when it is (or was never meant to be saved)."""
+    if not isinstance(saved, dict) or saved.get("pushed") is True:
+        return None
+    if saved.get("file") is None and saved.get("pushed") is None:     # "not due: no run record"
+        return None
+    return saved.get("error") or "not pushed"
+
+
+class _WatchedStore:
+    """The run's store, noting every record that did not reach GitHub; everything else unchanged."""
+
+    def __init__(self, store, missing: list):
+        self._store, self._missing = store, missing
+
+    def ready(self):
+        return self._store.ready()
+
+    def save(self, rec):
+        saved = self._store.save(rec)
+        problem = record_problem(saved)
+        if problem:
+            self._missing.append((rec.run_id, problem))
+        return saved
+
+
 # --- the run -------------------------------------------------------------------------
 
 def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, clock=host_clock,
@@ -383,6 +414,8 @@ def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, 
     """Returns (overall status, [(item, status, detail)]). Never asks for input."""
     started = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines: list[tuple[str, str, str]] = []
+    missing: list[tuple[str, str]] = []           # (run ID, why) for records not on GitHub (W3)
+    store = _WatchedStore(store, missing)
 
     def note(item, status, detail):
         lines.append((item, status, detail))
@@ -420,6 +453,9 @@ def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, 
         rec = renew_fn(r.name, approval)
         outcome, reason = rec.data["outcome"], rec.data.get("reason", "")
         note(r.name, GREEN if outcome in ROUTER_OK else RED, f"{outcome}: {reason}")
+        problem = record_problem(rec.data.get("saved"))     # router renewals save through their own store
+        if problem:
+            missing.append((getattr(rec, "run_id", r.name), problem))
 
     names = list(RECEIVERS)
     for i, name in enumerate(names):
@@ -476,6 +512,10 @@ def run_scheduled(routers_fn, renew_fn, store, approval_fn=sa.load, run=docker, 
             for rest, _ in hosts[i + 1:]:
                 note(rest, GREY, "not checked: hosts stop at the first one that is not green")
             break
+    if missing:
+        runs = ", ".join(run_id for run_id, _ in missing)
+        note("run records", GREY, f"{len(missing)} not on GitHub ({runs}): {missing[0][1]}. The renewals stand; "
+                                  "the next save that pushes carries them (or push the clone by hand)")
     return _finish(started, lines, write, downloads)
 
 

@@ -7,7 +7,9 @@ and closed (every gNMI call now authorized per call through TACACS+). **Step d d
 the observability stack runs, all six routers stream over verified TLS, and missing telemetry is
 grey (proven by stopping gnmic). **Step e done** (section 14): the collector exporter serves intent
 from Nautobot, the check tools' latest results, the eAPI readings gNMI can't give and
-`config_version`; the tools run on timers; a stopped exporter or a stale result is grey.
+`config_version`; the tools run on timers; a stopped exporter or a stale result is grey. **Run
+records under systemd** (section 14, W1-W5): every run record is pushed with the orchestrator's own
+write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -437,10 +439,44 @@ is step f's rules; step e proves the inputs carry what they need (`up`, read tim
 - **Nautobot token rotation:** `uv run python nautobot/setup/collector_user.py --new-token`, then restart the exporter.
 - **Deploy key rotation:** delete the key file and the GitHub deploy key, `sh ops/backups-read-key.sh create`,
   add the new one (write access off), `sh ops/backups-read-key.sh check`.
-- **Open, dated (before about 2026-12-23):** the scheduled renewal pushes a run record when something
-  falls due (br1 about 12-24). Under systemd that push has no GitHub login either; it needs its own
-  write credential (a write deploy key on `netops-lab-backups`, orchestrator only), designed as its
-  own small piece.
+- **Write deploy key rotation:** delete `~/.config/netops-lab/backups-write*` and the GitHub deploy
+  key "netops-lab orchestrator run records", `sh ops/backups-write-key.sh create`, add the new
+  one (write access **on**), `sh ops/backups-write-key.sh check`. No restart needed: every save reads
+  the key afresh. Until a new key exists, saves fall back to the clone's origin (VS Code only).
+
+### Run records under systemd (W1-W5, Tony, session 26)
+
+Found while reading the code for the dated item above: under systemd, `runrecord.save()` committed
+the record and then failed at `git pull` ("could not read Username"), so the record stayed a local
+commit, and **silently**: the scheduled run set each item's status from the renewal's outcome
+alone, so the summary was green, no file went to Downloads, and only `pushed=False` in the journal
+showed it. The first scheduled record falls due about 2026-12-24 (syslog-02 and br1's router
+certificate).
+
+| # | Decision |
+|---|---|
+| W1 | **A second deploy key, write access on, on `netops-lab-backups` only:** `~/.config/netops-lab/backups-write` (Ed25519, 600, folder 700), made by `ops/backups-write-key.sh`. SSH URL, GitHub's host key pinned (`ops/ssh/github_known_hosts`), environment stripped of VS Code's login (`orchestrator/gitwrite.py`). No expiry: rotate on any suspicion. Commits keep the operator's Git identity; the key only carries the push. Chosen over a fine-grained token (expires; would need a Vault path, policy and root ceremony) and over no credential |
+| W2 | **Every run-record save uses it,** by hand and on timers: fetch `main`, rebase the new commit(s) onto it, push, move the clone's `origin/main`. The clone's own HTTPS remote is left alone. Before the key exists, the old way (VS Code's login through origin) is kept |
+| W3 | **A record not on GitHub turns the scheduled run grey:** one line, `run records`, naming each run and the first error; a `scheduled-renewal-…-GREY.txt` in Downloads. The renewal itself stands, and the order of the run is unchanged (a receiver renewed with its record left behind does not stop the second receiver) |
+| W4 | Records left behind need nothing new: the next save that pushes carries every local commit |
+| W5 | Proof: `ops/backups-write-key.sh check` in an `env -i` environment (7 checks: modes; GitHub names it a deploy key of this repo; not the read key; GitHub offers to take a push; the orchestrator's fetch; `git push --dry-run` accepted; pinned host key), then one real record pushed from `env -i` (`orchestrator dns mgmt`, `no change`, no approval asked) |
+
+**The read path keeps its rule by code, not by file permission:** the collector and the orchestrator
+both run as the same Unix user, so the collector *could* open the write key; it never does (it loads
+only `collector/gitread.py`'s read key, and a test fails if any collector module names the write
+key). Enforcing it at the operating-system level would take a separate user for the collector; not
+done in v1.
+
+**Proof (2026-12-08, all from the lab host):**
+
+| Part | Result |
+|---|---|
+| `backups-write-key-check-20261208T132925Z` (`env -i`, as under systemd) | PASS, 7 of 7: key 600, folder 700; GitHub names it a deploy key of `ttweed98/netops-lab-backups`; not the read key (`SHA256:RYA/duQIq/gIT66WKVZQGTT6ApFfffUKHRfMFuDE8Ko`, the fingerprint GitHub lists as Read/write); GitHub offers to take a push; the orchestrator's fetch succeeds (`origin/main` `f34ad928fdca`); `git push --dry-run` accepted, "Everything up-to-date"; only the pinned host key |
+| `write-path-proof-dns.txt`: `env -i … orchestrator dns mgmt` | `R20261208T133006Z-dns-mgmt-d77c`, `no change`, no approval asked; `pushed=True`, no error: a record reached GitHub with no VS Code login in the environment |
+| Offline | 682 tests (665 before): the real-Git tests rebase a record onto a newer `main` and push it to a local bare repository; a failed push keeps the commit and a clean clone, and the next save pushes both; a scheduled run with records left behind is grey with both receivers still renewed |
+
+Also: the exporter's unit gains `SuccessExitStatus=143` (a stop's SIGTERM, which uv answers with 143,
+was logged as `Failed`; a crash still counts).
 
 ## Sources
 

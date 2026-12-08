@@ -465,3 +465,61 @@ def test_an_unreadable_host_certificate_is_red(tmp_path):
 def test_hex_compares_openssl_and_cryptography_serials():
     assert scheduled._hex("0A1B") == scheduled._hex("A1B") == "A1B"
     assert scheduled._hex("0a:1b") == "A1B" and scheduled._hex(None) is None
+
+
+# --- run records that did not reach GitHub (docs/07 W3) ------------------------------------------
+
+class NotPushedStore(RStore):
+    def save(self, rec):
+        super().save(rec)
+        return {"file": f"runs/{rec.run_id}.json", "pushed": False,
+                "error": "git fetch: could not read Username (the record is committed locally)"}
+
+
+def test_record_problem_tells_pushed_from_not_saved_on_purpose():
+    assert scheduled.record_problem({"file": "f", "pushed": True}) is None
+    assert scheduled.record_problem({"file": None, "pushed": None, "error": "not due: no run record (scheduled run)"}) is None
+    assert scheduled.record_problem(None) is None
+    assert "committed locally" in scheduled.record_problem({"file": "f", "pushed": False,
+                                                            "error": "git push: x (the record is committed locally)"})
+    assert scheduled.record_problem({"file": "f", "error": "git commit: nothing"}) == "git commit: nothing"
+
+
+def test_a_renewal_whose_record_is_not_on_github_stands_and_the_run_is_grey(tmp_path):
+    store = NotPushedStore()
+    docker = Docker(days={"netops-services-syslog-01-1": 9, "netops-services-syslog-02-1": 9})
+    overall, lines, _, docker = sched(tmp_path, docker=docker, store=store)
+    status = {i: s for i, s, _ in lines}
+    # both receivers renewed: a record left behind never stops the order of the run
+    assert docker.restarts() == ["netops-services-syslog-01-1", "netops-services-syslog-02-1"]
+    assert status["syslog-01"] == GREEN and status["syslog-02"] == GREEN
+    assert overall == GREY and status["run records"] == GREY
+    detail = dict((i, d) for i, _, d in lines)["run records"]
+    assert detail.startswith("2 not on GitHub (") and store.saved[0]["run_id"] in detail and "committed locally" in detail
+    assert len(list(tmp_path.glob("scheduled-renewal-*-GREY.txt"))) == 1
+
+
+def test_a_router_renewal_whose_record_is_not_on_github_is_named(tmp_path):
+    class RouterRec(Rec):
+        run_id = "R20261224T104707Z-br1-rtr-01-9d95"
+
+    def renew_fn(name, approval_):
+        rec = RouterRec("renewed" if name == "br1-rtr-01" else "no change", "")
+        rec.data["saved"] = ({"file": "f", "pushed": False, "error": "git fetch: no login (the record is committed locally)"}
+                             if name == "br1-rtr-01" else
+                             {"file": None, "pushed": None, "error": "not due: no run record (scheduled run)"})
+        return rec
+    overall, lines = scheduled.run_scheduled(
+        lambda: [R("br1-rtr-01"), R("dc-core-02")], renew_fn, RStore(), approval_fn=lambda: APPROVAL,
+        run=Docker(), clock=lambda: (GREEN, "PASS"), write=lambda *_: None, downloads=tmp_path,
+        sleep=lambda s: None, kea_fn=lambda: PAIR,
+        radius_fn=lambda n, o, s, r, sl, approval=None: (GREEN, "no change"), hosts_fn=list)
+    status = {i: s for i, s, _ in lines}
+    assert status["br1-rtr-01"] == GREEN and status["run records"] == GREY and overall == GREY
+    assert "1 not on GitHub (R20261224T104707Z-br1-rtr-01-9d95)" in dict((i, d) for i, _, d in lines)["run records"]
+
+
+def test_records_pushed_leave_no_run_records_line(tmp_path):
+    docker = Docker(days={"netops-services-syslog-01-1": 9, "netops-services-syslog-02-1": 28})
+    overall, lines, _, _ = sched(tmp_path, docker=docker)
+    assert overall == GREEN and "run records" not in [i for i, _, _ in lines]

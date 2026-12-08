@@ -6,9 +6,12 @@ outcome. Snapshots hold the router's type 7 keys, so records go only to the
 private netops-lab-backups repo, under runs/<year>/<month>/<run ID>.json, apart
 from Golden Config's backup paths (<site>/<device>.cfg).
 
-Each record is committed and pushed with the operator's own Git identity
-(decided 2026-12-04). A failed push keeps the local commit and is reported; it
-never changes what happened on the router.
+Each record is committed with the operator's own Git identity (decided 2026-12-04)
+and pushed with the orchestrator's write deploy key once it exists
+(orchestrator/gitwrite.py, docs/07 W1-W5), so a timer's record reaches GitHub too.
+A failed push keeps the local commit and is reported (a scheduled run shows it
+grey); it never changes what happened on the router. The next save that pushes
+carries every commit left behind.
 """
 
 import getpass
@@ -17,6 +20,8 @@ import secrets
 import subprocess
 import time
 from pathlib import Path
+
+from orchestrator import gitwrite
 
 BACKUPS = Path.home() / "projects" / "netops-lab-backups"
 
@@ -91,10 +96,16 @@ def save(record: RunRecord, repo: Path = BACKUPS) -> dict:
         if r.returncode:
             result["error"] = f"git {args[0]}: {r.stderr.strip()}"
             return result
-    r = git(repo, "pull", "-q", "--rebase")          # Golden Config commits here too (Phase 6)
+    # Golden Config commits here too (Phase 6), so the new commit is rebased onto main first.
+    if gitwrite.KEY.is_file():                       # the write deploy key (docs/07 W1-W2): works under systemd
+        result.update(gitwrite.sync(repo), via="deploy key")
+        return result
+    r = git(repo, "pull", "-q", "--rebase")          # before the key exists: VS Code's login only
     if r.returncode == 0:
         r = git(repo, "push", "-q")
-    result["pushed"] = r.returncode == 0
+    else:
+        git(repo, "rebase", "--abort")               # never leave a rebase half done (nothing to undo is fine)
+    result.update(pushed=r.returncode == 0, via="origin")
     if r.returncode:
         result["error"] = f"git: {r.stderr.strip()} (the record is committed locally)"
     return result
