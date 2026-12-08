@@ -10,7 +10,9 @@ from Nautobot, the check tools' latest results, the eAPI readings gNMI can't giv
 `config_version`; the tools run on timers; a stopped exporter or a stale result is grey. **Step f done**
 (section 15): recording rules make every check green, red or grey with its source and read time; the
 Evidence dashboard; the link (`brlink`) and `bfd` faults turned exactly their rows red, a paused router
-turned grey and never green. **Run
+turned grey and never green. **Step g done** (section 16): Golden Config compliance per router and
+feature from `compliance/arista_eos.yml`, 54 of 54 green, joins the evidence; a br4 restart turned
+only its `interfaces` feature red among the compliance rows, and a push turned it green. **Run
 records under systemd** (section 14, W1-W5): every run record is pushed with the orchestrator's own
 write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login.
 
@@ -179,7 +181,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | d | `observability/`: gnmic, Prometheus, Grafana, Alertmanager; `sites.yaml` services; diagram; telemetry flowing, grey proof (gnmic stopped) |
 | e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools (done, section 14) |
 | f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs (done, section 15) |
-| g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof |
+| g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs |
 | i | M11 per-secret hashes |
 | j | M12 single-feature pushes |
@@ -581,6 +583,109 @@ The live evidence has **760 rows** (not 770 as the first commit's message said).
   test from the pinned image, then SIGHUP; the rules folder is a directory mount, so no recreate).
 - **Health:** `uv run python observability/tests/check_evidence.py` (every row green, counts as the fixtures).
 - **Dashboards** reload from the repo within 60 s (provisioning); nothing to restart.
+
+## 16. Step g: compliance per feature (built and proven 2026-12-08)
+
+**What it is.** Golden Config compares each router's backup with its intended config, feature by
+feature, using the nine features of `compliance/arista_eos.yml` (one per template). Both sides hold
+secret **references**, not values (the backup's Config Replace rules, docs/06), so the type-7
+re-encoding seen in every push diff can never make a feature red. The result reaches the evidence
+as 54 rows (6 routers x 9 features), `check="compliance"`, item = the feature.
+
+| Part | What | When |
+|---|---|---|
+| `nautobot/setup/compliance_rules.py` | applies the YAML to Golden Config: 9 features, 9 rules (CLI, ordered, remediation on), one hier-config remediation setting for `arista_eos`. Plans by default, writes only with `--apply`; creates or corrects, never deletes; reports anything Golden Config holds that the file doesn't | once, and after any change to the YAML |
+| "Daily compliance (docs/07 M7)" | Nautobot scheduled job (Perform Configuration Compliance, every router), made by `orchestrator compliance-schedule` | 07:23 UTC, 10 minutes after the daily backup |
+| post-push step | a confirmed push whose backup is green asks for compliance on that router and records it per feature in the run record (`compliance`: status, features, red_features). It never changes the push's outcome | every confirmed push |
+| `golden_config.py --compliance [router ...]` | runs the job by hand; `--run` now runs compliance after generating intended configs | by hand |
+| `collector compliance [--timer]` | reads Golden Config's results with the collector's read-only token and judges each Active router x feature | `netops-collector-compliance.timer`, hourly at minute 33 |
+| rules (`evidence.yml`, 51 rules) | pass the tool's verdicts through with a source row `tool compliance`; a result older than 2 h is grey | every evaluation |
+| `tests/check_compliance_local.py` | read-only, on the NUC: the same netutils comparison over local clones of both repos, before Nautobot is touched | before applying rules |
+
+**Grey (G5).** A row is grey when the router isn't Active; Golden Config holds no record or no row for
+the feature; the last compliance run failed or none succeeded; the backup is older than 26 h; compliance
+last ran before the latest backup or the latest intended config; the intended config was generated before
+the newest commit touching `templates/`, `config_contexts/`, `config_context_schemas/` or
+`graphql_queries/`; or the tool's result is older than 2 h. Otherwise compliant is green and
+non-compliant is red, with the counts of missing and extra lines (the lines themselves go to the
+Downloads report: references and `<removed>` only, never a value). *Not covered:* an intended config gone
+stale because Nautobot's data changed with no template change; the runbook rule stands (run
+`golden_config.py --run` after any change).
+
+### Decisions (Tony, session 27; all as recommended)
+
+| # | Decision |
+|---|---|
+| G1 | The rules get into Golden Config by a setup script in the style of `backup_rules.py` (above). An offline test checks that the YAML maps onto the API's fields |
+| G2 | Check before touching Nautobot: `tests/check_compliance_local.py` runs Golden Config 3.1.0's comparison (netutils 1.19.2) over local clones: 54 of 54 compliant; every top-level line of every backup in exactly one feature (apart from comments and `end`), which closes the blind spot `check_compliance_rules.py` has (it sees only rendered lines, never the lines EOS adds); and the boot drift, simulated, red in `interfaces` only |
+| G3 | **When compliance runs:** a second scheduled job at 07:23 UTC (option A); after each confirmed push, for that router, recorded in the run record; `golden_config.py --run` after intended. *Not taken:* switching the daily job to "Execute All", which would change Phase 6's proven schedule and commit regenerated intended configs every night with no one involved |
+| G4 | Results reach the evidence as DDI and backups do (E1): `collector compliance --timer` hourly at minute 33 (after the backup check at 23, clear of the DDI check and the clock watch); its result in `~/.local/state/netops-lab/evidence/compliance.json`; a file in Downloads only on a change to red or grey; served by the exporter, passed through by the rules |
+| G5 | The grey rules above |
+| G6 | Tests: promtool cases for the pass-through (green, red, grey, a stale result); offline tests for the tool's judgement, the post-push request and G1's mapping; `check_evidence.py` expects 6 x 9 compliance rows (routers from the fixtures, features from the YAML) and gains `--expect restart:N` |
+| G7 | The live proof: G2 passes; rules applied and compliance run, 54 green in Nautobot, the tool and the evidence; br4 restarted with the watcher open, backed up and compared; br4 pushed; each router step asked separately. Of the compliance rows only br4 `interfaces` may turn red |
+
+### The proofs (section 8 criterion 4)
+
+| Part | Result |
+|---|---|
+| G2 local check (`compliance-local-20261208T155412Z`) | PASS: backups `origin/main` `4ac441a` against intended `4338533`: 54 of 54 compliant; every backup line in exactly one feature on all six; Management0's `no lldp` lines removed from br4's backup turn red `interfaces` and nothing else |
+| Rules applied (`step-g-rules-apply.txt`) | 19 created (9 features, 9 rules, 1 remediation setting); a rerun `19 unchanged` |
+| First compliance run (`step-g-compliance-run.txt`) | job SUCCESS in 4 s; 54 of 54 router-features compliant; "Daily compliance (docs/07 M7)" created, crontab `23 7 * * *` UTC |
+| Rules (`rules-check-20261208T163132Z`) | promtool check and test SUCCESS; reloaded: 51 rules, none unhealthy |
+| Evidence (`compliance-check-20261208T163155Z`, `evidence-check-20261208T163257Z`) | 54 green; **815 rows**, all green (760 + 54 compliance + the `tool compliance` source row) |
+| br4 restarted (`evidence-check-20261208T163520Z-restart4`, watcher started first) | all green at +0 to +45 s; at +60 to +75 s only what a reboot makes true: br4's own BGP ends and Ethernet1, the cores' BGP and BFD ends for br4 red; br4's BFD, 802.1X port and eAPI sources grey; back by +90 s. `mgmt_lldp br4-rtr-01` red from +90 s. `executor diff` (`step-g-br4-diff-after-restart.txt`): Management0's two `no lldp` lines missing, plus the known re-encoded key lines |
+| br4 backed up and compared (`compliance-check-20261208T163828Z`) | backup 16:38:21Z, compared 16:38:27Z: **br4 `interfaces` non-compliant, 3 missing, 0 extra** (`interface Management0`, `no lldp transmit`, `no lldp receive`); the other 53 green. In the evidence `compliance br4-rtr-01 interfaces` red from +225 s; no other compliance row red or grey at any sample, not even br4's other eight features |
+| br4 pushed (`step-g-br4-push.txt`, `R20261208T180925Z-br4-rtr-01-1e2d`) | +4 -2 lines in 3 sections (Management0 and the two re-encoded keys); confirmed; post-push backup green (`7da48f1`) and **post-push compliance green, 9 of 9** (compared 18:10:24Z); record `pushed=True` over the write key |
+| After the push (`evidence-check-20261208T180904Z-restart4`, `compliance-check-20261208T181027Z`) | PASS: compliance green at +120 s, `mgmt_lldp` green at +255 s (EOS drops the neighbours at once, gnmic's sampled series expires 90 s later); 54 of 54 green, every row green |
+
+The first watcher ran 40 minutes and ended before the push, so it reported `FAIL` on two checks, both
+expected: "all green at the end" (the drift was still there, waiting for the push) and "all grey while it
+was down" (finding 3). Its other checks passed. The second watcher covered the push and passed every
+check. Together they show the whole of G7.
+
+### Findings
+
+1. **Golden Config's remediation-setting filter takes the platform's name, not its ID** (session 27's
+   bug in `compliance_rules.py`; the plan stopped at its last item). Fixed with a test that fails if the
+   ID is sent again.
+2. **Backups and intended configs compare equal**, as AC.8 expected: both hold references, so no secret
+   line, re-encoded or not, made a feature red. EOS adds no line to a backup that falls outside a feature
+   (G2, all six).
+3. **A short restart never goes grey.** br4 was back about 40 s after `containerlab restart`, before its
+   sampled CPU series could expire (90 s), so telemetry stayed live and judged the router's sessions red
+   while they came up, which is right; only its eAPI rows went grey (one failed read). The `restart` mode
+   now reports "all grey at some sample" as a note, not a requirement; the pause proof (section 15) is
+   what shows an unreachable router grey.
+4. **The evidence has 815 rows**, not 814 as G4 said: the compliance tool adds a source row too.
+5. **The backup and the compliance run land in the same second**, so br4's other features never showed
+   grey between them (the watcher allowed it; it didn't happen).
+6. **Nautobot installs jobs disabled:** `golden_config.py --compliance` enables "Perform Configuration
+   Compliance" the first time, as `--run` does for intended.
+7. **pytest's same-name collision again** (AC.5 11): the orchestrator's compliance tests are
+   `test_compliance_request.py`, beside `tests/backup_rules/test_compliance.py`.
+8. **Piece 1 was committed after piece 2** (`7f7ba8e` went out without `compliance_rules.py`,
+   `check_compliance_local.py` and their test, which were applied live from the unpacked tar); they and the
+   restart-mode fix are in the commit that closes the step.
+
+**Section 8:** criterion 4 is met (six routers x nine features green; the br4 boot drift turned only its
+`interfaces` feature red among the compliance rows, and a push turned it green); criterion 5 is now met in
+full (DDI, backups, compliance and telemetry on one dashboard, each with source, read time and state; a
+stale tool result grey by the 2 h rule, tested in promtool). Still open: 7 (alerts, step h), 8 (plan
+pushes, j), 9 (per-secret hashes, i), 10 (close, k).
+
+### Runbook
+
+- **Health:** `uv run python -m collector compliance` (54 green); `uv run python observability/tests/check_evidence.py`
+  (815 rows green).
+- **After a change to `compliance/arista_eos.yml`:** `uv run python nautobot/setup/compliance_rules.py`
+  (plan), then `--apply`, then `uv run python nautobot/setup/golden_config.py --compliance`.
+- **After a template or config-context change:** as before (`git_repos.py`, `export_fixtures.py`,
+  `golden_config.py --run`, which now also runs compliance); until it has run, the compliance rows are grey.
+- **Units:** `sudo cp ops/systemd/netops-collector-compliance.service ops/systemd/netops-collector-compliance.timer /etc/systemd/system/`,
+  `sudo systemctl daemon-reload`, `sudo systemctl enable --now netops-collector-compliance.timer`.
+- **A restart proof:** terminal 1 `uv run python observability/tests/check_evidence.py --watch 1200 --expect restart:N`
+  (started first); terminal 2 the restart, `executor diff`, `golden_config.py --backup`, `--compliance`,
+  `collector compliance`; then the push, with the watcher started again. Never restart or fault dc-core-01.
 
 ## Sources
 

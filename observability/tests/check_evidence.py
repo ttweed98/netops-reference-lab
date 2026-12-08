@@ -28,8 +28,10 @@ The expected sets (docs/07 §15):
   restart N brN's container restarted (containerlab restart), then backed up, compliance run and read,
             then pushed (docs/07 M7, step g, G7). Must red, 2: brN's compliance `interfaces` row and
             its mgmt_lldp row (EOS rejects Management0's `no lldp` lines at boot, docs/02 4.15).
-            Must grey at some sample while it is down: brN's live checks (as pause). May red: what a
-            reboot makes true for a while: brN's own BGP, BFD, port, cable and 802.1X rows, its host's
+            May grey while it reboots: brN's live checks (a short restart may never go grey: br4 was
+            back in ~40 s, before its sampled CPU series expired, so it read red-then-green; the pause
+            proof is what shows an unreachable router grey). May red: what a reboot makes true for a
+            while: brN's own BGP, BFD, port, cable and 802.1X rows, its host's
             supplicant, and the cores' BGP, BFD and cable rows for brN. May grey: brN's other
             compliance rows (between its new backup and the compliance run). No other compliance row
             of any router may turn red or grey: the drift is in `interfaces` only.
@@ -204,7 +206,8 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
         ("all green at the end (two samples in a row)", calm >= 2),
     ]
     if exp.get("restart"):
-        checks.append((f"{exp['grey_of']}: its live checks all grey while it was down", any(s["down"] for s in samples)))
+        say(f"  note  {exp['grey_of']}: its live checks all grey at some sample: "
+            f"{'yes' if any(s['down'] for s in samples) else 'no (a short restart; not required)'}")
     elif exp["grey_of"]:
         peak_green = [s for s in samples if s["peak"]]
         checks.append((f"{exp['grey_of']}: none of its live checks green at the peak", bool(peak_green)))
