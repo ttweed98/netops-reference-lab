@@ -33,7 +33,8 @@
 # through with its own source), compliance (step g, G4-G5: Golden Config per router and feature,
 # judged by `collector compliance`; item = the feature), and source rows (check="source": each
 # scrape, gnmic per router, eAPI per router and command, each supplicant, intent, each tool,
-# config_version), green or grey. Max routes joins in step h.
+# config_version, the syslog reader's counts), green or grey. The syslog counts themselves feed
+# alerts (rules/alerts.yml), not rows.
 
 groups:
   - name: netops_evidence
@@ -388,6 +389,16 @@ groups:
         labels: {check: source, source: collector, item: tool compliance}
         expr: |
           (vector(0) and on() ((time() - max(netops_tool_run_time_seconds{tool="compliance"})) < 7200) and on() (max(up{job="collector"}) == 1))
+          or on() vector(2)
+
+      # The syslog reader's counts (step h, H4): written every 30 s; grey when older than 2 minutes, so a
+      # stopped reader raises EvidenceStale instead of leaving BgpMaxRoutesLimit and LoginFailures blind.
+      - record: netops_evidence
+        labels: {check: source, source: collector, item: tool syslog}
+        expr: |
+          (vector(0) and on() (max(netops_syslog_read_ok) == 1)
+                     and on() ((time() - max(netops_syslog_read_time_seconds)) < 120)
+                     and on() (max(up{job="collector"}) == 1))
           or on() vector(2)
 
       - record: netops_evidence

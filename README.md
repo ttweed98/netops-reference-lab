@@ -156,7 +156,7 @@ Every tool is pinned to an exact version (image digests in
 | Tool | What it does in the lab | Why it is in the design |
 |---|---|---|
 | **NTP** (chrony 4.9, built from source), 2 servers | Authenticated time for every router | Logs, certificates and commit timers all depend on it (NSA) |
-| **Syslog** (rsyslog), 2 receivers | Every router logs to both over mutual TLS; files kept 90 days | Logs leave the device authenticated and encrypted (RFC 5425, DISA STIG) |
+| **Syslog** (rsyslog), 2 receivers, and a **reader** | Every router logs to both over mutual TLS; files kept 90 days. A small reader with no network and the logs mounted read-only counts maximum-routes, failed-login and BGP notification messages for the alerts | Logs leave the device authenticated and encrypted (RFC 5425, DISA STIG); syslog becomes evidence (NAF Observability) |
 | **DNS** (BIND 9.20), 6 servers | Two planes (management and data), each a hidden primary and two secondaries; every record published from Nautobot by signed updates | Authoritative only, transfers and updates signed (NIST SP 800-81r3) |
 | **DHCP** (Kea 3.0), hot-standby pair | Serves the 32 branch subnets through the routers' relays; every reservation comes from Nautobot; the standby takes over in about a minute | Addresses from intent that survive a server loss; snooping and option 82 on the gateways |
 | **Dynamic DNS** (Kea D2), one per DHCP server | Names every DHCP client in DNS, forward and reverse | Every lease is findable by name (RFC 2136, RFC 4703) |
@@ -291,7 +291,7 @@ Checking happens at four points, and every result is green (matches intent), red
    | DNS and DHCP (`collector ddi`, every 15 min) | 578 | every record on both secondaries, serials equal, Kea HA, reservations held, DDNS names |
    | Backups (`collector backups`, hourly) | 30 | login, attempt, under 26 h, no secret, in Git |
    | Compliance (`collector compliance`, hourly) | 54 | each of 9 features matches intended, on all 6 routers |
-   | Sources | 37 | every reader answering and fresh |
+   | Sources | 38 | every reader answering and fresh |
 
 4. **By proof:** each phase closes against written done criteria with evidence.
    Stopping gnmic or the exporter, or freezing a router, turned its rows grey and

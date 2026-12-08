@@ -36,6 +36,7 @@ Last reviewed: 2026-12-07
 | HashiCorp Vault | 2.2.2 | 4 | Pinned | hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 |
 | Nautobot (lab image) | `netops-nautobot:3.2.10-lab2` | 4 | Pinned | Built locally from the Nautobot image above plus the apps below; `lab1` kept as rollback |
 | Syslog receiver (rsyslog) | 8.2610.0-r1 (Alpine v3.24 packages `rsyslog`, `rsyslog-openssl`) | 4 | Pinned | On alpine:3.24.4; image netops-syslog:8.2610.0; TLS (RFC 5425) with the OpenSSL driver (docs/05-syslog-design.md) |
+| Syslog reader (Python) | 3.14.10-r2 (Alpine v3.24 package `python3`) | 7 | Pinned | On alpine:3.24.4; image netops-syslog-reader:3.14.10; `services/syslog-reader/reader.py` (stdlib only); no network, the receivers' logs read-only (docs/07 section 17, H4) |
 | BIND 9 (name servers) | 9.20.30-r0 (Alpine v3.24 `bind`, `bind-tools`) | 5 | Pinned | On alpine:3.24.4; image netops-bind:9.20.30; ISC extended support version (docs/02 §5.10) |
 | Kea DHCPv4 | 3.0.3-r0 (Alpine v3.24 `kea-dhcp4`, `kea-hook-ha`, `kea-hook-lease-cmds`) | 5 | Chosen | ISC's first long-term support line; the image is built in step (d) (docs/02 §5.11). 3.0.4 exists (maintenance, no security fix, not in Alpine v3.24). No `kea-ctrl-agent`: deprecated in 3.0, removed in 3.2 |
 | Kea DHCP-DDNS (D2) | 3.0.3-r0 (Alpine v3.24 `kea-dhcp-ddns`), same image `netops-kea:3.0.3` | 5 | Chosen | Step (e) (docs/02 §5.12): one D2 per Kea server, TSIG key from a `secret-file` in tmpfs (Kea 3.1 refuses an inline secret) |

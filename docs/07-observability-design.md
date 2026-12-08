@@ -689,23 +689,26 @@ pushes, j), 9 (per-secret hashes, i), 10 (close, k).
   (started first); terminal 2 the restart, `executor diff`, `golden_config.py --backup`, `--compliance`,
   `collector compliance`; then the push, with the watcher started again. Never restart or fault dc-core-01.
 
-## 17. Step h: alerts (in progress; piece 1 built 2026-12-08)
+## 17. Step h: alerts (in progress; pieces 1 and 2 built 2026-12-08)
 
 **What it is.** Prometheus raises alerts from the evidence; Alertmanager sends each one to a small
 receiver on the lab host, which leaves a file in Downloads, the way the timers report anything not
 green. Almost every alert reads `netops_evidence`, so an alert means exactly what its red or grey row
 means, with the same intent, freshness and sources: red rows raise the alert for their check, grey rows
-raise only `EvidenceStale` (a grey row is unknown, never down). Built in two pieces: **piece 1** (the
+raise only `EvidenceStale` (a grey row is unknown, never down); two alerts read the syslog counts instead. Built in two pieces: **piece 1** (the
 rules on the evidence, their tests, the route, the receiver, the watcher) and **piece 2** (the syslog
 reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 
 | Part | What |
 |---|---|
-| `observability/prometheus/rules/alerts.yml` | 12 alerts in group `netops_alerts` (table below); each keeps the row's labels (check, device, item, source), has a severity, a summary and a runbook line |
+| `observability/prometheus/rules/alerts.yml` | 14 alerts in group `netops_alerts` (table below); each keeps the row's labels (check, device, item, source), has a severity, a summary and a runbook line |
 | `observability/prometheus/tests/alerts_test.yml` | promtool tests: each alert fires after its `for:` and not before, a grey row never raises it (only `EvidenceStale`), it resolves; run in CI and by `check_rules.sh` with the evidence tests |
 | `observability/alertmanager/alertmanager.yml` | one receiver, the webhook at `http://10.255.255.254:9811/alert`; grouped by alertname and device; group wait 30 s, group interval 5 min, repeat 24 h; resolved notices on |
 | `collector/alertfiles.py`, `python -m collector alert-receiver` | the receiver, run by `netops-collector-alerts.service`: one file per notification, `alert-<time>-<alertname>-<device>-FIRING.txt` or `-RESOLVED.txt`, never overwritten; reads nothing, holds no credential; refuses anything but a version 4 notification |
 | `observability/tests/check_alerts.py` | snapshot (nothing firing) or `--watch N --expect A@dev,... [--may ...]`: exactly the expected alerts fire, leave their files and resolve |
+| `services/syslog-reader/` (compose service `syslog-reader`, piece 2) | counts `IF_MAXROUTESLIMIT`, `IF_MAXROUTESEARLYWARNING`, `LOGIN_FAILED` and BGP `NOTIFICATION` per receiver and router address, in the last 10 min and 24 h and the time of the last one, all by the message's own RFC 5424 time; reads today's and yesterday's files at start, then follows them. No network, the receivers' log volumes read-only, no capability; writes `~/.local/state/netops-lab/syslog/counts.json` every 30 s |
+| exporter (piece 2) | serves the counts (`netops_syslog_messages{device,ip,receiver,message,window}`, `netops_syslog_last_seen_seconds`, `netops_syslog_read_ok`, `netops_syslog_read_time_seconds`), naming each folder's router from intent's management addresses |
+| evidence (piece 2) | a source row `tool syslog`, grey when the counts are older than 2 min or unreadable: **816 rows** |
 
 | Alert | Fires when | Waits | Severity |
 |---|---|---|---|
@@ -721,7 +724,8 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | `Dot1xPortUnauthorized` | a `dot1x_port` row red | 2 min | critical |
 | `SupplicantNotAuthenticated` | a `supplicant` row red | 2 min | critical |
 | `SnoopingDrops` | a snooping drop counter rose in the last 10 min | at once | warning |
-| `BgpMaxRoutesLimit`, `LoginFailures` | piece 2 (H4, H5) | | |
+| `BgpMaxRoutesLimit` | a limit message from the router in the last 24 h while one of its BGP rows is red; counts fresh | at once | critical |
+| `LoginFailures` | 5 or more `LOGIN_FAILED` on one router in 10 min (the larger receiver's count); counts fresh | at once | warning |
 
 ### Decisions (Tony, session 29; all as recommended)
 
@@ -734,6 +738,7 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | H5 | `LoginFailures`: 5 or more failed logins on one router within 10 minutes |
 | H6 | The receiver as above: on `10.255.255.254:9811`, one file per notification with the rows and the runbook line, never a secret; repeat once a day, so Downloads never fills up |
 | H7 | Tests: promtool for every alert (fires, quiet inside its `for:`, grey, resolves) in CI and `check_rules.sh`; offline tests for the receiver (over HTTP on localhost), the rules against their tests, the route, and the watcher's judgement |
+| H4a | *Changed in the build (Tony, session 29):* the reader writes its counts to a file the exporter serves, instead of serving them itself at `10.255.100.73`. A service address would have meant an IPAM entry and a management A record (`seed.py` loads every `services` address), a DNS publish, new DDI rows and new fixtures, for a handful of counters. The file keeps all H4 asked for (own container, logs read-only, no Docker access for the collector) and adds two things: the container has no network, and a stale file turns the `tool syslog` source row grey, so a stopped reader raises `EvidenceStale` instead of leaving `BgpMaxRoutesLimit` blind |
 | H8 | Live proofs, each its own question: (1) `maxroutes` on dc-core-02's iBGP: `BgpMaxRoutesLimit`, and `BgpSessionDown` for the iBGP session on both cores, resolved after `clear ip bgp`; (2) `bfd 4 --hold 150`: `BgpUpBfdDown` only; (3) a br4 restart: `BootDriftManagement0` (and `ComplianceDrift` once compliance has run), resolved by a push; (4) the exporter stopped 12 min: `EvidenceStale` for the rows it feeds. dc-core-01 is never faulted |
 
 ### The proofs (section 8 criterion 7)
@@ -749,7 +754,11 @@ To come with the live steps (H8).
   `observability/` (a single-file mount, like `prometheus.yml`).
 - **After a change to the alert rules:** `sh observability/tests/check_rules.sh --reload` (it lists the
   active alerts at the end).
-- **Health:** `uv run python observability/tests/check_alerts.py` (nothing firing).
+- **The reader (once):** `sudo install -d -o root -g root -m 755 ~/.local/state/netops-lab/syslog` (root-owned,
+  so the reader's root, with no capability, can write it), then
+  `docker compose up -d --build syslog-reader` in `services/`. It starts with the other services.
+- **Health:** `uv run python observability/tests/check_alerts.py` (nothing firing);
+  `docker compose ps syslog-reader` in `services/` (healthy); the evidence's `tool syslog` row green.
 - **What each alert means and what to do:** docs/runbook.md section 9.
 
 ## Sources

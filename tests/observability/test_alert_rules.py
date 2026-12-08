@@ -18,11 +18,12 @@ ALERTS = PROMDIR / "rules" / "alerts.yml"
 TESTS = PROMDIR / "tests" / "alerts_test.yml"
 AM = yaml.safe_load((ROOT / "observability" / "alertmanager" / "alertmanager.yml").read_text())
 LAB_HOST = yaml.safe_load((ROOT / "topology" / "lab.clab.yml").read_text())["mgmt"]["ipv4-gw"]
-# for: per alert, as decided (H2); SnoopingDrops fires at once (its 10 min window is the wait)
+# for: per alert, as decided (H2); SnoopingDrops, BgpMaxRoutesLimit and LoginFailures fire at once
+# (a window is their wait: 10 min of counters, 24 h of syslog, 10 min of logins)
 FOR = {"BgpSessionDown": "2m", "BgpUpBfdDown": "1m", "BootDriftManagement0": "2m", "ComplianceDrift": "5m",
        "EvidenceStale": "10m", "BackupNotGreen": "5m", "KeaHaNotHotStandby": "5m", "DdnsNameMissing": "5m",
        "DdiCheckRed": "5m", "Dot1xPortUnauthorized": "2m", "SupplicantNotAuthenticated": "2m",
-       "SnoopingDrops": None}
+       "SnoopingDrops": None, "BgpMaxRoutesLimit": None, "LoginFailures": None}
 CHECKS = {"bgp_session", "bfd", "port", "cable", "mgmt_lldp", "dot1x_port", "supplicant", "ddi", "backups",
           "compliance", "source"}
 

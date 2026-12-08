@@ -16,7 +16,9 @@
 # RadiusUnhealthy is not here (H3): nothing measures RADIUS health (FreeRADIUS drops anything but
 # a router before TLS); an outage shows as Dot1xPortUnauthorized and SupplicantNotAuthenticated at
 # the next re-authentication (within 1 h), and services/tests/check_radius.py covers it by hand.
-# BgpMaxRoutesLimit and LoginFailures read the syslog counts (M10) and join in step h piece 2.
+# BgpMaxRoutesLimit and LoginFailures read the syslog reader's counts (M10, H4, H5), served by the
+# exporter; both stand down while the counts are older than 2 minutes, when the `tool syslog` source
+# row is grey instead (and EvidenceStale follows).
 
 groups:
   - name: netops_alerts
@@ -136,4 +138,31 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: '{{ $labels.device }}: DHCP snooping dropped messages on VLAN {{ $labels.vlan }}'
+          runbook: docs/runbook.md#9-alerts
+
+      # A peer hit maximum-routes: EOS sends a Cease and leaves the session Idle "forever" (docs/03 §8),
+      # so this fires at once on a limit message from the last 24 h while one of that router's BGP rows
+      # is red, and resolves when they are green again, after `clear ip bgp`.
+      - alert: BgpMaxRoutesLimit
+        expr: |
+          (max by (device) (netops_syslog_messages{message="IF_MAXROUTESLIMIT", window="24h", device!=""}) > 0)
+          and on(device)
+          (count by (device) (netops_evidence{check="bgp_session"} == 1) > 0)
+          and on()
+          ((time() - max(netops_syslog_read_time_seconds)) < 120)
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $labels.device }}: a BGP peer hit its maximum-routes limit and stays Idle until cleared (clear ip bgp)'
+          runbook: docs/runbook.md#9-alerts
+
+      # Five or more failed logins on one router in 10 minutes (H5). Both receivers get every message,
+      # so the larger of the two counts is the router's count, never their sum.
+      - alert: LoginFailures
+        expr: |
+          (max by (device) (netops_syslog_messages{message="LOGIN_FAILED", window="10m", device!=""}) >= 5)
+          and on()
+          ((time() - max(netops_syslog_read_time_seconds)) < 120)
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.device }}: {{ $value }} failed logins in 10 minutes'
           runbook: docs/runbook.md#9-alerts

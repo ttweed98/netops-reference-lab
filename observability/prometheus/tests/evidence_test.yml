@@ -144,6 +144,10 @@ tests:
         values: 0+15x48
       - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
         values: 0+15x48
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x48
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x48
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
@@ -157,7 +161,7 @@ tests:
         eval_time: 10m
         exp_samples:
           - labels: '{}'
-            value: 41
+            value: 42
       - expr: netops_evidence != 0
         eval_time: 10m
         exp_samples: []
@@ -190,7 +194,7 @@ tests:
         eval_time: 10m
         exp_samples:
           - labels: '{}'
-            value: 18
+            value: 19
       - expr: netops_evidence{check="compliance", device="br1-rtr-01", item="interfaces", source="nautobot golden-config"}
         eval_time: 10m
         exp_samples:
@@ -369,6 +373,10 @@ tests:
         values: 0+15x48
       - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
         values: 0+15x48
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x48
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x48
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: '1x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
@@ -603,6 +611,10 @@ tests:
         values: 0+15x48
       - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
         values: -8000x48
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: -8000x48
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x48
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
@@ -850,6 +862,10 @@ tests:
         values: 0+15x16
       - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
         values: 0+15x16
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x16
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x16
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x16'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
@@ -1042,6 +1058,10 @@ tests:
         values: 0+15x48
       - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
         values: 0+15x48
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x48
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x48
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
@@ -1214,6 +1234,10 @@ tests:
         values: 0+15x48
       - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance"}
         values: 0+15x48
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x48
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x48
       - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
         values: '0x48'
       - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="compliance",group="compliance br1-rtr-01",check="interfaces",device="br1-rtr-01",source="nautobot golden-config"}
@@ -1243,3 +1267,37 @@ tests:
         exp_samples:
           - labels: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
             value: 0
+
+  - name: '7 the syslog reader''s counts: fresh and readable green; older than 2 min or unreadable grey'
+    interval: 15s
+    input_series:
+      - series: up{job="collector",instance="collector:1"}
+        values: 1x40
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x12 180x27
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x40
+    promql_expr_test:
+      - expr: netops_evidence{check="source",item="tool syslog"}
+        eval_time: 3m
+        exp_samples:
+          - labels: '{__name__="netops_evidence",check="source",item="tool syslog",source="collector"}'
+            value: 0
+      - expr: netops_evidence{check="source",item="tool syslog"}
+        eval_time: 5m15s
+        exp_samples:
+          - labels: '{__name__="netops_evidence",check="source",item="tool syslog",source="collector"}'
+            value: 2
+  - name: '8 the syslog reader''s counts unreadable: grey at once'
+    interval: 15s
+    input_series:
+      - series: up{job="collector",instance="collector:1"}
+        values: 1x20
+      - series: netops_syslog_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 0x20
+    promql_expr_test:
+      - expr: netops_evidence{check="source",item="tool syslog"}
+        eval_time: 2m
+        exp_samples:
+          - labels: '{__name__="netops_evidence",check="source",item="tool syslog",source="collector"}'
+            value: 2

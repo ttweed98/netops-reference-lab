@@ -41,6 +41,12 @@ Metrics (labels in braces; 0 green, 1 red, 2 grey where a status is a number):
   netops_supplicant_authenticated{host} 1|0
   netops_config_version_info{device,run_id} 1, netops_config_version_time_seconds{device}
   netops_config_version_read_ok, netops_config_version_read_time_seconds
+  netops_syslog_read_ok, netops_syslog_read_time_seconds     the syslog reader's counts.json (step h, H4)
+  netops_syslog_receiver_ok{receiver} 1|0
+  netops_syslog_messages{device,ip,receiver,message,window}  messages in the last 10m / 24h, by their own time
+  netops_syslog_last_seen_seconds{device,ip,receiver,message}
+                         device is the router whose management address the receiver's folder is named
+                         after (from intent); "" for an address intent doesn't hold
 """
 
 import copy
@@ -67,6 +73,9 @@ BACKUPS_CLONE = Path.home() / "projects" / "netops-lab-backups"
 ACCOUNT_PATH = "lab/aaa/accounts/svc-collector"
 ACCOUNT_TTL = 3600   # the svc-collector login is read from Vault again at most hourly
 RUN_NAME = re.compile(r"^R(\d{8}T\d{6}Z)-(.+)-[0-9a-f]{4}\.json$")
+# The syslog reader's counts (services/syslog-reader, docs/07 M10, step h, H4): written every 30 s by
+# its container into this folder, read here as the check tools' results are (docs/07 E1).
+SYSLOG_COUNTS = Path.home() / ".local" / "state" / "netops-lab" / "syslog" / "counts.json"
 
 
 # --- intent (pure: the same function reads live SoTAgg results and the committed fixtures) ---
@@ -240,7 +249,7 @@ def check_device(tool: str, group: str) -> str:
     return m.group(1) if m else ""
 
 
-def render(state: dict, tools: dict) -> str:
+def render(state: dict, tools: dict, syslog: dict | None = None) -> str:
     m = Metrics()
     m.add("netops_exporter_start_time_seconds", state.get("started"), "When the exporter started (Unix time).")
     for loop, t in sorted((state.get("loops") or {}).items()):
@@ -329,7 +338,37 @@ def render(state: dict, tools: dict) -> str:
         m.add("netops_config_version_info", 1, "The run that put each router's running config there (M8).",
               {"device": dev, "run_id": v["run_id"]})
         m.add("netops_config_version_time_seconds", v.get("time"), "When that run finished.", {"device": dev})
+
+    ok = bool(syslog) and syslog.get("version") == 1 and isinstance(syslog.get("receivers"), dict)
+    m.add("netops_syslog_read_ok", 1 if ok else 0, "1 if the syslog reader's counts were readable.")
+    if ok:
+        m.add("netops_syslog_read_time_seconds", iso_seconds(syslog.get("finished")),
+              "When the syslog reader last wrote its counts.")
+        by_ip = {r.get("ip"): n for n, r in routers.items() if r.get("ip")}
+        for rcv, rv in sorted(syslog["receivers"].items()):
+            if not isinstance(rv, dict):
+                continue                # a malformed entry never breaks the scrape
+            m.add("netops_syslog_receiver_ok", 1 if rv.get("ok") else 0,
+                  "1 if the reader could read this receiver's files.", {"receiver": rcv})
+            for ip, msgs in sorted((rv.get("sources") or {}).items()):
+                for msg, c in sorted((msgs if isinstance(msgs, dict) else {}).items()):
+                    if not isinstance(c, dict):
+                        continue
+                    lab = {"device": by_ip.get(ip, ""), "ip": ip, "receiver": rcv, "message": msg}
+                    for window in ("10m", "24h"):
+                        m.add("netops_syslog_messages", c.get(window), "Messages in the window, by their own time.",
+                              {**lab, "window": window})
+                    m.add("netops_syslog_last_seen_seconds", iso_seconds(c.get("last")),
+                          "When the last such message was logged.", lab)
     return m.text()
+
+
+def load_syslog(path: Path = SYSLOG_COUNTS) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 # --- the live readers ---------------------------------------------------------------------------
@@ -504,7 +543,7 @@ class Exporter:
         tools = {t: evidence.load(t) for t in evidence.TOOLS}
         with self.lock:
             snapshot = copy.deepcopy(self.state)
-        return render(snapshot, tools)
+        return render(snapshot, tools, load_syslog())
 
     def loop(self, name: str, cycle, first_delay: float = 0.0):
         time.sleep(first_delay)

@@ -56,7 +56,7 @@ procedure and the proof. The lab's own state can be restored from its backup ins
 | 7 | **Kea DHCP pair and DDNS**, then the branch hosts' DHCP clients | `setup-kea-vault.sh`, `issue-kea-approle.sh`, `setup-ddns-vault.sh`, `issue-ddns-approles.sh`; `uv run python -m executor kea render`; start `kea-*` and `d2-*`; `uv run python -m orchestrator hosts` (branch hosts); `check_kea.sh` | docs/02 §5.11-§5.13 |
 | 8 | **RADIUS and 802.1X** | `setup-radius-vault.sh`, `issue-radius-approle.sh`; `uv run python -m executor radius render`; start `radius-01/02` and the four supplicants; `uv run python -m orchestrator supplicants`; `check_radius.py`; push the branches with `dot1x.enabled` | docs/02 §5.16 |
 | 9 | **Router backups** | TACACS+ user `svc-backup`; `setup-backup-vault.sh`; Golden Config backup settings; `uv run python -m orchestrator backup-schedule`; `uv run python -m collector backups` | docs/06 |
-| 10 | **Observability and evidence** | `setup-telemetry-vault.sh`, `issue-telemetry-approle.sh`, `load-grafana-admin.sh`; `uv run python -m collector targets`; `cd observability && docker compose up -d`; `nautobot/setup/collector_user.py`; `sh ops/backups-read-key.sh create` and `sh ops/backups-write-key.sh create` (add each to `netops-lab-backups` as a deploy key, read-only and read/write); install the collector units (section 6); `nautobot/setup/compliance_rules.py --apply`, `golden_config.py --compliance`, `uv run python -m orchestrator compliance-schedule` | docs/07 §13-§16 |
+| 10 | **Observability and evidence** | `setup-telemetry-vault.sh`, `issue-telemetry-approle.sh`, `load-grafana-admin.sh`; `uv run python -m collector targets`; `cd observability && docker compose up -d`; `nautobot/setup/collector_user.py`; `sh ops/backups-read-key.sh create` and `sh ops/backups-write-key.sh create` (add each to `netops-lab-backups` as a deploy key, read-only and read/write); install the collector units (section 6); `nautobot/setup/compliance_rules.py --apply`, `golden_config.py --compliance`, `uv run python -m orchestrator compliance-schedule`; the syslog reader's folder (root-owned) and `docker compose up -d --build syslog-reader`; install `netops-collector-alerts.service`; `docker compose up -d --force-recreate alertmanager` | docs/07 §13-§17 |
 | 11 | **The lab's own state backed up** | `setup-snapshot-vault.sh`, `issue-snapshot-approle.sh`, `load-r2-key.sh`; `sh ops/install-rclone.sh`; install `netops-lab-backup.*`; `uv run python -m labstate restore-test` | docs/06 §6 |
 | 12 | **Scheduled renewal and the clock watch** | install `netops-cert-renewal.*` and `netops-clock-watch.*` | docs/02 §4.13, README |
 
@@ -126,13 +126,14 @@ All read-only unless noted. Scripts that write a report put it in the reports fo
 |---|---|
 | `sh services/tests/check_host_clock.sh` | PASS |
 | `uv run python -m executor diff` | only the known re-encoded TACACS+/NTP key lines |
-| `uv run python observability/tests/check_evidence.py` | RESULT PASS, every row green, counts as the fixtures (815 rows) |
+| `uv run python observability/tests/check_evidence.py` | RESULT PASS, every row green, counts as the fixtures (816 rows) |
 | `uv run python observability/tests/check_telemetry.py` | 46 of 46 green |
 | `uv run python observability/tests/check_collector.py` | 45 of 45 green |
 | `sh observability/tests/check_rules.sh` | promtool SUCCESS (without `--reload` it changes nothing) |
 | `uv run python -m collector ddi` / `backups` / `compliance` | 578 / 30 / 54 green |
 | `uv run python -m executor hosts --check`, `executor supplicants --check` | 7 green; 4 green, AUTHENTICATED |
 | `systemctl is-active netops-collector-exporter netops-collector-alerts` | active, active |
+| `docker compose ps syslog-reader` in `services/` | healthy (its counts replaced every 30 s) |
 | `uv run python observability/tests/check_alerts.py` | RESULT PASS: nothing firing |
 | `systemctl list-timers 'netops-*' --no-pager` | every timer with a LAST time |
 | `journalctl -u netops-cert-renewal -n 40 --no-pager -o cat` | the 05:47 run green |
@@ -209,7 +210,8 @@ All read-only unless noted. Scripts that write a report put it in the reports fo
 
 ## 9. Alerts
 
-Prometheus raises the alerts in `observability/prometheus/rules/alerts.yml`; Alertmanager sends
+Prometheus raises the alerts in `observability/prometheus/rules/alerts.yml` (two of them from the syslog
+reader's counts, `services/syslog-reader`); Alertmanager sends
 each one to the receiver on the lab host (`netops-collector-alerts`), which leaves
 `alert-<time>-<alertname>-<device>-FIRING.txt` in the reports folder, and `-RESOLVED.txt` once every
 alert of that group has cleared (up to 5 minutes later). A still-firing alert is sent again once a
@@ -230,6 +232,8 @@ Evidence dashboard for its history. Design: docs/07 §5 and §17.
 | `Dot1xPortUnauthorized` | 2 min | an 802.1X port is not Authorized | `uv run python -m executor supplicants --check`; `check_radius.py` |
 | `SupplicantNotAuthenticated` | 2 min | a branch host's supplicant is not AUTHENTICATED | as above |
 | `SnoopingDrops` | at once | DHCP snooping dropped messages in the last 10 minutes | which VLAN; a DHCP server or relay where none should be |
+| `BgpMaxRoutesLimit` | at once | a peer hit its maximum-routes limit (a limit message in the last 24 h) and a BGP session of that router is down: EOS leaves it Idle until cleared | find what sent too many routes; fix intent or the peer; then `clear ip bgp <peer>` on the router (docs/03 §8) |
+| `LoginFailures` | at once | 5 or more failed logins on one router in 10 minutes | the receivers' files for the user and source address (docs/05); TACACS+ accounting |
 
 What an alert should do is proven by fault tests (docs/07 §17): start
 `uv run python observability/tests/check_alerts.py --watch <seconds> --expect <Alert>@<device>,...`

@@ -49,7 +49,7 @@ CARDS = [
     {"title": "NTP ×2", "services": ["ntp-01", "ntp-02"],
      "lines": ["chrony 4.9 from source:", "authenticated time", "for every device"]},
     {"title": "Syslog ×2", "services": ["syslog-01", "syslog-02"],
-     "lines": ["rsyslog, mutual TLS,", "RFC 5424, 90 days;", "both get every message"]},
+     "lines": ["rsyslog, mutual TLS,", "RFC 5424, 90 days;", "a reader feeds alerts"]},
     {"title": "DNS, management ×3", "services": ["ns-mgmt-pri", "ns-mgmt-01", "ns-mgmt-02"],
      "lines": ["BIND 9.20: hidden", "primary + 2 secondaries;", "records from Nautobot"]},
     {"title": "Git (GitHub)", "where": "3 repositories",

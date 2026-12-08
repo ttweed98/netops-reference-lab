@@ -366,3 +366,94 @@ tests:
       - eval_time: 14m
         alertname: SnoopingDrops
         exp_alerts: []
+  - name: '8 BgpMaxRoutesLimit and LoginFailures: from the syslog counts, while they are fresh'
+    interval: 15s
+    input_series:
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x48
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",window="24h"}
+        values: 0x3 1x44
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-02",message="IF_MAXROUTESLIMIT",window="24h"}
+        values: 0x3 1x44
+      - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.0.1",source="gnmi"}
+        values: 0x3 1x23 0x20
+      - series: netops_evidence{check="bgp_session",device="dc-core-01",item="10.0.0.2",source="gnmi"}
+        values: 0x3 1x23 0x20
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="br2-rtr-01",ip="10.255.2.1",receiver="syslog-01",message="IF_MAXROUTESLIMIT",window="24h"}
+        values: 1x48
+      - series: netops_evidence{check="bgp_session",device="br2-rtr-01",item="10.0.1.4",source="gnmi"}
+        values: '0x48'
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",ip="10.255.1.1",receiver="syslog-01",message="LOGIN_FAILED",window="10m"}
+        values: 0x3 3x3 4x3 5x10 2x30
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",ip="10.255.1.1",receiver="syslog-02",message="LOGIN_FAILED",window="10m"}
+        values: 0x3 3x3 3x3 4x10 2x30
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: BgpMaxRoutesLimit
+        exp_alerts: []
+      - eval_time: 1m15s
+        alertname: BgpMaxRoutesLimit
+        exp_alerts:
+          - exp_labels:
+              device: dc-core-02
+              severity: critical
+            exp_annotations:
+              summary: 'dc-core-02: a BGP peer hit its maximum-routes limit and stays Idle until cleared (clear ip bgp)'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 8m
+        alertname: BgpMaxRoutesLimit
+        exp_alerts: []
+      - eval_time: 1m30s
+        alertname: LoginFailures
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: LoginFailures
+        exp_alerts: []
+      - eval_time: 3m30s
+        alertname: LoginFailures
+        exp_alerts:
+          - exp_labels:
+              device: br1-rtr-01
+              severity: warning
+            exp_annotations:
+              summary: 'br1-rtr-01: 5 failed logins in 10 minutes'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 7m
+        alertname: LoginFailures
+        exp_alerts: []
+  - name: 9 BgpMaxRoutesLimit and LoginFailures stand down while the counts are stale (the source row goes grey instead)
+    interval: 15s
+    input_series:
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x4 60x40
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",window="24h"}
+        values: 1x44
+      - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.0.1",source="gnmi"}
+        values: 1x44
+      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",ip="10.255.1.1",receiver="syslog-01",message="LOGIN_FAILED",window="10m"}
+        values: 9x44
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BgpMaxRoutesLimit
+        exp_alerts:
+          - exp_labels:
+              device: dc-core-02
+              severity: critical
+            exp_annotations:
+              summary: 'dc-core-02: a BGP peer hit its maximum-routes limit and stays Idle until cleared (clear ip bgp)'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 1m
+        alertname: LoginFailures
+        exp_alerts:
+          - exp_labels:
+              device: br1-rtr-01
+              severity: warning
+            exp_annotations:
+              summary: 'br1-rtr-01: 9 failed logins in 10 minutes'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 4m
+        alertname: BgpMaxRoutesLimit
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: LoginFailures
+        exp_alerts: []

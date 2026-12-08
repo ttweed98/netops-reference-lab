@@ -69,13 +69,13 @@ def render(payload: dict, now: dt.datetime) -> str:
         labels = a.get("labels") or {}
         notes = a.get("annotations") or {}
         lines += ["", f"[{a.get('status', '?')}] {notes.get('summary', labels.get('alertname', ''))}"]
-        lines.append(f"  started:  {when(a.get('startsAt'))}")
+        lines.append(f"  {'started:':<10} {when(a.get('startsAt'))}")
         if a.get("status") == "resolved":
-            lines.append(f"  ended:    {when(a.get('endsAt'))}")
+            lines.append(f"  {'ended:':<10} {when(a.get('endsAt'))}")
         for k in sorted(labels):
-            lines.append(f"  {k + ':':<10}{labels[k]}")
+            lines.append(f"  {k + ':':<10} {labels[k]}")   # a space even after a 10-letter name
         if notes.get("runbook"):
-            lines.append(f"  runbook:  {notes['runbook']}")
+            lines.append(f"  {'runbook:':<10} {notes['runbook']}")
     return "\n".join(lines) + "\n"
 
 

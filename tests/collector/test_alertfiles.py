@@ -45,12 +45,12 @@ def test_render_lists_each_alert_with_its_row_and_runbook():
     assert text.startswith("BgpUpBfdDown FIRING (1 firing, 0 resolved)\n")
     for line in ("device:   br4-rtr-01", "received: 2026-12-08 23:40:05 UTC",
                  "[firing] br4-rtr-01: BGP to 10.0.2.6 is up but its BFD session is down",
-                 "  started:  2026-12-08 23:38:50 UTC", "  check:    bfd", "  item:     10.0.2.6",
-                 "  runbook:  docs/runbook.md#9-alerts"):
+                 "  started:   2026-12-08 23:38:50 UTC", "  check:     bfd", "  item:      10.0.2.6",
+                 "  alertname: BgpUpBfdDown", "  runbook:   docs/runbook.md#9-alerts"):
         assert line in text, line
     assert "ended" not in text                 # a firing alert has no end (Alertmanager's year 1)
     done = alertfiles.render(note("resolved"), NOW)
-    assert "RESOLVED (0 firing, 1 resolved)" in done and "  ended:    2026-12-08 23:45:20 UTC" in done
+    assert "RESOLVED (0 firing, 1 resolved)" in done and "  ended:     2026-12-08 23:45:20 UTC" in done
 
 
 def test_handle_writes_one_file_and_never_overwrites(tmp_path):

@@ -1,5 +1,6 @@
 # Lab services: 2x TACACS+ (standard E), 2x NTP (standard G), 2x syslog
-# (docs/05-syslog-design.md) and the management-plane DNS: a hidden primary and two
+# (docs/05-syslog-design.md) with a reader that counts chosen messages for the alerts
+# (docs/07 M10), and the management-plane DNS: a hidden primary and two
 # secondaries (docs/02 §5.3, §5.10). Vault must be up and unsealed first: the syslog
 # receivers get their certificates and the name servers their TSIG keys from it at
 # start. The name servers also need `python -m executor dns render mgmt` and `... data`
@@ -145,6 +146,22 @@ services:
     networks:
       mgmt:
         ipv4_address: 10.255.100.72
+
+  # The syslog reader (docs/07 M10, step h, H4): counts IF_MAXROUTESLIMIT, IF_MAXROUTESEARLYWARNING,
+  # LOGIN_FAILED and BGP notifications in both receivers' files and writes counts.json every 30 s for
+  # the collector exporter. No network; the receivers' volumes read-only; no capability; one writable
+  # folder, created root-owned on the host first (docs/07 section 17 runbook). It never changes a log.
+  syslog-reader:
+    build: ./syslog-reader
+    image: netops-syslog-reader:3.14.10
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - syslog-01-logs:/logs/syslog-01:ro
+      - syslog-02-logs:/logs/syslog-02:ro
+      - ${HOME}/.local/state/netops-lab/syslog:/out
 
   ns-mgmt-pri:
     <<: *dns
