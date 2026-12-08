@@ -1,0 +1,32 @@
+# The alert receiver (docs/07 M9, step h, H6): Alertmanager at 10.255.100.44 sends every alert
+# notification to http://10.255.255.254:9811/alert, the lab host's netops-mgmt address, and each one
+# becomes alert-<time>-<alertname>-<device>-FIRING.txt or -RESOLVED.txt in Downloads.
+# It reads nothing and holds no credential.
+# Install (from the repo's top folder; the exporter's install line covers it too):
+#   sudo cp ops/systemd/netops-collector-alerts.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now netops-collector-alerts.service
+# Read it: journalctl -u netops-collector-alerts -n 20 --no-pager (one line per notification)
+
+[Unit]
+Description=NetOps lab: alert receiver for Alertmanager (one file per alert in Downloads)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ttweed98
+WorkingDirectory=/home/ttweed98/projects/netops-reference-lab
+Environment=HOME=/home/ttweed98
+Environment=PATH=/home/ttweed98/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/env uv run python -m collector alert-receiver
+# As the exporter (E8): the netops-mgmt address exists only while Docker's network does, so a start
+# before it fails and systemd tries again; while it is down Alertmanager keeps the notification and
+# sends it again.
+Restart=on-failure
+RestartSec=30
+# A stop sends SIGTERM; uv passes it on and exits 143 (session 26).
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

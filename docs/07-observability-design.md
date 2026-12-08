@@ -14,7 +14,9 @@ turned grey and never green. **Step g done** (section 16): Golden Config complia
 feature from `compliance/arista_eos.yml`, 54 of 54 green, joins the evidence; a br4 restart turned
 only its `interfaces` feature red among the compliance rows, and a push turned it green. **Run
 records under systemd** (section 14, W1-W5): every run record is pushed with the orchestrator's own
-write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login.
+write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login. **Step h in
+progress** (section 17): alerts on the evidence, routed by Alertmanager to a receiver that leaves a file
+per alert in Downloads.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -118,14 +120,14 @@ read path never uses the executor's credential (as I4 in docs/02 §5.5).
 
 | Alert | Fires when | Found |
 |---|---|---|
-| `BgpSessionDown` | an expected session (peer Active) not Established for 1 min | Phase 4 |
+| `BgpSessionDown` | an expected session (peer Active) not Established for 2 min (section 17, H2) | Phase 4 |
 | `BgpMaxRoutesLimit` | `IF_MAXROUTESLIMIT` seen; the session needs `clear ip bgp` (it never recovers by itself) | session 12 |
 | `BgpUpBfdDown` | BGP Established, its BFD session down | session 12 |
 | `BootDriftManagement0` | an LLDP neighbour on Management0, or compliance `interfaces` red after a restart | sessions 11, 13, 18 |
 | `ComplianceDrift` | any feature non-compliant | Phase 7 |
 | `EvidenceStale` | any check grey for more than its freshness limit | Phase 7 |
 | `KeaHaNotHotStandby`, `DdnsNameMissing` | from the DDI result | Phase 5 |
-| `RadiusUnhealthy`, `Dot1xPortUnauthorized`, `SupplicantNotAuthenticated` | from the collector and gNMI | session 19 |
+| `Dot1xPortUnauthorized`, `SupplicantNotAuthenticated` | from the collector and gNMI (`RadiusUnhealthy` not in v1: section 17, H3) | session 19 |
 | `SnoopingDrops` | snooping drop counters rising (threshold set from measured traffic) | session 18 |
 | `BackupNotGreen` | from the backup result | Phase 6 |
 
@@ -182,7 +184,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools (done, section 14) |
 | f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs (done, section 15) |
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
-| h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs |
+| h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs (in progress, section 17) |
 | i | M11 per-secret hashes |
 | j | M12 single-feature pushes |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
@@ -686,6 +688,69 @@ pushes, j), 9 (per-secret hashes, i), 10 (close, k).
 - **A restart proof:** terminal 1 `uv run python observability/tests/check_evidence.py --watch 1200 --expect restart:N`
   (started first); terminal 2 the restart, `executor diff`, `golden_config.py --backup`, `--compliance`,
   `collector compliance`; then the push, with the watcher started again. Never restart or fault dc-core-01.
+
+## 17. Step h: alerts (in progress; piece 1 built 2026-12-08)
+
+**What it is.** Prometheus raises alerts from the evidence; Alertmanager sends each one to a small
+receiver on the lab host, which leaves a file in Downloads, the way the timers report anything not
+green. Almost every alert reads `netops_evidence`, so an alert means exactly what its red or grey row
+means, with the same intent, freshness and sources: red rows raise the alert for their check, grey rows
+raise only `EvidenceStale` (a grey row is unknown, never down). Built in two pieces: **piece 1** (the
+rules on the evidence, their tests, the route, the receiver, the watcher) and **piece 2** (the syslog
+reader, `BgpMaxRoutesLimit`, `LoginFailures`).
+
+| Part | What |
+|---|---|
+| `observability/prometheus/rules/alerts.yml` | 12 alerts in group `netops_alerts` (table below); each keeps the row's labels (check, device, item, source), has a severity, a summary and a runbook line |
+| `observability/prometheus/tests/alerts_test.yml` | promtool tests: each alert fires after its `for:` and not before, a grey row never raises it (only `EvidenceStale`), it resolves; run in CI and by `check_rules.sh` with the evidence tests |
+| `observability/alertmanager/alertmanager.yml` | one receiver, the webhook at `http://10.255.255.254:9811/alert`; grouped by alertname and device; group wait 30 s, group interval 5 min, repeat 24 h; resolved notices on |
+| `collector/alertfiles.py`, `python -m collector alert-receiver` | the receiver, run by `netops-collector-alerts.service`: one file per notification, `alert-<time>-<alertname>-<device>-FIRING.txt` or `-RESOLVED.txt`, never overwritten; reads nothing, holds no credential; refuses anything but a version 4 notification |
+| `observability/tests/check_alerts.py` | snapshot (nothing firing) or `--watch N --expect A@dev,... [--may ...]`: exactly the expected alerts fire, leave their files and resolve |
+
+| Alert | Fires when | Waits | Severity |
+|---|---|---|---|
+| `BgpSessionDown` | a BGP row red (expected session, peer Active, not Established) | 2 min | critical |
+| `BgpUpBfdDown` | a BFD row red while the same session's BGP row is green | 1 min | warning |
+| `BootDriftManagement0` | `mgmt_lldp` red, or compliance `interfaces` red | 2 min | warning |
+| `ComplianceDrift` | any compliance row red | 5 min | warning |
+| `EvidenceStale` | any row grey | 10 min | warning |
+| `BackupNotGreen` | a backups row red | 5 min | warning |
+| `KeaHaNotHotStandby` | a DDI `kea <server>: HA` row red | 5 min | critical |
+| `DdnsNameMissing` | a DDI `kea names` or `ddns names on <server>` row red | 5 min | warning |
+| `DdiCheckRed` | any other DDI row red (records, serials, reservations, leases) | 5 min | warning |
+| `Dot1xPortUnauthorized` | a `dot1x_port` row red | 2 min | critical |
+| `SupplicantNotAuthenticated` | a `supplicant` row red | 2 min | critical |
+| `SnoopingDrops` | a snooping drop counter rose in the last 10 min | at once | warning |
+| `BgpMaxRoutesLimit`, `LoginFailures` | piece 2 (H4, H5) | | |
+
+### Decisions (Tony, session 29; all as recommended)
+
+| # | Decision |
+|---|---|
+| H1 | The alerts above, in a second rules file, built on the evidence rows. *Added in the build:* `DdiCheckRed`, so no red DDI row goes unalerted (the two named DDI alerts cover only HA and names) |
+| H2 | `for:` from the measured timings: a router restart makes red BGP rows for 60-75 s that clear by +90 s (section 16), so 2 min on BGP and a restart never pages; a Kea take-over takes about a minute; a restart's grey eAPI rows clear in about 2 min, so `EvidenceStale` waits 10 min. The drift a restart leaves on Management0 does page |
+| H3 | No `RadiusUnhealthy` in v1: nothing measures RADIUS health (FreeRADIUS drops anything but a router before TLS). An outage shows as `Dot1xPortUnauthorized` and `SupplicantNotAuthenticated` at the next re-authentication (within 1 h); `check_radius.py` covers it by hand. Recorded as a limit |
+| H4 | The syslog reader (M10): a small container in `services/` at `10.255.100.73` with both receivers' log volumes mounted read-only, counting `IF_MAXROUTESLIMIT`, `IF_MAXROUTESEARLYWARNING`, `AAA-4-LOGIN_FAILED` and BGP notifications per router; the exporter adds each router's management address so the counts join by device. `BgpMaxRoutesLimit` fires on a new limit message and stays firing while that session is down (it never recovers without `clear ip bgp`). *Not taken:* the exporter reading through `docker exec` (root-equivalent for the read path); moving the logs to host folders |
+| H5 | `LoginFailures`: 5 or more failed logins on one router within 10 minutes |
+| H6 | The receiver as above: on `10.255.255.254:9811`, one file per notification with the rows and the runbook line, never a secret; repeat once a day, so Downloads never fills up |
+| H7 | Tests: promtool for every alert (fires, quiet inside its `for:`, grey, resolves) in CI and `check_rules.sh`; offline tests for the receiver (over HTTP on localhost), the rules against their tests, the route, and the watcher's judgement |
+| H8 | Live proofs, each its own question: (1) `maxroutes` on dc-core-02's iBGP: `BgpMaxRoutesLimit`, and `BgpSessionDown` for the iBGP session on both cores, resolved after `clear ip bgp`; (2) `bfd 4 --hold 150`: `BgpUpBfdDown` only; (3) a br4 restart: `BootDriftManagement0` (and `ComplianceDrift` once compliance has run), resolved by a push; (4) the exporter stopped 12 min: `EvidenceStale` for the rows it feeds. dc-core-01 is never faulted |
+
+### The proofs (section 8 criterion 7)
+
+To come with the live steps (H8).
+
+### Runbook
+
+- **Units:** `sudo cp ops/systemd/netops-collector-alerts.service /etc/systemd/system/`,
+  `sudo systemctl daemon-reload`, `sudo systemctl enable --now netops-collector-alerts.service`, then
+  `systemctl is-active netops-collector-alerts`.
+- **After a change to `alertmanager.yml`:** `docker compose up -d --force-recreate alertmanager` in
+  `observability/` (a single-file mount, like `prometheus.yml`).
+- **After a change to the alert rules:** `sh observability/tests/check_rules.sh --reload` (it lists the
+  active alerts at the end).
+- **Health:** `uv run python observability/tests/check_alerts.py` (nothing firing).
+- **What each alert means and what to do:** docs/runbook.md section 9.
 
 ## Sources
 

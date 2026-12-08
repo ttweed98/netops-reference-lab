@@ -1,0 +1,368 @@
+# yamllint disable rule:line-length
+# Unit tests for observability/prometheus/rules/alerts.yml (docs/07 M9, step h, H7). Run in CI and on the NUC:
+#   promtool test rules observability/prometheus/tests/alerts_test.yml   (pinned image: observability/tests/check_rules.sh)
+# The alerts read the evidence rows, so each test feeds netops_evidence rows directly (their own rules are
+# tested in evidence_test.yml). Every alert: fires after its `for:`, not before; a grey row never raises it
+# (only EvidenceStale); it resolves when the row is green again. Samples every 15 s.
+rule_files:
+  - ../rules/alerts.yml
+evaluation_interval: 15s
+tests:
+  - name: '1 BgpSessionDown: red for 2 min fires and resolves; a restart''s 75 s of red and a grey row never fire it'
+    interval: 15s
+    input_series:
+      - series: netops_evidence{check="bgp_session",device="dc-core-01",item="10.0.1.1",source="gnmi"}
+        values: 0x3 1x15 0x19
+      - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.2.3",source="gnmi"}
+        values: 0x3 1x4 0x30
+      - series: netops_evidence{check="bgp_session",device="br3-rtr-01",item="10.0.1.2",source="gnmi"}
+        values: 0x3 2x35
+    alert_rule_test:
+      - eval_time: 2m45s
+        alertname: BgpSessionDown
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: BgpSessionDown
+        exp_alerts:
+          - exp_labels:
+              check: bgp_session
+              device: dc-core-01
+              item: 10.0.1.1
+              source: gnmi
+              severity: critical
+            exp_annotations:
+              summary: 'dc-core-01: BGP session to 10.0.1.1 not Established'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 4m45s
+        alertname: BgpSessionDown
+        exp_alerts:
+          - exp_labels:
+              check: bgp_session
+              device: dc-core-01
+              item: 10.0.1.1
+              source: gnmi
+              severity: critical
+            exp_annotations:
+              summary: 'dc-core-01: BGP session to 10.0.1.1 not Established'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 6m
+        alertname: BgpSessionDown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: EvidenceStale
+        exp_alerts: []
+  - name: '2 BgpUpBfdDown: BFD red with BGP green fires after 1 min; with BGP red or grey it does not'
+    interval: 15s
+    input_series:
+      - series: netops_evidence{check="bfd",device="br4-rtr-01",item="10.0.2.6",source="eapi"}
+        values: 0x3 1x11 0x7
+      - series: netops_evidence{check="bgp_session",device="br4-rtr-01",item="10.0.2.6",source="gnmi"}
+        values: '0x23'
+      - series: netops_evidence{check="bfd",device="dc-core-02",item="10.0.2.7",source="eapi"}
+        values: 0x3 1x19
+      - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.2.7",source="gnmi"}
+        values: 0x3 1x19
+      - series: netops_evidence{check="bfd",device="br1-rtr-01",item="10.0.1.0",source="eapi"}
+        values: 0x3 1x19
+      - series: netops_evidence{check="bgp_session",device="br1-rtr-01",item="10.0.1.0",source="gnmi"}
+        values: 0x3 2x19
+    alert_rule_test:
+      - eval_time: 1m45s
+        alertname: BgpUpBfdDown
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: BgpUpBfdDown
+        exp_alerts:
+          - exp_labels:
+              check: bfd
+              device: br4-rtr-01
+              item: 10.0.2.6
+              source: eapi
+              severity: warning
+            exp_annotations:
+              summary: 'br4-rtr-01: BGP to 10.0.2.6 is up but its BFD session is down'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 5m
+        alertname: BgpUpBfdDown
+        exp_alerts: []
+  - name: '3 BootDriftManagement0 and ComplianceDrift: either drift sign; any feature; grey never'
+    interval: 15s
+    input_series:
+      - series: netops_evidence{check="mgmt_lldp",device="br4-rtr-01",item="Management0",source="gnmi"}
+        values: 0x3 1x35
+      - series: netops_evidence{check="compliance",device="br4-rtr-01",item="interfaces",source="golden config"}
+        values: 0x7 1x31
+      - series: netops_evidence{check="compliance",device="br2-rtr-01",item="ntp",source="golden config"}
+        values: 0x3 1x35
+      - series: netops_evidence{check="compliance",device="br3-rtr-01",item="interfaces",source="golden config"}
+        values: 0x3 2x35
+    alert_rule_test:
+      - eval_time: 2m45s
+        alertname: BootDriftManagement0
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: BootDriftManagement0
+        exp_alerts:
+          - exp_labels:
+              check: mgmt_lldp
+              device: br4-rtr-01
+              item: Management0
+              source: gnmi
+              severity: warning
+            exp_annotations:
+              summary: 'br4-rtr-01: Management0 has drifted from intent (mgmt_lldp); push the router'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 4m15s
+        alertname: BootDriftManagement0
+        exp_alerts:
+          - exp_labels:
+              check: mgmt_lldp
+              device: br4-rtr-01
+              item: Management0
+              source: gnmi
+              severity: warning
+            exp_annotations:
+              summary: 'br4-rtr-01: Management0 has drifted from intent (mgmt_lldp); push the router'
+              runbook: docs/runbook.md#9-alerts
+          - exp_labels:
+              check: compliance
+              device: br4-rtr-01
+              item: interfaces
+              source: golden config
+              severity: warning
+            exp_annotations:
+              summary: 'br4-rtr-01: Management0 has drifted from intent (compliance); push the router'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 5m45s
+        alertname: ComplianceDrift
+        exp_alerts: []
+      - eval_time: 6m15s
+        alertname: ComplianceDrift
+        exp_alerts:
+          - exp_labels:
+              check: compliance
+              device: br2-rtr-01
+              item: ntp
+              source: golden config
+              severity: warning
+            exp_annotations:
+              summary: 'br2-rtr-01: feature ntp does not match its intended config'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 7m15s
+        alertname: ComplianceDrift
+        exp_alerts:
+          - exp_labels:
+              check: compliance
+              device: br2-rtr-01
+              item: ntp
+              source: golden config
+              severity: warning
+            exp_annotations:
+              summary: 'br2-rtr-01: feature ntp does not match its intended config'
+              runbook: docs/runbook.md#9-alerts
+          - exp_labels:
+              check: compliance
+              device: br4-rtr-01
+              item: interfaces
+              source: golden config
+              severity: warning
+            exp_annotations:
+              summary: 'br4-rtr-01: feature interfaces does not match its intended config'
+              runbook: docs/runbook.md#9-alerts
+  - name: '4 EvidenceStale: grey 10 min fires (with or without a device); 9 min does not; green resolves'
+    interval: 15s
+    input_series:
+      - series: netops_evidence{check="port",device="br2-rtr-01",item="Ethernet1",source="gnmi"}
+        values: 0x3 2x43 0x11
+      - series: netops_evidence{check="source",item="tool ddi",source="collector"}
+        values: 0x3 2x55
+      - series: netops_evidence{check="bgp_session",device="br5-rtr-01",item="10.0.1.8",source="gnmi"}
+        values: 0x3 2x35 0x19
+    alert_rule_test:
+      - eval_time: 10m45s
+        alertname: EvidenceStale
+        exp_alerts: []
+      - eval_time: 11m15s
+        alertname: EvidenceStale
+        exp_alerts:
+          - exp_labels:
+              check: port
+              device: br2-rtr-01
+              item: Ethernet1
+              source: gnmi
+              severity: warning
+            exp_annotations:
+              summary: 'br2-rtr-01: port Ethernet1 has had no fresh reading for 10 minutes'
+              runbook: docs/runbook.md#9-alerts
+          - exp_labels:
+              check: source
+              item: tool ddi
+              source: collector
+              severity: warning
+            exp_annotations:
+              summary: source tool ddi has had no fresh reading for 10 minutes
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 13m
+        alertname: EvidenceStale
+        exp_alerts:
+          - exp_labels:
+              check: source
+              item: tool ddi
+              source: collector
+              severity: warning
+            exp_annotations:
+              summary: source tool ddi has had no fresh reading for 10 minutes
+              runbook: docs/runbook.md#9-alerts
+  - name: '5 KeaHaNotHotStandby, DdnsNameMissing, DdiCheckRed, BackupNotGreen: 5 min red; each item to one alert; grey to none'
+    interval: 15s
+    input_series:
+      - series: 'netops_evidence{check="ddi",device="dc-srv-01",item="kea dc-srv-01: HA",source="status-get at dc-srv-01"}'
+        values: 1x29
+      - series: 'netops_evidence{check="ddi",device="dc-srv-01",item="kea names: 10.2.10.10 name",source="lease4-get-all"}'
+        values: 1x29
+      - series: 'netops_evidence{check="ddi",device="dc-ns-01",item="ddns names on dc-ns-01: eth1-10.br2-host-01 A",source="A at dc-ns-01"}'
+        values: 1x29
+      - series: 'netops_evidence{check="ddi",device="dc-ns-01",item="dns data serials: lab.internal on dc-srv-02",source="SOA"}'
+        values: 1x29
+      - series: 'netops_evidence{check="ddi",device="dc-srv-02",item="kea dc-srv-02: HA",source="status-get at dc-srv-02"}'
+        values: 2x29
+      - series: 'netops_evidence{check="backups",device="br1-rtr-01",item="backup: in git",source="netops-lab-backups"}'
+        values: 0x3 1x25
+    alert_rule_test:
+      - eval_time: 4m45s
+        alertname: KeaHaNotHotStandby
+        exp_alerts: []
+      - eval_time: 4m45s
+        alertname: DdnsNameMissing
+        exp_alerts: []
+      - eval_time: 4m45s
+        alertname: DdiCheckRed
+        exp_alerts: []
+      - eval_time: 5m15s
+        alertname: KeaHaNotHotStandby
+        exp_alerts:
+          - exp_labels:
+              check: ddi
+              device: dc-srv-01
+              item: 'kea dc-srv-01: HA'
+              source: status-get at dc-srv-01
+              severity: critical
+            exp_annotations:
+              summary: 'kea dc-srv-01: HA: the Kea pair is not in hot-standby with its partner in touch'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 5m15s
+        alertname: DdnsNameMissing
+        exp_alerts:
+          - exp_labels:
+              check: ddi
+              device: dc-srv-01
+              item: 'kea names: 10.2.10.10 name'
+              source: lease4-get-all
+              severity: warning
+            exp_annotations:
+              summary: 'kea names: 10.2.10.10 name: a DHCP client is not named as intended'
+              runbook: docs/runbook.md#9-alerts
+          - exp_labels:
+              check: ddi
+              device: dc-ns-01
+              item: 'ddns names on dc-ns-01: eth1-10.br2-host-01 A'
+              source: A at dc-ns-01
+              severity: warning
+            exp_annotations:
+              summary: 'ddns names on dc-ns-01: eth1-10.br2-host-01 A: a DHCP client is not named as intended'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 5m15s
+        alertname: DdiCheckRed
+        exp_alerts:
+          - exp_labels:
+              check: ddi
+              device: dc-ns-01
+              item: 'dns data serials: lab.internal on dc-srv-02'
+              source: SOA
+              severity: warning
+            exp_annotations:
+              summary: 'dns data serials: lab.internal on dc-srv-02: DNS or DHCP does not match intent'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 5m45s
+        alertname: BackupNotGreen
+        exp_alerts: []
+      - eval_time: 6m15s
+        alertname: BackupNotGreen
+        exp_alerts:
+          - exp_labels:
+              check: backups
+              device: br1-rtr-01
+              item: 'backup: in git'
+              source: netops-lab-backups
+              severity: warning
+            exp_annotations:
+              summary: 'br1-rtr-01: backup check backup: in git failed'
+              runbook: docs/runbook.md#9-alerts
+  - name: '6 Dot1xPortUnauthorized, SupplicantNotAuthenticated: red 2 min fires; grey does not'
+    interval: 15s
+    input_series:
+      - series: netops_evidence{check="dot1x_port",device="br2-rtr-01",item="Ethernet3",source="eapi"}
+        values: 0x3 1x15
+      - series: netops_evidence{check="dot1x_port",device="br3-rtr-01",item="Ethernet3",source="eapi"}
+        values: 0x3 2x15
+      - series: netops_evidence{check="supplicant",device="br2-rtr-01",item="br2-host-01",source="supplicant"}
+        values: 0x3 1x15
+    alert_rule_test:
+      - eval_time: 2m45s
+        alertname: Dot1xPortUnauthorized
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: Dot1xPortUnauthorized
+        exp_alerts:
+          - exp_labels:
+              check: dot1x_port
+              device: br2-rtr-01
+              item: Ethernet3
+              source: eapi
+              severity: critical
+            exp_annotations:
+              summary: 'br2-rtr-01: 802.1X port Ethernet3 is not Authorized'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 2m45s
+        alertname: SupplicantNotAuthenticated
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: SupplicantNotAuthenticated
+        exp_alerts:
+          - exp_labels:
+              check: supplicant
+              device: br2-rtr-01
+              item: br2-host-01
+              source: supplicant
+              severity: critical
+            exp_annotations:
+              summary: 'br2-host-01 (behind br2-rtr-01): supplicant not AUTHENTICATED'
+              runbook: docs/runbook.md#9-alerts
+  - name: '7 SnoopingDrops: drops fire at once and clear 10 min after the last; flat counters and a reset never fire'
+    interval: 15s
+    input_series:
+      - series: netops_dhcp_snooping_requests_dropped_total{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",vlan="10"}
+        values: 0x8 0+1x4 4x60
+      - series: netops_dhcp_snooping_replies_dropped_total{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",vlan="10"}
+        values: '0x72'
+      - series: netops_dhcp_snooping_requests_dropped_total{instance="10.255.255.254:9810",job="collector",device="br2-rtr-01",vlan="20"}
+        values: 7x72
+      - series: netops_dhcp_snooping_replies_dropped_total{instance="10.255.255.254:9810",job="collector",device="br3-rtr-01",vlan="30"}
+        values: 9x20 0x52
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SnoopingDrops
+        exp_alerts: []
+      - eval_time: 3m30s
+        alertname: SnoopingDrops
+        exp_alerts:
+          - exp_labels:
+              device: br1-rtr-01
+              vlan: '10'
+              severity: warning
+            exp_annotations:
+              summary: 'br1-rtr-01: DHCP snooping dropped messages on VLAN 10'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 14m
+        alertname: SnoopingDrops
+        exp_alerts: []

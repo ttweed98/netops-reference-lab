@@ -1,0 +1,139 @@
+# yamllint disable rule:line-length
+# Alerts (docs/07 M9, §5, step h, decisions H1-H8, Tony, session 29). Unit tests:
+# observability/prometheus/tests/alerts_test.yml (promtool, run in CI, grey cases included).
+#
+# Almost every alert reads the evidence (netops_evidence, rules/evidence.yml), so an alert means
+# exactly what its red or grey row means, with the same intent, freshness and sources. Red rows
+# raise the alert for that check; grey rows raise EvidenceStale only (a grey row is "unknown",
+# never "down"). Every alert keeps the row's labels (check, device, item, source), and Alertmanager
+# groups by alertname and device: one file per alert and router in Downloads (H6).
+#
+# How long a condition must last (`for:`, H2) comes from what the proofs measured (docs/07 §15, §16):
+# a router restart makes red BGP rows for 60-75 s that clear by +90 s, so BGP waits 2 min and a
+# restart never pages; a Kea take-over takes about a minute; a restart's grey eAPI rows clear in
+# about 2 min, so EvidenceStale waits 10 min. The drift a restart leaves on Management0 does page.
+#
+# RadiusUnhealthy is not here (H3): nothing measures RADIUS health (FreeRADIUS drops anything but
+# a router before TLS); an outage shows as Dot1xPortUnauthorized and SupplicantNotAuthenticated at
+# the next re-authentication (within 1 h), and services/tests/check_radius.py covers it by hand.
+# BgpMaxRoutesLimit and LoginFailures read the syslog counts (M10) and join in step h piece 2.
+
+groups:
+  - name: netops_alerts
+    rules:
+      - alert: BgpSessionDown
+        expr: netops_evidence{check="bgp_session"} == 1
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $labels.device }}: BGP session to {{ $labels.item }} not Established'
+          runbook: docs/runbook.md#9-alerts
+
+      # BFD down on a session whose BGP is Established: the session has lost its fast failure
+      # detection (docs/03 §8: with BFD dropped, EOS brings BGP back up and BFD stays down).
+      - alert: BgpUpBfdDown
+        expr: |
+          (netops_evidence{check="bfd"} == 1)
+          and on(device, item)
+          (netops_evidence{check="bgp_session"} == 0)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.device }}: BGP to {{ $labels.item }} is up but its BFD session is down'
+          runbook: docs/runbook.md#9-alerts
+
+      # The boot drift (docs/02 §4.15): EOS rejects Management0's `no lldp` lines at every boot.
+      # Either sign raises it: a neighbour on Management0, or compliance `interfaces` red.
+      - alert: BootDriftManagement0
+        expr: |
+          (netops_evidence{check="mgmt_lldp"} == 1)
+          or
+          (netops_evidence{check="compliance", item="interfaces"} == 1)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.device }}: Management0 has drifted from intent ({{ $labels.check }}); push the router'
+          runbook: docs/runbook.md#9-alerts
+
+      - alert: ComplianceDrift
+        expr: netops_evidence{check="compliance"} == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.device }}: feature {{ $labels.item }} does not match its intended config'
+          runbook: docs/runbook.md#9-alerts
+
+      # Any row grey: its source has stopped answering or its result is past its freshness limit.
+      - alert: EvidenceStale
+        expr: netops_evidence == 2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ with $labels.device }}{{ . }}: {{ end }}{{ $labels.check }} {{ $labels.item }} has had no fresh reading for 10 minutes'
+          runbook: docs/runbook.md#9-alerts
+
+      - alert: BackupNotGreen
+        expr: netops_evidence{check="backups"} == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.device }}: backup check {{ $labels.item }} failed'
+          runbook: docs/runbook.md#9-alerts
+
+      - alert: KeaHaNotHotStandby
+        expr: |
+          netops_evidence{check="ddi", item=~"kea [^:]*: HA"} == 1
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $labels.item }}: the Kea pair is not in hot-standby with its partner in touch'
+          runbook: docs/runbook.md#9-alerts
+
+      - alert: DdnsNameMissing
+        expr: |
+          netops_evidence{check="ddi", item=~"kea names: .*|ddns names on .*"} == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.item }}: a DHCP client is not named as intended'
+          runbook: docs/runbook.md#9-alerts
+
+      # Every other DDI check (records on the secondaries, serials, reservations, leases), so no red
+      # DDI row goes unalerted (added in the build, session 29).
+      - alert: DdiCheckRed
+        expr: |
+          netops_evidence{check="ddi", item!~"kea [^:]*: HA|kea names: .*|ddns names on .*"} == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.item }}: DNS or DHCP does not match intent'
+          runbook: docs/runbook.md#9-alerts
+
+      - alert: Dot1xPortUnauthorized
+        expr: netops_evidence{check="dot1x_port"} == 1
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $labels.device }}: 802.1X port {{ $labels.item }} is not Authorized'
+          runbook: docs/runbook.md#9-alerts
+
+      - alert: SupplicantNotAuthenticated
+        expr: netops_evidence{check="supplicant"} == 1
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: '{{ $labels.item }} (behind {{ $labels.device }}): supplicant not AUTHENTICATED'
+          runbook: docs/runbook.md#9-alerts
+
+      # Any snooping drop in the last 10 minutes. The lab has no rogue DHCP server and every client
+      # is legitimate, so the measured counters stay at zero and any drop means something (H1).
+      # A router restart resets its counters; increase() counts a reset as a new start.
+      - alert: SnoopingDrops
+        expr: |
+          (sum by (device, vlan) (increase(netops_dhcp_snooping_requests_dropped_total[10m])) > 0)
+          or
+          (sum by (device, vlan) (increase(netops_dhcp_snooping_replies_dropped_total[10m])) > 0)
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.device }}: DHCP snooping dropped messages on VLAN {{ $labels.vlan }}'
+          runbook: docs/runbook.md#9-alerts

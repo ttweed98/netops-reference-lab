@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prometheus rules: syntax and unit tests with promtool from the pinned Prometheus image (docs/07 step f,
-# F6; the same commands run in CI), then, with --reload, Prometheus is told to read them again (SIGHUP)
+# F6, and step h's alerts; the same commands run in CI), then, with --reload, Prometheus is told to read them again (SIGHUP)
 # and asked which rule groups it loaded.
 #
 #   sh observability/tests/check_rules.sh            check config, check rules, test rules (read-only)
@@ -18,8 +18,8 @@ fail=0
 {
     echo "rules check $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "== promtool check config"; $PROMTOOL check config /etc/prometheus/prometheus.yml || fail=1
-    echo "== promtool check rules"; $PROMTOOL check rules /etc/prometheus/rules/evidence.yml || fail=1
-    echo "== promtool test rules"; $PROMTOOL test rules /etc/prometheus/tests/evidence_test.yml || fail=1
+    echo "== promtool check rules"; $PROMTOOL check rules /etc/prometheus/rules/evidence.yml /etc/prometheus/rules/alerts.yml || fail=1
+    echo "== promtool test rules"; $PROMTOOL test rules /etc/prometheus/tests/evidence_test.yml /etc/prometheus/tests/alerts_test.yml || fail=1
     if [ "${1:-}" = "--reload" ] && [ $fail -eq 0 ]; then
         echo "== reload (SIGHUP)"
         (cd "$TOP/observability" && docker compose kill -s SIGHUP prometheus) || fail=1
@@ -30,12 +30,15 @@ names = [g["name"] for g in groups]
 rules = [r for g in groups for r in g["rules"]]
 bad = [(r["name"], r.get("lastError")) for r in rules if r.get("health") != "ok"]
 print("groups:", names, "rules:", len(rules), "not ok:", bad)
-sys.exit(0 if "netops_evidence" in names and not bad else 1)' || fail=1
+sys.exit(0 if {"netops_evidence", "netops_alerts"} <= set(names) and not bad else 1)' || fail=1
         echo "== evidence rows by check and state"
         curl -s -G http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=count by (check) (netops_evidence == 0)' \
             | python3 -c 'import json,sys; print("green:", {r["metric"]["check"]: r["value"][1] for r in json.load(sys.stdin)["data"]["result"]})'
         curl -s -G http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=netops_evidence > 0' \
             | python3 -c 'import json,sys; [print("NOT GREEN", r["metric"], r["value"][1]) for r in json.load(sys.stdin)["data"]["result"]]'
+        echo "== alerts active (pending or firing)"
+        curl -s http://127.0.0.1:9090/api/v1/alerts \
+            | python3 -c 'import json,sys; a=json.load(sys.stdin)["data"]["alerts"]; [print(x["state"], x["labels"]) for x in a]; print(len(a), "active")'
     fi
     echo
     [ $fail -eq 0 ] && echo "Result: PASS" || echo "Result: FAIL"

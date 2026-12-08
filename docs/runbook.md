@@ -12,7 +12,8 @@ Contents: [1 Before you start](#1-before-you-start) ·
 [5 Health checks](#5-health-checks) ·
 [6 Routine operations](#6-routine-operations) ·
 [7 Credentials and rotation](#7-credentials-and-rotation) ·
-[8 Rules that keep the lab safe](#8-rules-that-keep-the-lab-safe)
+[8 Rules that keep the lab safe](#8-rules-that-keep-the-lab-safe) ·
+[9 Alerts](#9-alerts)
 
 ## 1. Before you start
 
@@ -131,7 +132,8 @@ All read-only unless noted. Scripts that write a report put it in the reports fo
 | `sh observability/tests/check_rules.sh` | promtool SUCCESS (without `--reload` it changes nothing) |
 | `uv run python -m collector ddi` / `backups` / `compliance` | 578 / 30 / 54 green |
 | `uv run python -m executor hosts --check`, `executor supplicants --check` | 7 green; 4 green, AUTHENTICATED |
-| `systemctl is-active netops-collector-exporter` | active |
+| `systemctl is-active netops-collector-exporter netops-collector-alerts` | active, active |
+| `uv run python observability/tests/check_alerts.py` | RESULT PASS: nothing firing |
 | `systemctl list-timers 'netops-*' --no-pager` | every timer with a LAST time |
 | `journalctl -u netops-cert-renewal -n 40 --no-pager -o cat` | the 05:47 run green |
 | `journalctl -u netops-lab-backup -n 12 --no-pager -o cat` | the 01:43 run GREEN |
@@ -204,3 +206,32 @@ All read-only unless noted. Scripts that write a report put it in the reports fo
   through `GNMIC_USERNAME` and `GNMIC_PASSWORD`.
 - **Never give `svc-collector` view on all Secrets Groups:** Golden Config would resolve
   every secret for it.
+
+## 9. Alerts
+
+Prometheus raises the alerts in `observability/prometheus/rules/alerts.yml`; Alertmanager sends
+each one to the receiver on the lab host (`netops-collector-alerts`), which leaves
+`alert-<time>-<alertname>-<device>-FIRING.txt` in the reports folder, and `-RESOLVED.txt` once every
+alert of that group has cleared (up to 5 minutes later). A still-firing alert is sent again once a
+day. Each file names the evidence row behind the alert (check, device, item, source); open the
+Evidence dashboard for its history. Design: docs/07 §5 and §17.
+
+| Alert | Waits | Means | Do |
+|---|---|---|---|
+| `BgpSessionDown` | 2 min | an expected BGP session is not Established | `executor diff` on both routers; the port, cable and BFD rows of the same link; a fault test left behind? |
+| `BgpUpBfdDown` | 1 min | BGP is up but its BFD session is down: no fast failure detection | check both ends' BFD and the CP-ACL; `executor diff` on both |
+| `BootDriftManagement0` | 2 min | Management0 has an LLDP neighbour, or compliance `interfaces` is red: the boot drift | `executor diff`, then push the router (it clears about 4 minutes after the push) |
+| `ComplianceDrift` | 5 min | a feature's backup does not match its intended config | `executor diff`; push, or fix intent if the change was wanted |
+| `EvidenceStale` | 10 min | a row has had no fresh reading: its source stopped or a result is past its limit | the source rows on the Evidence dashboard; `systemctl is-active netops-collector-exporter`; `docker compose ps` in `observability/` |
+| `BackupNotGreen` | 5 min | a backup check failed (login, attempt, age, a secret, or not in Git) | `uv run python -m collector backups`; docs/06 |
+| `KeaHaNotHotStandby` | 5 min | the Kea pair is not hot-standby with its partner in touch | `sh services/tests/check_kea.sh`; the Kea containers |
+| `DdnsNameMissing` | 5 min | a DHCP client is not named in DNS as intended | `uv run python -m collector ddi`; the D2 containers |
+| `DdiCheckRed` | 5 min | another DNS or DHCP check failed (records, serials, reservations, leases) | `uv run python -m collector ddi` |
+| `Dot1xPortUnauthorized` | 2 min | an 802.1X port is not Authorized | `uv run python -m executor supplicants --check`; `check_radius.py` |
+| `SupplicantNotAuthenticated` | 2 min | a branch host's supplicant is not AUTHENTICATED | as above |
+| `SnoopingDrops` | at once | DHCP snooping dropped messages in the last 10 minutes | which VLAN; a DHCP server or relay where none should be |
+
+What an alert should do is proven by fault tests (docs/07 §17): start
+`uv run python observability/tests/check_alerts.py --watch <seconds> --expect <Alert>@<device>,...`
+first, then the fault; it checks that exactly those alerts fire, leave their files and resolve.
+Without `--watch` it lists what is active now and passes when nothing is firing.

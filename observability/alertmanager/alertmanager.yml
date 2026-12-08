@@ -1,14 +1,23 @@
-# Alertmanager (docs/07 M9; step d). Pinned and running with one receiver that delivers
-# nothing: no alerting rule exists yet. Step h adds the webhook receiver on the lab host that
-# leaves alert-<time>-<name>-FIRING.txt / -RESOLVED.txt in Downloads. No outside notification
-# service, ever (M9).
+# Alertmanager (docs/07 M9; step d, routed in step h, H6). Every alert goes to one receiver: the
+# webhook on the lab host (`python -m collector alert-receiver`, systemd netops-collector-alerts),
+# which leaves alert-<time>-<alertname>-<device>-FIRING.txt / -RESOLVED.txt in Downloads, the same
+# way the timers report anything not green. No outside notification service, ever (M9).
+#
+# One notification group per alert and router (group_by), so one file per alert and router. A new
+# alert waits 30 s for others of its group; a group sends at most every 5 min, and repeats a still
+# firing alert once a day, so Downloads never fills up; a group that has fully cleared sends one
+# resolved notice.
 
 route:
-  receiver: none
+  receiver: lab-files
   group_by: [alertname, device]
   group_wait: 30s
   group_interval: 5m
-  repeat_interval: 4h
+  repeat_interval: 24h
 
 receivers:
-  - name: none
+  - name: lab-files
+    webhook_configs:
+      - url: http://10.255.255.254:9811/alert   # the lab host on netops-mgmt (topology/lab.clab.yml)
+        send_resolved: true
+        max_alerts: 0                          # every alert of the group in the file

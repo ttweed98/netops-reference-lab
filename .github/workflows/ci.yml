@@ -54,8 +54,8 @@ jobs:
         run: |
           IMAGE=prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
           RUN="docker run --rm --entrypoint promtool -v $PWD/observability/prometheus:/etc/prometheus:ro $IMAGE"
-          $RUN check rules /etc/prometheus/rules/evidence.yml
-          $RUN test rules /etc/prometheus/tests/evidence_test.yml
+          $RUN check rules /etc/prometheus/rules/evidence.yml /etc/prometheus/rules/alerts.yml
+          $RUN test rules /etc/prometheus/tests/evidence_test.yml /etc/prometheus/tests/alerts_test.yml
 
       - name: No secrets anywhere in history (gitleaks, pinned and checksum-verified)
         run: sh tests/gitleaks.sh history
