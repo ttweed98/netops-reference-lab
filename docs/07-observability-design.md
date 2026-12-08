@@ -478,6 +478,64 @@ done in v1.
 Also: the exporter's unit gains `SuccessExitStatus=143` (a stop's SIGTERM, which uv answers with 143,
 was logged as `Failed`; a crash still counts).
 
+## 15. Step f: the evidence (built 2026-12-08; proofs below)
+
+**What it is.** Prometheus recording rules (`observability/prometheus/rules/evidence.yml`) join
+gnmic's telemetry, the exporter's intent and readings, and the tools' results into one metric:
+
+```
+netops_evidence{check, device, item, source}                    0 green, 1 red, 2 grey
+netops_evidence_read_time_seconds{check, device, item, source}  when the reading was taken (green and red rows)
+```
+
+The **Evidence** dashboard (`observability/grafana/dashboards/evidence.json`) shows the counts, every
+row with grey and red first, the age of each reading, and each router's `config_version`; every run is
+an annotation, on this dashboard and on "Router (telemetry)", whose queries now name metrics exactly
+(no regex on `__name__`) and which gains its router's evidence table.
+
+### Decisions (Tony, session 26; all as recommended)
+
+| # | Decision |
+|---|---|
+| F1 | One series per check, the state as its value (0/1/2), plus a read-time series with the same labels. Amends section 4's sketch, which had the state as a label (D1: a state label leaves the old series behind) |
+| F2 | Every row comes from intent: an intended item without a fresh reading is grey, never missing. Rows are intent as served in the last hour (`last_over_time`), so a stopped exporter leaves grey rows, not an empty table. Source rows (`check="source"`: each scrape, gnmic per router, eAPI per router and command, each supplicant, intent, each tool, run records) are always there. Limits: telemetry 90 s (below), eAPI and supplicants 90 s, intent and run records 660 s, DDI 1800 s, backups 7200 s |
+| F3 | Checks: `bgp_session`, `bfd`, `port` (Management0 included), `cable`, `mgmt_lldp`, `dot1x_port`, `supplicant`, `ddi` and `backups` (each tool check passed through with its own source; item = "group: check"), and the source rows. Compliance joins in step g, max routes in step h |
+| F4 | BFD: one row per eBGP session end (16); up green; down or not listed red while the peer is Active; grey otherwise. The cores' iBGP has no BFD (docs/03) and no row |
+| F5 | No `cable` row for a cable to an Alpine host or server: they send no LLDP. Their side is covered by `ddi`, `dot1x_port` and `supplicant` |
+| F6 | `promtool test rules` unit tests (`observability/prometheus/tests/evidence_test.yml`: all green; each fault red, alone; not live, stale or expected down grey; the exporter stopped) **in CI now**, from the pinned Prometheus image; on the NUC `observability/tests/check_rules.sh`. Rules load on a SIGHUP (`--reload`) |
+| F7 | The Evidence dashboard as above; "Router (telemetry)" moved onto exact names and the rules (closes AA.10's regex item) |
+| F8 | Red proofs: `brlink 4` (not `link`, which faults dc-core-01) and `bfd 4`, each held with `bgp_fault_check.py --hold`, watched by `observability/tests/check_evidence.py --watch` |
+| F9 | An unreachable router: `docker pause` br4, watched the same way |
+
+**A live source without a reading for an intended item is red; a source that is not live is grey.**
+A router is live for telemetry while gnmic's session is up **and** its sampled CPU series exists:
+on-change values never expire in gnmic (D1), so a paused router would otherwise keep looking
+Established; sampled values expire 90 s after the last sample, which is the telemetry limit. EOS names
+LLDP neighbours by their full name (`dc-core-01.mgmt.netops.internal`); the rules compare the name before
+the first dot. The supplicant reading carries only its host; it joins its router through the 802.1X intent.
+
+**Expected rows from the fixtures** (`check_evidence.py`, offline test): 18 BGP session ends, 16 BFD,
+50 ports, 18 router-to-router cable ends, 6 Management0 rows, 4 802.1X ports, 4 supplicants; plus the
+DDI and backup checks as the tools report them, and the source rows.
+
+### The proofs and what each must show (section 8 criteria 1 and 3)
+
+| Proof | Must | May also (true elsewhere) | Then |
+|---|---|---|---|
+| `brlink 4` held 150 s | exactly 8 red: br4 Et1 and dc-core-01 Et4 ports, both BGP ends, both BFD ends, both cable rows of that link | nothing | all green |
+| `bfd 4` held 150 s | exactly 2 red: the BFD ends of br4 <-> dc-core-02 | that session's two BGP ends red (BFD ends it; EOS brings BGP back while BFD stays down) | all green |
+| `docker pause` br4, 150 s | every live check of br4 grey, none green (its BGP, BFD, ports, cables, Management0 LLDP, 802.1X port, gnmi and eAPI sources) | the cores' BGP, BFD and cable rows for br4 red; br4's host supplicant red | all green |
+
+Nothing else may turn red or grey during a proof. Tool results (DDI, backups) keep their verdict until
+their next run, within their limit: the pause proof avoids minute 23 (the backup timer).
+
+### Runbook
+
+- **After a change to the rules:** `sh observability/tests/check_rules.sh --reload` (promtool check and
+  test from the pinned image, then SIGHUP; the rules folder is a directory mount, so no recreate).
+- **Health:** `uv run python observability/tests/check_evidence.py` (every row green, counts as the fixtures).
+- **Dashboards** reload from the repo within 60 s (provisioning); nothing to restart.
+
 ## Sources
 
 - NAF Framework: https://reference.networkautomation.forum/Framework/Framework/

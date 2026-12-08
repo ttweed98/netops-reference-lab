@@ -94,7 +94,10 @@ sessions Established again, and every router's running and startup config hashes
 equal to before. Logs in as svc-executor over eAPI, TLS verified against the lab root.
 
 Usage (from the repo's top folder):
-    uv run python tests/ceos/bgp_fault_check.py <test> [site]      (site 1-4, default 1)
+    uv run python tests/ceos/bgp_fault_check.py <test> [site] [--hold S]   (site 1-4, default 1)
+--hold S keeps the fault S seconds after its effect is checked, before the abort (EOS's timer is set
+S + 90 s longer), so the evidence (docs/07 step f) has time to show it: eAPI is read every 30 s and
+an LLDP neighbour that has gone leaves within 90 s. Watch it with observability/tests/check_evidence.py.
 Writes /mnt/c/Users/tonyt/Downloads/bgp-fault-<test>-br<N>.txt and .json
 """
 
@@ -771,6 +774,13 @@ def recover(lab, test, n, extra=None):
 
 
 def main():
+    hold = 0
+    if "--hold" in sys.argv:
+        i = sys.argv.index("--hold")
+        hold = int(sys.argv[i + 1])
+        del sys.argv[i:i + 2]
+        if not 0 < hold <= 600:
+            sys.exit("--hold: 1 to 600 seconds")
     if len(sys.argv) < 2 or sys.argv[1] not in TESTS:
         sys.exit(f"usage: bgp_fault_check.py {'|'.join(TESTS)} [site 1-4]")
     test = sys.argv[1]
@@ -794,6 +804,9 @@ def main():
         sys.exit(f"refused: not all 9 sessions Established ({sum(v == 'Established' for v in est.values())} of {len(est)} endpoints)")
     log("  all 9 sessions Established (18 endpoints)")
     faults, timer_s, extra = build(lab, test, n, noop_router)
+    if hold and faults:
+        timer_s = max(timer_s, hold + 90)
+        record["hold_s"] = hold
     for target, _ in faults:
         if lab.pending(target):
             sys.exit(f"refused: {target} has a config session pending")
@@ -824,6 +837,9 @@ def main():
             log("### read-only test: nothing is configured")
         log("### effect")
         effect(lab, test, n, t_commit, extra)
+        if hold and faults:
+            log(f"### holding the fault {hold} s (--hold), then the abort")
+            time.sleep(hold)
     except Exception as err:
         check("test ran to the end", False, f"{type(err).__name__}: {err}")
     finally:

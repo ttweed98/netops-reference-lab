@@ -1,0 +1,420 @@
+# The evidence: every check as green, red or grey (docs/07 §4, step f, decisions F1-F5, Tony,
+# session 26). Unit tests: observability/prometheus/tests/evidence_test.yml (promtool, run in CI).
+#
+#   netops_evidence{check, device, item, source}                    0 green, 1 red, 2 grey
+#   netops_evidence_read_time_seconds{check, device, item, source}  when the reading was taken
+#                                                                   (green and red rows only)
+#
+# One series per check with the state as its value (F1): a state kept as a label would leave the
+# old state's series behind (docs/07 §13, D1). Every row comes from intent (F2): an intended item
+# with no fresh reading is grey, never missing and never green. The row set is intent as served
+# in the last hour (last_over_time), so a stopped exporter leaves grey rows, not an empty table.
+#
+# Freshness (F2):
+#   telemetry   a router is live while gnmic's session to it is up AND its sampled CPU series
+#               exists. Sampled values expire 90 s after the last sample (gnmic prom-sample);
+#               on-change values never expire there (D1), so they are trusted only while the
+#               router is live. Limit: 90 s.
+#   eAPI        read within 90 s (netops_eapi_read_time_seconds keeps the last SUCCESS only).
+#   supplicant  read within 90 s.
+#   intent      read from Nautobot within 660 s (2 cycles + 60 s), exporter scraped.
+#   tools       DDI result younger than 1800 s, backups younger than 7200 s (2 x the timer, E8).
+#
+# A live source that has no reading for an intended item makes the row RED (the router answers
+# and the session, port or neighbour is not there); a source that is not live makes it GREY.
+#
+# Checks: bgp_session, bfd (eBGP only: the cores' iBGP has none, docs/03), port (every physical
+# port and Management0), cable (router to router: the Alpine hosts and servers send no LLDP, F5;
+# their side is covered by ddi, dot1x_port and supplicant), mgmt_lldp (no neighbour on
+# Management0: the boot drift), dot1x_port, supplicant, ddi and backups (each tool check passed
+# through with its own source), and source rows (check="source": each scrape, gnmic per router,
+# eAPI per router and command, each supplicant, intent, each tool, config_version), green or grey.
+# Compliance joins in step g, max routes in step h.
+
+groups:
+  - name: netops_evidence
+    rules:
+      # ---- inputs: freshness ------------------------------------------------------------------
+      - record: netops:intent_ok
+        expr: |
+          vector(1)
+          and on() ((time() - max(netops_intent_read_time_seconds)) < 660)
+          and on() (max(up{job="collector"}) == 1)
+
+      - record: netops:telemetry_ok
+        expr: |
+          (max by (device) (label_replace(gnmic_target_up, "device", "$1", "name", "(.+)")) == 1)
+          and on(device)
+          max by (device) (label_replace(gnmi_system_cpus_cpu_state_total_instant, "device", "$1", "source", "(.+)"))
+          and on()
+          (min(up{job=~"gnmic|gnmic-state|gnmic-sample|gnmic-lldp"}) == 1)
+
+      - record: netops:telemetry_read_time_seconds
+        expr: |
+          max by (device) (label_replace(timestamp(gnmi_system_cpus_cpu_state_total_instant), "device", "$1", "source", "(.+)"))
+
+      - record: netops:eapi_ok
+        expr: |
+          max by (device, command) ((time() - netops_eapi_read_time_seconds) < 90) * 0 + 1
+
+      - record: netops:supplicant_ok
+        expr: |
+          max by (item) (label_replace((time() - netops_supplicant_read_time_seconds) < 90, "item", "$1", "host", "(.+)")) * 0 + 1
+
+      # ---- inputs: intent as rows ({device, item}; rows_* = served in the last hour) -------------
+      - record: netops:rows_router
+        expr: max by (device) (last_over_time(netops_intent_router[1h]))
+
+      - record: netops:rows_bgp
+        expr: |
+          max by (device, item, peer_device) (
+            label_replace(last_over_time(netops_intent_bgp_session[1h]), "item", "$1", "peer", "(.+)"))
+
+      - record: netops:active_bgp
+        expr: |
+          max by (device, item) (label_replace(netops_intent_bgp_session{peer_status="Active"}, "item", "$1", "peer", "(.+)"))
+
+      # the cores' iBGP: both ends are dc-core routers (no BFD on it, docs/03)
+      - record: netops:rows_ibgp
+        expr: |
+          max by (device, item) (
+            netops:rows_bgp
+            and on(device) max by (device) (last_over_time(netops_intent_router{role="dc-core"}[1h]))
+            and on(peer_device) max by (peer_device) (
+              label_replace(last_over_time(netops_intent_router{role="dc-core"}[1h]), "peer_device", "$1", "device", "(.+)"))
+          )
+
+      - record: netops:rows_port
+        expr: max by (device, item) (label_replace(last_over_time(netops_intent_port_enabled[1h]), "item", "$1", "interface", "(.+)"))
+
+      - record: netops:intent_port
+        expr: max by (device, item) (label_replace(netops_intent_port_enabled, "item", "$1", "interface", "(.+)"))
+
+      - record: netops:rows_cable
+        expr: |
+          max by (device, item, peer_device, peer_interface) (
+            label_replace(last_over_time(netops_intent_cable[1h]), "item", "$1", "interface", "(.+)")
+            and on(peer_device) max by (peer_device) (label_replace(last_over_time(netops_intent_router[1h]), "peer_device", "$1", "device", "(.+)"))
+          )
+
+      - record: netops:intent_cable
+        expr: |
+          max by (device, item, peer_device, peer_interface) (
+            label_replace(netops_intent_cable, "item", "$1", "interface", "(.+)")
+            and on(peer_device) max by (peer_device) (label_replace(netops_intent_router, "peer_device", "$1", "device", "(.+)"))
+          )
+
+      - record: netops:rows_dot1x
+        expr: max by (device, item) (label_replace(last_over_time(netops_intent_dot1x_port[1h]), "item", "$1", "interface", "(.+)"))
+
+      - record: netops:intent_dot1x
+        expr: max by (device, item) (label_replace(netops_intent_dot1x_port, "item", "$1", "interface", "(.+)"))
+
+      - record: netops:rows_supplicant
+        expr: max by (device, item) (label_replace(last_over_time(netops_intent_dot1x_port[1h]), "item", "$1", "host", "(.+)"))
+
+      - record: netops:intent_supplicant
+        expr: max by (device, item) (label_replace(netops_intent_dot1x_port, "item", "$1", "host", "(.+)"))
+
+      # ---- inputs: telemetry as {device, item} ----------------------------------------------------
+      - record: netops:obs_bgp
+        expr: |
+          max by (device, item) (label_replace(label_replace(
+            gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state,
+            "device", "$1", "source", "(.+)"), "item", "$1", "neighbor_neighbor_address", "(.+)"))
+
+      - record: netops:obs_admin
+        expr: |
+          max by (device, item) (label_replace(label_replace(gnmi_interfaces_interface_state_admin_status,
+            "device", "$1", "source", "(.+)"), "item", "$1", "interface_name", "(.+)"))
+
+      - record: netops:obs_oper
+        expr: |
+          max by (device, item) (label_replace(label_replace(gnmi_interfaces_interface_state_oper_status,
+            "device", "$1", "source", "(.+)"), "item", "$1", "interface_name", "(.+)"))
+
+      # any LLDP neighbour on a port
+      - record: netops:obs_lldp_any
+        expr: |
+          max by (device, item) (label_replace(label_replace(gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name,
+            "device", "$1", "source", "(.+)"), "item", "$1", "interface_name", "(.+)"))
+
+      # the neighbour each port sees: its name without the domain (EOS sends the FQDN), its port
+      - record: netops:obs_lldp
+        expr: |
+          max by (device, item, peer_device, peer_interface) (
+            max by (device, item, neighbor_id, peer_device) (label_replace(label_replace(label_replace(
+              gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name,
+              "device", "$1", "source", "(.+)"), "item", "$1", "interface_name", "(.+)"), "peer_device", "$1", "system_name", "([^.]+).*"))
+            * on(device, item, neighbor_id) group_left(peer_interface)
+            max by (device, item, neighbor_id, peer_interface) (label_replace(label_replace(label_replace(
+              gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id,
+              "device", "$1", "source", "(.+)"), "item", "$1", "interface_name", "(.+)"), "peer_interface", "$1", "port_id", "(.+)"))
+          )
+
+      # ---- the evidence ------------------------------------------------------------------------
+      # BGP session: Established (6) green; anything else, or not there, red; peer not Active
+      # (expected down, docs/02 §4.7), router not live or intent stale: grey.
+      - record: netops_evidence
+        labels: {check: bgp_session, source: gnmi}
+        expr: |
+          max by (device, item) (
+            (
+              (
+                ((netops:obs_bgp != bool 6) and on(device, item) netops:active_bgp)
+                or on(device, item)
+                (netops:active_bgp * 0 + 1)
+              )
+              and on(device) netops:telemetry_ok
+              and on() netops:intent_ok
+            )
+            or on(device, item)
+            (netops:rows_bgp * 0 + 2)
+          )
+
+      # BFD (F4): one row per eBGP session end; BFD up green, down or not listed red while the peer
+      # is Active; grey otherwise. A link failure turns BGP and BFD red; the bfd test, BFD alone.
+      - record: netops_evidence
+        labels: {check: bfd, source: eapi}
+        expr: |
+          max by (device, item) (
+            (
+              (
+                ((1 - max by (device, item) (label_replace(netops_bfd_peer_up, "item", "$1", "peer", "(.+)")))
+                  and on(device, item) (netops:active_bgp unless on(device, item) netops:rows_ibgp))
+                or on(device, item)
+                ((netops:active_bgp unless on(device, item) netops:rows_ibgp) * 0 + 1)
+              )
+              and on(device) netops:eapi_ok{command="bfd"}
+              and on() netops:intent_ok
+            )
+            or on(device, item)
+            ((netops:rows_bgp unless on(device, item) netops:rows_ibgp) * 0 + 2)
+          )
+
+      # Port: enabled = admin up and oper up; disabled = admin down (a port the container lacks
+      # reports admin down and no oper state). Otherwise red.
+      - record: netops_evidence
+        labels: {check: port, source: gnmi}
+        expr: |
+          max by (device, item) (
+            (
+              (
+                ((1 - (netops:obs_admin == bool 1) * (netops:obs_oper == bool 1)) and on(device, item) (netops:intent_port == 1))
+                or on(device, item)
+                ((netops:obs_admin != bool 2) and on(device, item) (netops:intent_port == 0))
+                or on(device, item)
+                (netops:intent_port * 0 + 1)
+              )
+              and on(device) netops:telemetry_ok
+              and on() netops:intent_ok
+            )
+            or on(device, item)
+            (netops:rows_port * 0 + 2)
+          )
+
+      # Cable: the LLDP neighbour on the port is the cabled router and port (router to router).
+      - record: netops_evidence
+        labels: {check: cable, source: gnmi}
+        expr: |
+          max by (device, item) (
+            (
+              (
+                (netops:intent_cable * 0 and on(device, item, peer_device, peer_interface) netops:obs_lldp)
+                or on(device, item)
+                (netops:intent_cable * 0 + 1)
+              )
+              and on(device) netops:telemetry_ok
+              and on() netops:intent_ok
+            )
+            or on(device, item)
+            (netops:rows_cable * 0 + 2)
+          )
+
+      # No LLDP neighbour on Management0 (decision of session 1; a boot drops the lines: docs/02 §4.15).
+      - record: netops_evidence
+        labels: {check: mgmt_lldp, source: gnmi, item: Management0}
+        expr: |
+          max by (device) (
+            (
+              (
+                (max by (device) (netops:obs_lldp_any{item="Management0"}) * 0 + 1)
+                or on(device)
+                (max by (device) (netops_intent_router) * 0)
+              )
+              and on(device) netops:telemetry_ok
+              and on() netops:intent_ok
+            )
+            or on(device)
+            (netops:rows_router * 0 + 2)
+          )
+
+      # 802.1X: the port authorized, where the router enforces 802.1X.
+      - record: netops_evidence
+        labels: {check: dot1x_port, source: eapi}
+        expr: |
+          max by (device, item) (
+            (
+              (
+                ((1 - max by (device, item) (label_replace(netops_dot1x_port_authorized, "item", "$1", "interface", "(.+)")))
+                  and on(device, item) netops:intent_dot1x)
+                or on(device, item)
+                (netops:intent_dot1x * 0 + 1)
+              )
+              and on(device) netops:eapi_ok{command="dot1x"}
+              and on() netops:intent_ok
+            )
+            or on(device, item)
+            (netops:rows_dot1x * 0 + 2)
+          )
+
+      # The host behind that port: its supplicant AUTHENTICATED (device = the router it is behind).
+      - record: netops_evidence
+        labels: {check: supplicant, source: supplicant}
+        expr: |
+          max by (device, item) (
+            (
+              (
+                (netops:intent_supplicant * 0 + on(item) group_left()
+                  (1 - max by (item) (label_replace(netops_supplicant_authenticated, "item", "$1", "host", "(.+)"))))
+                or on(device, item)
+                (netops:intent_supplicant * 0 + 1)
+              )
+              and on(item) netops:supplicant_ok
+              and on() netops:intent_ok
+            )
+            or on(device, item)
+            (netops:rows_supplicant * 0 + 2)
+          )
+
+      # The check tools, each check passed through (item = "<group>: <check>", source as the tool
+      # says); grey when the tool's latest result is older than twice its timer interval.
+      - record: netops_evidence
+        labels: {check: ddi}
+        expr: |
+          max by (device, item, source) (
+            (
+              label_join(netops_check_status{tool="ddi"}, "item", ": ", "group", "check")
+              and on() ((time() - max(netops_tool_run_time_seconds{tool="ddi"})) < 1800)
+              and on() (max(up{job="collector"}) == 1)
+            )
+            or on(device, item, source)
+            (label_join(last_over_time(netops_check_status{tool="ddi"}[1h]), "item", ": ", "group", "check") * 0 + 2)
+          )
+
+      - record: netops_evidence
+        labels: {check: backups}
+        expr: |
+          max by (device, item, source) (
+            (
+              label_join(netops_check_status{tool="backups"}, "item", ": ", "group", "check")
+              and on() ((time() - max(netops_tool_run_time_seconds{tool="backups"})) < 7200)
+              and on() (max(up{job="collector"}) == 1)
+            )
+            or on(device, item, source)
+            (label_join(last_over_time(netops_check_status{tool="backups"}[1h]), "item", ": ", "group", "check") * 0 + 2)
+          )
+
+      # ---- source rows: green when the source is answering, grey when not ------------------------
+      - record: netops_evidence
+        labels: {check: source, source: prometheus}
+        expr: max by (item) (label_replace(up, "item", "scrape $1", "job", "(.+)")) * -2 + 2
+
+      - record: netops_evidence
+        labels: {check: source, source: gnmic, item: gnmi session and samples}
+        expr: |
+          max by (device) ((netops:telemetry_ok * 0) or on(device) (netops:rows_router * 0 + 2))
+
+      - record: netops_evidence
+        labels: {check: source, source: eapi}
+        expr: |
+          max by (device, item) (label_replace(
+            (netops:eapi_ok * 0) or on(device, command) (max by (device, command) (last_over_time(netops_eapi_read_time_seconds[1h])) * 0 + 2),
+            "item", "eapi $1", "command", "(.+)"))
+
+      - record: netops_evidence
+        labels: {check: source, source: supplicant}
+        expr: |
+          max by (item) (label_replace(
+            (netops:supplicant_ok * 0)
+            or on(item)
+            (max by (item) (label_replace(last_over_time(netops_supplicant_read_time_seconds[1h]), "item", "$1", "host", "(.+)")) * 0 + 2),
+            "item", "supplicant $1", "item", "(.+)"))
+
+      - record: netops_evidence
+        labels: {check: source, source: collector, item: intent from nautobot}
+        expr: (netops:intent_ok * 0) or on() vector(2)
+
+      - record: netops_evidence
+        labels: {check: source, source: collector, item: tool ddi}
+        expr: |
+          (vector(0) and on() ((time() - max(netops_tool_run_time_seconds{tool="ddi"})) < 1800) and on() (max(up{job="collector"}) == 1))
+          or on() vector(2)
+
+      - record: netops_evidence
+        labels: {check: source, source: collector, item: tool backups}
+        expr: |
+          (vector(0) and on() ((time() - max(netops_tool_run_time_seconds{tool="backups"})) < 7200) and on() (max(up{job="collector"}) == 1))
+          or on() vector(2)
+
+      - record: netops_evidence
+        labels: {check: source, source: collector, item: run records}
+        expr: |
+          (vector(0) and on() (max(netops_config_version_read_ok) == 1)
+                     and on() ((time() - max(netops_config_version_read_time_seconds)) < 660))
+          or on() vector(2)
+
+      # ---- read times (green and red rows; a grey row has no reading to date) ------------------
+      - record: netops_evidence_read_time_seconds
+        labels: {check: bgp_session, source: gnmi}
+        expr: |
+          max by (device, item) (netops_evidence{check="bgp_session"} < 2) * 0
+          + on(device) group_left() netops:telemetry_read_time_seconds
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: port, source: gnmi}
+        expr: |
+          max by (device, item) (netops_evidence{check="port"} < 2) * 0
+          + on(device) group_left() netops:telemetry_read_time_seconds
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: cable, source: gnmi}
+        expr: |
+          max by (device, item) (netops_evidence{check="cable"} < 2) * 0
+          + on(device) group_left() netops:telemetry_read_time_seconds
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: mgmt_lldp, source: gnmi}
+        expr: |
+          max by (device, item) (netops_evidence{check="mgmt_lldp"} < 2) * 0
+          + on(device) group_left() netops:telemetry_read_time_seconds
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: bfd, source: eapi}
+        expr: |
+          max by (device, item) (netops_evidence{check="bfd"} < 2) * 0
+          + on(device) group_left() max by (device) (netops_eapi_read_time_seconds{command="bfd"})
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: dot1x_port, source: eapi}
+        expr: |
+          max by (device, item) (netops_evidence{check="dot1x_port"} < 2) * 0
+          + on(device) group_left() max by (device) (netops_eapi_read_time_seconds{command="dot1x"})
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: supplicant, source: supplicant}
+        expr: |
+          max by (device, item) (netops_evidence{check="supplicant"} < 2) * 0
+          + on(item) group_left() max by (item) (label_replace(netops_supplicant_read_time_seconds, "item", "$1", "host", "(.+)"))
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: ddi}
+        expr: |
+          max by (device, item, source) (label_join(netops_check_read_time_seconds{tool="ddi"}, "item", ": ", "group", "check"))
+          and on(device, item, source) (netops_evidence{check="ddi"} < 2)
+
+      - record: netops_evidence_read_time_seconds
+        labels: {check: backups}
+        expr: |
+          max by (device, item, source) (label_join(netops_check_read_time_seconds{tool="backups"}, "item", ": ", "group", "check"))
+          and on(device, item, source) (netops_evidence{check="backups"} < 2)

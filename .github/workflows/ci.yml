@@ -49,5 +49,13 @@ jobs:
       - name: Executor unit tests (offline, no device)
         run: uv run pytest -q
 
+      - name: Prometheus rules are valid and pass their unit tests (promtool from the pinned image)
+        # docs/07 step f, F6: the same image and commands as observability/tests/check_rules.sh on the NUC
+        run: |
+          IMAGE=prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+          RUN="docker run --rm --entrypoint promtool -v $PWD/observability/prometheus:/etc/prometheus:ro $IMAGE"
+          $RUN check rules /etc/prometheus/rules/evidence.yml
+          $RUN test rules /etc/prometheus/tests/evidence_test.yml
+
       - name: No secrets anywhere in history (gitleaks, pinned and checksum-verified)
         run: sh tests/gitleaks.sh history

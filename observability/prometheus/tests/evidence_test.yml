@@ -1,0 +1,819 @@
+# yamllint disable rule:line-length
+# (gnmic's metric names alone are about 100 characters; a series with its labels can't be wrapped)
+# Unit tests for observability/prometheus/rules/evidence.yml (docs/07 step f, F6). Run in CI and on the NUC:
+#   promtool test rules observability/prometheus/tests/evidence_test.yml   (pinned image: observability/tests/check_rules.sh)
+# A small world (br1 and both cores, every source live), then: 1 all green; 2 each fault red, alone;
+# 3 not live, stale or expected down: grey, never green or red; 4 the exporter stopped: rows kept, grey.
+rule_files:
+  - ../rules/evidence.yml
+evaluation_interval: 15s
+tests:
+  - name: '1 all green: every row 0; iBGP has no BFD row; hosts'' cables have no row; read times'
+    interval: 1m
+    input_series:
+      - series: netops_intent_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x12
+      - series: up{job="collector",instance="collector:1"}
+        values: 1x12
+      - series: up{job="gnmic",instance="gnmic:1"}
+        values: 1x12
+      - series: up{job="gnmic-state",instance="gnmic-state:1"}
+        values: 1x12
+      - series: up{job="gnmic-sample",instance="gnmic-sample:1"}
+        values: 1x12
+      - series: up{job="gnmic-lldp",instance="gnmic-lldp:1"}
+        values: 1x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",role="branch-router",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="br1-rtr-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="br1-rtr-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-01",role="dc-core",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-02",role="dc-core",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-02"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-02",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.0",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.1.1.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.0.0.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.0.0.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.1.1.3",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.0.0.1",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.0.0.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="bfd"}
+        values: 0+60x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-01",command="bfd"}
+        values: 0+60x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-02",command="bfd"}
+        values: 0+60x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",interface="Ethernet2"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet4"}
+        values: '0x12'
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet4"}
+        values: 2x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1",peer_device="dc-core-01",peer_interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="dc-core-01",interface="Ethernet1",peer_device="br1-rtr-01",peer_interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",peer_device="br1-host-01",peer_interface="eth1"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",system_name="dc-core-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",system_name="br1-rtr-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_dot1x_port{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",host="br1-host-01"}
+        values: 1x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="dot1x"}
+        values: 0+60x12
+      - series: netops_dot1x_port_authorized{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3"}
+        values: 1x12
+      - series: netops_supplicant_read_time_seconds{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 0+60x12
+      - series: netops_supplicant_authenticated{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 1x12
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi"}
+        values: 0+60x12
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: '0x12'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: 0+60x12
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups"}
+        values: 0+60x12
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x12'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+60x12
+      - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x12
+      - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x12
+    promql_expr_test:
+      - expr: count(netops_evidence)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 39
+      - expr: netops_evidence != 0
+        eval_time: 10m
+        exp_samples: []
+      - expr: count(netops_evidence{check="bgp_session"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 6
+      - expr: count(netops_evidence{check="bfd"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 4
+      - expr: count(netops_evidence{check="port"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+      - expr: count(netops_evidence{check="cable"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: count(netops_evidence{check="mgmt_lldp"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+      - expr: count(netops_evidence{check="source"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 17
+      - expr: netops_evidence{check="bfd", item=~"10.0.0.."}
+        eval_time: 10m
+        exp_samples: []
+      - expr: netops_evidence{check="cable", item="Ethernet3"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet4", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet4", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="cable", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="cable", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="supplicant", device="br1-rtr-01", item="br1-host-01", source="supplicant"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="supplicant", device="br1-rtr-01", item="br1-host-01", source="supplicant"}
+            value: 0
+      - expr: 'netops_evidence{check="ddi", device="dc-srv-01", item="kea dc-srv-01: ha state", source="kea api dc-srv-01"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'netops_evidence{check="ddi", device="dc-srv-01", item="kea dc-srv-01: ha state", source="kea api dc-srv-01"}'
+            value: 0
+      - expr: netops_evidence_read_time_seconds{check="bgp_session", device="br1-rtr-01", item="10.1.1.0"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence_read_time_seconds{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+            value: 600
+      - expr: netops_evidence_read_time_seconds{check="bfd", device="dc-core-02"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence_read_time_seconds{check="bfd", device="dc-core-02", item="10.1.1.3", source="eapi"}
+            value: 600
+  - name: '2 faults: exactly the faulted rows red, nothing grey'
+    interval: 1m
+    input_series:
+      - series: netops_intent_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x12
+      - series: up{job="collector",instance="collector:1"}
+        values: 1x12
+      - series: up{job="gnmic",instance="gnmic:1"}
+        values: 1x12
+      - series: up{job="gnmic-state",instance="gnmic-state:1"}
+        values: 1x12
+      - series: up{job="gnmic-sample",instance="gnmic-sample:1"}
+        values: 1x12
+      - series: up{job="gnmic-lldp",instance="gnmic-lldp:1"}
+        values: 1x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",role="branch-router",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="br1-rtr-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="br1-rtr-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-01",role="dc-core",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-02",role="dc-core",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-02"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-02",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.0",network_instance_name="default"}
+        values: 1x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.0.0.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.0.0.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.1.1.3",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.0.0.1",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.0.0.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="bfd"}
+        values: 0+60x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-01",command="bfd"}
+        values: 0+60x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-02",command="bfd"}
+        values: 0+60x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",interface="Ethernet1"}
+        values: '0x12'
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",interface="Ethernet2"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 2x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet4"}
+        values: '0x12'
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet4"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1",peer_device="dc-core-01",peer_interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="dc-core-01",interface="Ethernet1",peer_device="br1-rtr-01",peer_interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",peer_device="br1-host-01",peer_interface="eth1"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",system_name="dc-core-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_dot1x_port{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",host="br1-host-01"}
+        values: 1x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="dot1x"}
+        values: 0+60x12
+      - series: netops_dot1x_port_authorized{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3"}
+        values: '0x12'
+      - series: netops_supplicant_read_time_seconds{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 0+60x12
+      - series: netops_supplicant_authenticated{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: '0x12'
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi"}
+        values: 0+60x12
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: 1x12
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: 0+60x12
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups"}
+        values: 0+60x12
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x12'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+60x12
+      - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x12
+      - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet2"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-02",interface_name="Management0",neighbor_id="1",system_name="br1-rtr-01.mgmt.netops.internal"}
+        values: 1x12
+    promql_expr_test:
+      - expr: count(netops_evidence == 1)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 12
+      - expr: netops_evidence == 2
+        eval_time: 10m
+        exp_samples: []
+      - expr: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="bgp_session", device="dc-core-01", item="10.1.1.1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="dc-core-01", item="10.1.1.1", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="bgp_session", device="dc-core-01", item="10.0.0.2", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="dc-core-01", item="10.0.0.2", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="bfd", device="br1-rtr-01", item="10.1.1.0", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bfd", device="br1-rtr-01", item="10.1.1.0", source="eapi"}
+            value: 1
+      - expr: netops_evidence{check="bfd", device="dc-core-01", item="10.1.1.1", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bfd", device="dc-core-01", item="10.1.1.1", source="eapi"}
+            value: 1
+      - expr: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet4", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet4", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="port", device="br1-rtr-01", item="Management0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="port", device="br1-rtr-01", item="Management0", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="cable", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="cable", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="cable", device="dc-core-01", item="Ethernet1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="cable", device="dc-core-01", item="Ethernet1", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="mgmt_lldp", device="dc-core-02", item="Management0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="mgmt_lldp", device="dc-core-02", item="Management0", source="gnmi"}
+            value: 1
+      - expr: netops_evidence{check="mgmt_lldp", device="br1-rtr-01", item="Management0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="mgmt_lldp", device="br1-rtr-01", item="Management0", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="dot1x_port", device="br1-rtr-01", item="Ethernet3", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="dot1x_port", device="br1-rtr-01", item="Ethernet3", source="eapi"}
+            value: 1
+      - expr: netops_evidence{check="supplicant", device="br1-rtr-01", item="br1-host-01", source="supplicant"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="supplicant", device="br1-rtr-01", item="br1-host-01", source="supplicant"}
+            value: 1
+      - expr: 'netops_evidence{check="ddi", device="dc-srv-01", item="kea dc-srv-01: ha state", source="kea api dc-srv-01"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'netops_evidence{check="ddi", device="dc-srv-01", item="kea dc-srv-01: ha state", source="kea api dc-srv-01"}'
+            value: 1
+  - name: '3 not live, stale or expected down: grey, never green or red'
+    interval: 1m
+    input_series:
+      - series: netops_intent_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x12
+      - series: up{job="collector",instance="collector:1"}
+        values: 1x12
+      - series: up{job="gnmic",instance="gnmic:1"}
+        values: 1x12
+      - series: up{job="gnmic-state",instance="gnmic-state:1"}
+        values: 1x12
+      - series: up{job="gnmic-sample",instance="gnmic-sample:1"}
+        values: 1x12
+      - series: up{job="gnmic-lldp",instance="gnmic-lldp:1"}
+        values: 1x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",role="branch-router",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="br1-rtr-01"}
+        values: '0x12'
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="br1-rtr-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-01",role="dc-core",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-02",role="dc-core",status="Active"}
+        values: 1x12
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-02"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-02",cpu_index="0"}
+        values: 5x4
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.0",network_instance_name="default"}
+        values: 6x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.1.1.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.0.0.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.0.0.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.1.1.3",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.0.0.1",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x12
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.0.0.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="bfd"}
+        values: 0+60x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-01",command="bfd"}
+        values: 0+60x4
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-02",command="bfd"}
+        values: 0+60x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",interface="Ethernet2"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet4"}
+        values: '0x12'
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet4"}
+        values: 2x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1",peer_device="dc-core-01",peer_interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="dc-core-01",interface="Ethernet1",peer_device="br1-rtr-01",peer_interface="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",peer_device="br1-host-01",peer_interface="eth1"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",system_name="dc-core-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",system_name="br1-rtr-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_dot1x_port{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",host="br1-host-01"}
+        values: 1x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="dot1x"}
+        values: 0+60x12
+      - series: netops_dot1x_port_authorized{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3"}
+        values: 1x12
+      - series: netops_supplicant_read_time_seconds{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 0+60x4
+      - series: netops_supplicant_authenticated{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 1x12
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi"}
+        values: -2000x12
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: '0x12'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: 0+60x12
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups"}
+        values: 0+60x12
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x12'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+60x12
+      - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x12
+      - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",peer_device="dc-core-02",peer_status="Planned"}
+        values: 1x12
+    promql_expr_test:
+      - expr: netops_evidence == 1
+        eval_time: 10m
+        exp_samples: []
+      - expr: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="br1-rtr-01", item="10.1.1.0", source="gnmi"}
+            value: 2
+      - expr: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="port", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+            value: 2
+      - expr: netops_evidence{check="cable", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="cable", device="br1-rtr-01", item="Ethernet1", source="gnmi"}
+            value: 2
+      - expr: netops_evidence{check="mgmt_lldp", device="br1-rtr-01", item="Management0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="mgmt_lldp", device="br1-rtr-01", item="Management0", source="gnmi"}
+            value: 2
+      - expr: netops_evidence{check="bgp_session", device="dc-core-02", item="10.1.1.3", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="dc-core-02", item="10.1.1.3", source="gnmi"}
+            value: 2
+      - expr: netops_evidence{check="mgmt_lldp", device="dc-core-02", item="Management0", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="mgmt_lldp", device="dc-core-02", item="Management0", source="gnmi"}
+            value: 2
+      - expr: netops_evidence{check="bgp_session", device="dc-core-01", item="10.1.1.1", source="gnmi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bgp_session", device="dc-core-01", item="10.1.1.1", source="gnmi"}
+            value: 0
+      - expr: netops_evidence{check="bfd", device="dc-core-01", item="10.1.1.1", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bfd", device="dc-core-01", item="10.1.1.1", source="eapi"}
+            value: 2
+      - expr: netops_evidence{check="bfd", device="br1-rtr-01", item="10.1.1.2", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bfd", device="br1-rtr-01", item="10.1.1.2", source="eapi"}
+            value: 2
+      - expr: netops_evidence{check="bfd", device="br1-rtr-01", item="10.1.1.0", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="bfd", device="br1-rtr-01", item="10.1.1.0", source="eapi"}
+            value: 0
+      - expr: netops_evidence{check="supplicant", device="br1-rtr-01", item="br1-host-01", source="supplicant"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="supplicant", device="br1-rtr-01", item="br1-host-01", source="supplicant"}
+            value: 2
+      - expr: 'netops_evidence{check="ddi", device="dc-srv-01", item="kea dc-srv-01: ha state", source="kea api dc-srv-01"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'netops_evidence{check="ddi", device="dc-srv-01", item="kea dc-srv-01: ha state", source="kea api dc-srv-01"}'
+            value: 2
+      - expr: 'netops_evidence{check="backups", device="br1-rtr-01", item="backup br1-rtr-01: fresh", source="nautobot golden-config"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'netops_evidence{check="backups", device="br1-rtr-01", item="backup br1-rtr-01: fresh", source="nautobot golden-config"}'
+            value: 0
+      - expr: netops_evidence{check="source", device="br1-rtr-01", item="gnmi session and samples", source="gnmic"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="source", device="br1-rtr-01", item="gnmi session and samples", source="gnmic"}
+            value: 2
+      - expr: netops_evidence{check="source", device="dc-core-01", item="eapi bfd", source="eapi"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="source", device="dc-core-01", item="eapi bfd", source="eapi"}
+            value: 2
+      - expr: netops_evidence{check="source", item="tool ddi", source="collector"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="source", item="tool ddi", source="collector"}
+            value: 2
+      - expr: netops_evidence{check="source", item="supplicant br1-host-01", source="supplicant"}
+        eval_time: 10m
+        exp_samples:
+          - labels: netops_evidence{check="source", item="supplicant br1-host-01", source="supplicant"}
+            value: 2
+      - expr: netops_evidence_read_time_seconds{device="br1-rtr-01", check="bgp_session"}
+        eval_time: 10m
+        exp_samples: []
+  - name: '4 exporter stopped: rows kept from the last hour, all grey'
+    interval: 1m
+    input_series:
+      - series: netops_intent_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x4
+      - series: up{job="collector",instance="collector:1"}
+        values: 1x4 0x8
+      - series: up{job="gnmic",instance="gnmic:1"}
+        values: 1x12
+      - series: up{job="gnmic-state",instance="gnmic-state:1"}
+        values: 1x12
+      - series: up{job="gnmic-sample",instance="gnmic-sample:1"}
+        values: 1x12
+      - series: up{job="gnmic-lldp",instance="gnmic-lldp:1"}
+        values: 1x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",role="branch-router",status="Active"}
+        values: 1x4
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="br1-rtr-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="br1-rtr-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-01",role="dc-core",status="Active"}
+        values: 1x4
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-01"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-01",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_router{instance="10.255.255.254:9810",job="collector",device="dc-core-02",role="dc-core",status="Active"}
+        values: 1x4
+      - series: gnmic_target_up{instance="10.255.100.41:7890",job="gnmic",name="dc-core-02"}
+        values: 1x12
+      - series: gnmi_system_cpus_cpu_state_total_instant{instance="10.255.100.41:9805",job="gnmic-sample",source="dc-core-02",cpu_index="0"}
+        values: 5x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x4
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.0",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x4
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",neighbor_neighbor_address="10.1.1.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x4
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.1.1.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.0.0.2",peer_device="dc-core-02",peer_status="Active"}
+        values: 1x4
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-01",neighbor_neighbor_address="10.0.0.2",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",peer_device="br1-rtr-01",peer_status="Active"}
+        values: 1x4
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.1.1.3",network_instance_name="default"}
+        values: 6x12
+      - series: netops_intent_bgp_session{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.0.0.1",peer_device="dc-core-01",peer_status="Active"}
+        values: 1x4
+      - series: gnmi_network_instances_network_instance_protocols_protocol_bgp_neighbors_neighbor_state_session_state{instance="10.255.100.41:9804",job="gnmic-state",source="dc-core-02",neighbor_neighbor_address="10.0.0.1",network_instance_name="default"}
+        values: 6x12
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="bfd"}
+        values: 0+60x4
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-01",command="bfd"}
+        values: 0+60x4
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="dc-core-02",command="bfd"}
+        values: 0+60x4
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.0",interface="Ethernet1"}
+        values: 1x4
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",peer="10.1.1.2",interface="Ethernet2"}
+        values: 1x4
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-01",peer="10.1.1.1",interface="Ethernet1"}
+        values: 1x4
+      - series: netops_bfd_peer_up{instance="10.255.255.254:9810",job="collector",device="dc-core-02",peer="10.1.1.3",interface="Ethernet1"}
+        values: 1x4
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1"}
+        values: 1x4
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet4"}
+        values: '0x4'
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Ethernet4"}
+        values: 2x12
+      - series: netops_intent_port_enabled{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Management0"}
+        values: 1x4
+      - series: gnmi_interfaces_interface_state_admin_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: gnmi_interfaces_interface_state_oper_status{instance="10.255.100.41:9804",job="gnmic-state",source="br1-rtr-01",interface_name="Management0"}
+        values: 1x12
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet1",peer_device="dc-core-01",peer_interface="Ethernet1"}
+        values: 1x4
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="dc-core-01",interface="Ethernet1",peer_device="br1-rtr-01",peer_interface="Ethernet1"}
+        values: 1x4
+      - series: netops_intent_cable{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",peer_device="br1-host-01",peer_interface="eth1"}
+        values: 1x4
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",system_name="dc-core-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="br1-rtr-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_system_name{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",system_name="br1-rtr-01.mgmt.netops.internal"}
+        values: 1x12
+      - series: gnmi_lldp_interfaces_interface_neighbors_neighbor_state_port_id{instance="10.255.100.41:9806",job="gnmic-lldp",source="dc-core-01",interface_name="Ethernet1",neighbor_id="1",port_id="Ethernet1"}
+        values: 1x12
+      - series: netops_intent_dot1x_port{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3",host="br1-host-01"}
+        values: 1x4
+      - series: netops_eapi_read_time_seconds{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",command="dot1x"}
+        values: 0+60x4
+      - series: netops_dot1x_port_authorized{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",interface="Ethernet3"}
+        values: 1x4
+      - series: netops_supplicant_read_time_seconds{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 0+60x4
+      - series: netops_supplicant_authenticated{instance="10.255.255.254:9810",job="collector",host="br1-host-01"}
+        values: 1x4
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi"}
+        values: 0+60x4
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: '0x4'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="ddi",group="kea dc-srv-01",check="ha state",device="dc-srv-01",source="kea api dc-srv-01"}
+        values: 0+60x4
+      - series: netops_tool_run_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups"}
+        values: 0+60x4
+      - series: netops_check_status{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: '0x4'
+      - series: netops_check_read_time_seconds{instance="10.255.255.254:9810",job="collector",tool="backups",group="backup br1-rtr-01",check="fresh",device="br1-rtr-01",source="nautobot golden-config"}
+        values: 0+60x4
+      - series: netops_config_version_read_ok{instance="10.255.255.254:9810",job="collector"}
+        values: 1x4
+      - series: netops_config_version_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+60x4
+    promql_expr_test:
+      - expr: netops_evidence{check!="source"} < 2
+        eval_time: 12m
+        exp_samples: []
+      - expr: count(netops_evidence{check="bgp_session"} == 2)
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 6
+      - expr: count(netops_evidence{check="port"} == 2)
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+      - expr: count(netops_evidence{check="bfd"} == 2)
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 4
+      - expr: count(netops_evidence{check="cable"} == 2)
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: count(netops_evidence{check="supplicant"} == 2)
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(netops_evidence{check="ddi"} == 2)
+        eval_time: 12m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: netops_evidence{check="source", item="scrape collector", source="prometheus"}
+        eval_time: 12m
+        exp_samples:
+          - labels: netops_evidence{check="source", item="scrape collector", source="prometheus"}
+            value: 2
+      - expr: netops_evidence{check="source", item="intent from nautobot", source="collector"}
+        eval_time: 12m
+        exp_samples:
+          - labels: netops_evidence{check="source", item="intent from nautobot", source="collector"}
+            value: 2
+      - expr: netops_evidence{check="source", device="br1-rtr-01", item="gnmi session and samples", source="gnmic"}
+        eval_time: 12m
+        exp_samples:
+          - labels: netops_evidence{check="source", device="br1-rtr-01", item="gnmi session and samples", source="gnmic"}
+            value: 0
