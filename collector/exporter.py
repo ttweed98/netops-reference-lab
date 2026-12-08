@@ -51,7 +51,7 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -379,6 +379,11 @@ class Exporter:
         if r["snooping"]:
             jobs.append(("snooping", ["show ip dhcp snooping counters"]))
         for cmd, commands in jobs:
+            if out and not any(v["ok"] for v in out.values()) and out[next(iter(out))].get("unreachable"):
+                # the router did not answer the first request: one timeout per router per cycle, not one per
+                # command (docs/07 §15, the pause proof)
+                out[cmd] = {"ok": False, "error": "not tried: the router did not answer this cycle", "unreachable": True}
+                continue
             try:
                 replies = run(r["ip"], account, commands, "Active")
                 if cmd == "bfd":
@@ -392,7 +397,8 @@ class Exporter:
                 self._account = None   # read the login again next cycle (a rotated password)
                 out[cmd] = {"ok": False, "error": str(err)}
             except Exception as err:  # noqa: BLE001
-                out[cmd] = {"ok": False, "error": f"{type(err).__name__}: {str(err)[:200]}"}
+                out[cmd] = {"ok": False, "error": f"{type(err).__name__}: {str(err)[:200]}",
+                            "unreachable": type(err).__name__ == "EapiUnreachable"}
         return out
 
     def read_supplicant(self, host: str) -> dict:
@@ -424,12 +430,21 @@ class Exporter:
             self.say("eapi", f"svc-collector login from Vault: {type(err).__name__}: {str(err)[:200]}")
             return
         hosts = sorted({d["host"] for r in routers for d in r["dot1x"]})
+        readings, supp = {}, {}
+        # Each result is stored as soon as it arrives: a router that does not answer waits out its own
+        # timeout without holding back the others' readings (docs/07 §15, the pause proof).
         with ThreadPoolExecutor(max_workers=8) as pool:
-            router_f = {r["device"]: pool.submit(self.read_router, r, acct) for r in routers}
-            host_f = {h: pool.submit(self.read_supplicant, h) for h in hosts}
-        readings = {(dev, cmd): v for dev, f in router_f.items() for cmd, v in f.result().items()}
-        supp = {h: f.result() for h, f in host_f.items()}
-        self._merge(readings, supp)
+            futures = {pool.submit(self.read_router, r, acct): ("router", r["device"]) for r in routers}
+            futures.update({pool.submit(self.read_supplicant, h): ("host", h) for h in hosts})
+            for f in as_completed(futures):
+                kind, name = futures[f]
+                if kind == "router":
+                    got = {(name, cmd): v for cmd, v in f.result().items()}
+                    readings.update(got)
+                    self._merge(got, {})
+                else:
+                    supp[name] = f.result()
+                    self._merge({}, {name: supp[name]})
         bad = sorted(f"{d} {c}" for (d, c), v in readings.items() if not v["ok"]) + \
             sorted(h for h, v in supp.items() if not v["ok"])
         self.say("eapi", f"not read: {', '.join(bad)}" if bad else None)

@@ -12,11 +12,13 @@
 #
 # Freshness (F2):
 #   telemetry   a router is live while gnmic's session to it is up AND its sampled CPU series
-#               exists. Sampled values expire 90 s after the last sample (gnmic prom-sample);
-#               on-change values never expire there (D1), so they are trusted only while the
-#               router is live. Limit: 90 s.
-#   eAPI        read within 90 s (netops_eapi_read_time_seconds keeps the last SUCCESS only).
-#   supplicant  read within 90 s.
+#               exists now and has for at least 45 s of the last minute. Sampled values expire
+#               90 s after the last sample (gnmic prom-sample); on-change values never expire there
+#               (D1), so they are trusted only while the router is live. A router just back is grey
+#               for a minute, until its LLDP samples (every 30 s) have arrived.
+#   eAPI        the last read succeeded (read_ok 1) and the last success is under 90 s old; a
+#               failed read drops its values, so it must never count as "answered, item missing".
+#   supplicant  the same, with the supplicant's own read_ok and read time.
 #   intent      read from Nautobot within 660 s (2 cycles + 60 s), exporter scraped.
 #   tools       DDI result younger than 1800 s, backups younger than 7200 s (2 x the timer, E8).
 #
@@ -41,11 +43,15 @@ groups:
           and on() ((time() - max(netops_intent_read_time_seconds)) < 660)
           and on() (max(up{job="collector"}) == 1)
 
+      # live = gnmic's session up, a sample now, and samples for at least 45 s of the last minute: a router
+      # just back is grey until its sampled data (LLDP every 30 s) has had time to arrive (the pause proof)
       - record: netops:telemetry_ok
         expr: |
           (max by (device) (label_replace(gnmic_target_up, "device", "$1", "name", "(.+)")) == 1)
           and on(device)
           max by (device) (label_replace(gnmi_system_cpus_cpu_state_total_instant, "device", "$1", "source", "(.+)"))
+          and on(device)
+          (max by (device) (label_replace(count_over_time(gnmi_system_cpus_cpu_state_total_instant[1m]), "device", "$1", "source", "(.+)")) >= 3)
           and on()
           (min(up{job=~"gnmic|gnmic-state|gnmic-sample|gnmic-lldp"}) == 1)
 
@@ -53,13 +59,17 @@ groups:
         expr: |
           max by (device) (label_replace(timestamp(gnmi_system_cpus_cpu_state_total_instant), "device", "$1", "source", "(.+)"))
 
+      # answering = the last read succeeded (a failed read drops its values: never "answered, item missing")
+      # and the last success is under 90 s old
       - record: netops:eapi_ok
         expr: |
           max by (device, command) ((time() - netops_eapi_read_time_seconds) < 90) * 0 + 1
+          and on(device, command) (max by (device, command) (netops_eapi_read_ok) == 1)
 
       - record: netops:supplicant_ok
         expr: |
           max by (item) (label_replace((time() - netops_supplicant_read_time_seconds) < 90, "item", "$1", "host", "(.+)")) * 0 + 1
+          and on(item) (max by (item) (label_replace(netops_supplicant_read_ok, "item", "$1", "host", "(.+)")) == 1)
 
       # ---- inputs: intent as rows ({device, item}; rows_* = served in the last hour) -------------
       - record: netops:rows_router

@@ -7,7 +7,10 @@ and closed (every gNMI call now authorized per call through TACACS+). **Step d d
 the observability stack runs, all six routers stream over verified TLS, and missing telemetry is
 grey (proven by stopping gnmic). **Step e done** (section 14): the collector exporter serves intent
 from Nautobot, the check tools' latest results, the eAPI readings gNMI can't give and
-`config_version`; the tools run on timers; a stopped exporter or a stale result is grey. **Run
+`config_version`; the tools run on timers; a stopped exporter or a stale result is grey. **Step f done**
+(section 15): recording rules make every check green, red or grey with its source and read time; the
+Evidence dashboard; the link (`brlink`) and `bfd` faults turned exactly their rows red, a paused router
+turned grey and never green. **Run
 records under systemd** (section 14, W1-W5): every run record is pushed with the orchestrator's own
 write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login.
 
@@ -175,7 +178,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | c | Template: the two gNMI lines; fixtures, goldens, candidate check on all six; push round; live refusal of Set |
 | d | `observability/`: gnmic, Prometheus, Grafana, Alertmanager; `sites.yaml` services; diagram; telemetry flowing, grey proof (gnmic stopped) |
 | e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools (done, section 14) |
-| f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs |
+| f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs (done, section 15) |
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs |
 | i | M11 per-secret hashes |
@@ -478,7 +481,7 @@ done in v1.
 Also: the exporter's unit gains `SuccessExitStatus=143` (a stop's SIGTERM, which uv answers with 143,
 was logged as `Failed`; a crash still counts).
 
-## 15. Step f: the evidence (built 2026-12-08; proofs below)
+## 15. Step f: the evidence (built and proven 2026-12-08)
 
 **What it is.** Prometheus recording rules (`observability/prometheus/rules/evidence.yml`) join
 gnmic's telemetry, the exporter's intent and readings, and the tools' results into one metric:
@@ -508,9 +511,13 @@ an annotation, on this dashboard and on "Router (telemetry)", whose queries now 
 | F9 | An unreachable router: `docker pause` br4, watched the same way |
 
 **A live source without a reading for an intended item is red; a source that is not live is grey.**
-A router is live for telemetry while gnmic's session is up **and** its sampled CPU series exists:
-on-change values never expire in gnmic (D1), so a paused router would otherwise keep looking
-Established; sampled values expire 90 s after the last sample, which is the telemetry limit. EOS names
+A router is live for telemetry while gnmic's session is up **and** its sampled CPU series exists now
+and has for at least 45 s of the last minute: on-change values never expire in gnmic (D1), so a paused
+router would otherwise keep looking Established; sampled values expire 90 s after the last sample, which
+is the telemetry limit; and a router just back is grey for a minute, until its LLDP samples (every 30 s)
+have arrived. An eAPI or supplicant source is answering only while its **last read succeeded** and the
+last success is under 90 s old: a failed read drops its values, and must never read as "answered, item
+missing" (red). EOS names
 LLDP neighbours by their full name (`dc-core-01.mgmt.netops.internal`); the rules compare the name before
 the first dot. The supplicant reading carries only its host; it joins its router through the 802.1X intent.
 
@@ -527,7 +534,46 @@ DDI and backup checks as the tools report them, and the source rows.
 | `docker pause` br4, 150 s | every live check of br4 grey, none green (its BGP, BFD, ports, cables, Management0 LLDP, 802.1X port, gnmi and eAPI sources) | the cores' BGP, BFD and cable rows for br4 red; br4's host supplicant red | all green |
 
 Nothing else may turn red or grey during a proof. Tool results (DDI, backups) keep their verdict until
-their next run, within their limit: the pause proof avoids minute 23 (the backup timer).
+their next run, within their limit; neither tool reads a router (DDI reads the name and DHCP servers, the
+backup check reads Nautobot and Git), so a paused router does not change them.
+
+### What the proofs found (2026-12-08)
+
+- **brlink 4** (`evidence-check-20261208T143430Z-brlink4`): the 8 expected rows red together (BFD at
+  +30 s from eAPI, BGP and ports at +45 s from telemetry, the cables at +120 s once the gone LLDP
+  neighbour expired), nothing else red or grey during the fault, green within 30 s of the abort. Then a
+  ninth row turned red and stayed red: `mgmt_lldp br4-rtr-01`. **A real fault, caught:** the abort of a
+  committed timed session dropped br4's Management0 `no lldp` lines (the abort drift of sessions 11 and
+  18; the fault script's own NOTE and hash check said the same). A push (`R20261208T144234Z-br4-rtr-01-1a2a`)
+  restored them; the row was green once EOS and gnmic had let the neighbours go (about 4 minutes).
+- **bfd 4** (`evidence-check-20261208T150201Z-bfd4`): PASS. Exactly the two BFD ends red from +60 s
+  through the hold, nothing else; green 15 s after the abort. BGP was down under 10 s, shorter than a
+  scrape and evaluation, so its rows ("may") never showed red. No drift on dc-core-02.
+- **pause br4**, first run (`evidence-check-20261208T151131Z-pause4`): br4's live checks all grey, none
+  green, at the peak; br4 came back clean (no restart, no drift). But the strict check failed, rightly, on
+  three faults of this build, each fixed with a test:
+  1. one router that did not answer held back **every** router's eAPI readings: the exporter stored a
+     cycle's results only when all were in, and br4 took a 15 s timeout per command, so at two samples
+     every BFD, 802.1X and supplicant row went grey. Now each result is stored as it arrives, and a router
+     that does not answer costs one timeout per cycle, not one per command;
+  2. a failed reading showed red for up to 90 s before grey (br4's BFD and 802.1X at +75 s): the rules
+     took a recent last success as "answering". Now `read_ok` must be 1 as well;
+  3. a router just back was judged before its LLDP samples arrived (br4's cables red for one sample):
+     now telemetry must have been live for most of a minute.
+- **pause br4**, after the fixes: `-152150Z-pause4` PASS with the new rules and the previous exporter
+  (fixes 2 and 3 live; the stall did not happen that time: it depends on timing), then
+  `evidence-check-20261208T152823Z-pause4` **PASS with both**: br4's 20 live rows grey, none green; its eAPI
+  rows grey after one timeout (+60 s) and no other router's rows touched; only the cores' BGP and BFD rows
+  for br4 red; all green 30 s after the unpause. br4 came back clean each time (`executor diff`: only the
+  re-encoded key lines).
+
+**Section 8:** criterion 1's second half (a router that can't be reached turns its checks grey, never
+green) and criterion 3 (intent against observed all green; the `link` and `bfd` faults turn exactly the
+expected checks red, and green after) are met; criterion 5 is met for telemetry, DDI and backups (compliance
+joins in step g); criterion 6's `config_version` per router and run annotations are live (the br4 push of
+this step shows as one).
+
+The live evidence has **760 rows** (not 770 as the first commit's message said).
 
 ### Runbook
 

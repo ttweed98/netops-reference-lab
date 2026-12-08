@@ -23,7 +23,7 @@ The expected sets (docs/07 §15):
             bgp_session, bfd, port, cable, mgmt_lldp and dot1x_port rows and its gnmi and eAPI source
             rows. May red: the cores' BGP, BFD and cable rows for brN, and brN's host supplicant row
             (true from where they sit). Tool results (ddi, backups) keep their verdict until their next
-            run: avoid minute 23 (the backup timer).
+            run; neither reads a router.
 """
 
 import datetime as dt
@@ -133,6 +133,10 @@ def snapshot(out: list) -> tuple[bool, dict]:
 
 
 def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
+    """Each line is printed as it is written, so a watch never looks stuck."""
+    def say(text):
+        out.append(text)
+        print(text, flush=True)
     t0, samples, seen, calm = time.monotonic(), [], False, 0
     allowed = exp["must_red"] | exp["may_red"]
     while time.monotonic() - t0 < seconds:
@@ -140,7 +144,7 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
         try:
             rows = read_rows()
         except Exception as err:   # a failed read is a gap in the record, not a result
-            out.append(f"  +{t:>4}s  read failed: {type(err).__name__}: {err}")
+            say(f"  +{t:>4}s  read failed: {type(err).__name__}: {err}")
             time.sleep(POLL_S)
             continue
         red = {k for k, v in rows.items() if v[0] == "red"}
@@ -152,13 +156,13 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
         seen |= hit
         calm = calm + 1 if (seen and not red and not grey) else 0
         samples.append({"t": t, "red": sorted(red), "grey": sorted(grey), "peak": hit})
-        out.append(f"  +{t:>4}s  {len(rows)} rows, {len(red)} red, {len(grey)} grey" + ("  <- the expected set" if hit else ""))
+        say(f"  +{t:>4}s  {len(rows)} rows, {len(red)} red, {len(grey)} grey" + ("  <- the expected set" if hit else ""))
         for k in sorted(red - allowed):
-            out.append(f"           unexpected red: {' '.join(k)}")
+            say(f"           unexpected red: {' '.join(k)}")
         for k in sorted(red & allowed):
-            out.append(f"           red: {' '.join(k)}")
+            say(f"           red: {' '.join(k)}")
         for k in sorted(grey):
-            out.append(f"           grey: {' '.join(k)}")
+            say(f"           grey: {' '.join(k)}")
         if calm >= 2:
             break
         time.sleep(POLL_S)
@@ -174,15 +178,15 @@ def watch(seconds: int, exp: dict, out: list) -> tuple[bool, dict]:
     if exp["grey_of"]:
         peak_green = [s for s in samples if s["peak"]]
         checks.append((f"{exp['grey_of']}: none of its live checks green at the peak", bool(peak_green)))
-    out.append("")
+    say("")
     for name, ok in checks:
-        out.append(f"  {'PASS' if ok else 'FAIL'}  {name}")
+        say(f"  {'PASS' if ok else 'FAIL'}  {name}")
     for k in sorted(union_red - allowed):
-        out.append(f"        unexpected red: {' '.join(k)}")
+        say(f"        unexpected red: {' '.join(k)}")
     for k in sorted(exp["must_red"] - union_red):
-        out.append(f"        never red: {' '.join(k)}")
+        say(f"        never red: {' '.join(k)}")
     for k in sorted(union_grey - exp["must_grey"]):
-        out.append(f"        unexpected grey: {' '.join(k)}")
+        say(f"        unexpected grey: {' '.join(k)}")
     return all(ok for _, ok in checks), {"samples": samples, "must_red": sorted(exp["must_red"]),
                                          "may_red": sorted(exp["may_red"]), "must_grey": sorted(exp["must_grey"])}
 
@@ -201,9 +205,7 @@ def main(argv: list[str]) -> int:
         out.append(f"must red: {sorted(exp['must_red'])}")
         out.append(f"may red:  {sorted(exp['may_red'])}" + (f"; must grey: every live check of {exp['grey_of']}" if exp["grey_of"] else ""))
         print("\n".join(out), flush=True)
-        n0 = len(out)
         ok, data = watch(seconds, exp, out)
-        print("\n".join(out[n0:]))
     else:
         ok, data = snapshot(out)
         print("\n".join(out[1:]))

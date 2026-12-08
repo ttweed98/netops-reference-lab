@@ -310,3 +310,62 @@ def test_http_serves_metrics():
             urllib.request.urlopen(f"{url}/other", timeout=5)
     finally:
         server.shutdown()
+
+
+# --- one unreachable router (docs/07 §15, the pause proof) -------------------------------------------
+
+ROUTER = {"device": "br4-rtr-01", "ip": "10.255.4.1", "status": "Active",
+          "dot1x": [{"interface": "Ethernet3", "host": "br4-host-01"}], "snooping": True}
+
+
+def test_a_router_that_does_not_answer_costs_one_timeout_not_one_per_command(monkeypatch):
+    from executor import eapi
+    calls = []
+
+    def run(ip, account, commands, status):
+        calls.append(commands)
+        raise eapi.EapiUnreachable("ConnectTimeout")
+    monkeypatch.setattr(eapi, "run", run)
+    out = ex.Exporter().read_router(ROUTER, account=None)
+    assert len(calls) == 1 and set(out) == {"bfd", "dot1x", "snooping"}
+    assert not any(v["ok"] for v in out.values())
+
+
+def test_an_error_that_is_not_unreachable_still_tries_the_next_command(monkeypatch):
+    from executor import eapi
+    calls = []
+
+    def run(ip, account, commands, status):
+        calls.append(commands)
+        raise eapi.EapiError("invalid command")
+    monkeypatch.setattr(eapi, "run", run)
+    ex.Exporter().read_router(ROUTER, account=None)
+    assert len(calls) == 3
+
+
+def test_a_slow_router_does_not_hold_back_the_others_readings(monkeypatch):
+    import threading
+    e = ex.Exporter()
+    fast = {**ROUTER, "device": "br1-rtr-01", "dot1x": [], "snooping": False}
+    slow = {**ROUTER, "dot1x": [], "snooping": False}
+    e.state["intent"] = {"ok": True, "routers": {"br1-rtr-01": fast, "br4-rtr-01": slow}}
+    monkeypatch.setattr(e, "account", lambda: None)
+    release, seen_fast = threading.Event(), []
+
+    def read_router(r, account):
+        if r["device"] == "br4-rtr-01":
+            release.wait(5)
+            return {"bfd": {"ok": False, "error": "timeout", "unreachable": True}}
+        return {"bfd": {"ok": True, "time": 1.0, "value": []}}
+    monkeypatch.setattr(e, "read_router", read_router)
+    t = threading.Thread(target=e.eapi_cycle)
+    t.start()
+    for _ in range(100):                      # the fast router's reading is stored while br4 still waits
+        if ("br1-rtr-01", "bfd") in e.state["eapi"]:
+            seen_fast.append(True)
+            break
+        threading.Event().wait(0.02)
+    release.set()
+    t.join(5)
+    assert seen_fast and e.state["eapi"][("br1-rtr-01", "bfd")]["ok"] is True
+    assert e.state["eapi"][("br4-rtr-01", "bfd")]["ok"] is False
