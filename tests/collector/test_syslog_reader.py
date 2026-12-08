@@ -6,6 +6,7 @@ read-only with no network; the exporter maps folders to routers and never lets a
 import datetime as dt
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -122,6 +123,11 @@ def test_the_container_reads_only_and_has_no_network():
     assert exporter.SYSLOG_COUNTS == Path.home() / ".local" / "state" / "netops-lab" / "syslog" / "counts.json"
     docker = (ROOT / "services" / "syslog-reader" / "Dockerfile").read_text()
     assert "alpine:3.24.4@sha256:" in docker and 'ARG PYTHON_VERSION=3.14.10-r2' in docker
+    # every COPY lands in a folder the Alpine base already has (755): a COPY --chmod into a new folder
+    # makes that folder 644, which root without capabilities can't enter (session 29)
+    for target in re.findall(r"^COPY\s.*\s(\S+)$", docker, re.M):
+        assert target.rsplit("/", 1)[0] in ("/usr/local/bin",), target
+    assert '"/usr/local/bin/netops-syslog-reader.py"' in docker.split("ENTRYPOINT", 1)[1]
 
 
 def counts_file(**over):

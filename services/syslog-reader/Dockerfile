@@ -15,9 +15,11 @@ LABEL org.opencontainers.image.title="netops-syslog-reader" \
       org.opencontainers.image.source="https://github.com/ttweed98/netops-reference-lab" \
       org.opencontainers.image.version="${PYTHON_VERSION}"
 RUN apk add --no-cache "python3=${PYTHON_VERSION}"
-COPY --chmod=644 reader.py /usr/local/lib/netops/reader.py
+# Into a folder the base already has (755): COPY --chmod into a new folder makes the folder 644 too,
+# and root with no capability can't enter it (session 29: "can't open file ... Permission denied").
+COPY --chmod=644 reader.py /usr/local/bin/netops-syslog-reader.py
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # Healthy while counts.json is being replaced every 30 s.
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD python3 -c "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime('/out/counts.json') < 90 else 1)"
-ENTRYPOINT ["python3", "/usr/local/lib/netops/reader.py"]
+ENTRYPOINT ["python3", "/usr/local/bin/netops-syslog-reader.py"]

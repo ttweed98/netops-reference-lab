@@ -743,7 +743,22 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 
 ### The proofs (section 8 criterion 7)
 
-To come with the live steps (H8).
+| Part | Result |
+|---|---|
+| Piece 1 applied (`step-h-piece1-apply-20261208T233021Z.txt`) | receiver active; Alertmanager recreated; rules reloaded, **63** (51 + 12), none unhealthy; 815 rows green; `check_alerts.py` PASS, nothing active |
+| Delivery (a test alert `ReceiverTest@lab-test`, sent with amtool, ending by itself after 2 min) | `alert-20261208T233131Z-ReceiverTest-lab-test-FIRING.txt` 30 s after it was sent (the group wait); `alert-20261208T233631Z-ReceiverTest-lab-test-RESOLVED.txt` 5 min later (the group interval) |
+| Piece 2 applied, first try (`step-h-piece2-apply-20261208T234536Z.txt`) | rules **66** (52 + 14), none unhealthy; the reader did not start (finding 1), so the new `tool syslog` row went grey and `EvidenceStale` went pending for it: a stopped reader shows, as H4a meant |
+
+The live alert proofs (H8) follow.
+
+### Findings
+
+1. **`COPY --chmod=644` into a folder that doesn't exist makes the folder 644 too**, and the reader's root,
+   with every capability dropped, can't enter it ("can't open file ... Permission denied"). The hardening
+   held; the image was wrong. The script now goes into `/usr/local/bin` (755 in the base), and a test
+   keeps every COPY in a folder the base already has.
+2. **amtool warns about its label parser** for an annotation with a space, then parses it with the classic
+   parser; the alert arrived as sent. Only the manual test alert uses amtool.
 
 ### Runbook
 
