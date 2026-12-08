@@ -31,12 +31,35 @@ class Router:
     tls: dict = field(default_factory=dict, compare=False)  # certificate file names and domain
 
 
+# Which Nautobot token this process uses. The read path has its own (docs/07 E5): the collector
+# sets TOKEN_ROLE = "collector" at start (collector/__main__.py), so every Nautobot read it makes,
+# through any helper here or in executor.hosts, dns, kea, uses its view-only, read-only token,
+# and never falls back to the superuser token. Everything else keeps the orchestrator's token.
+TOKEN_ROLE = "orchestrator"
+COLLECTOR_ENV = ROOT / "collector.env"   # git-ignored (*.env), mode 600, nautobot/setup/collector_user.py
+
+
+def _env_value(path: Path, key: str) -> str | None:
+    if not path.is_file():
+        return None
+    for line in path.read_text().splitlines():
+        if line.startswith(f"{key}="):
+            return line.split("=", 1)[1].strip() or None
+    return None
+
+
 def nautobot_token() -> str:
-    """The API token. Read access only is needed here (design doc §4.2)."""
-    for line in (ROOT / "nautobot" / ".env").read_text().splitlines():
-        if line.startswith("NAUTOBOT_SUPERUSER_API_TOKEN="):
-            return line.split("=", 1)[1].strip()
-    raise RuntimeError("NAUTOBOT_SUPERUSER_API_TOKEN not found in nautobot/.env")
+    """The API token for this process's role. Read access only is needed here (design doc §4.2)."""
+    if TOKEN_ROLE == "collector":
+        token = _env_value(COLLECTOR_ENV, "NAUTOBOT_COLLECTOR_TOKEN")
+        if not token:
+            raise RuntimeError("NAUTOBOT_COLLECTOR_TOKEN not found in collector.env: "
+                               "run uv run python nautobot/setup/collector_user.py")
+        return token
+    token = _env_value(ROOT / "nautobot" / ".env", "NAUTOBOT_SUPERUSER_API_TOKEN")
+    if not token:
+        raise RuntimeError("NAUTOBOT_SUPERUSER_API_TOKEN not found in nautobot/.env")
+    return token
 
 
 def tls_from_context(name: str, ctx: dict) -> dict:
