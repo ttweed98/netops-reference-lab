@@ -122,7 +122,11 @@ class Nautobot:
         return self._status[name]
 
     def plan(self, plan_id: str) -> Plan:
-        p = self._get(f"{API}/config-plan/{plan_id}/", depth=1)
+        # Nautobot 3.2 leaves many-to-many fields (a plan's features) out of an answer unless
+        # asked: exclude_m2m=false (main handover §5; the first live plan push read none).
+        p = self._get(f"{API}/config-plan/{plan_id}/", depth=1, exclude_m2m="false")
+        if "feature" not in p:
+            raise ValueError("Nautobot's answer for the plan has no feature field (exclude_m2m)")
         feats = [f.get("name") or f.get("slug") for f in p.get("feature") or [] if isinstance(f, dict)]
         plan = Plan(id=p["id"], device=(p.get("device") or {}).get("name", ""), plan_type=p.get("plan_type", ""),
                     features=feats, status=(p.get("status") or {}).get("name", ""),

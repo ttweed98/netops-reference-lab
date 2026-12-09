@@ -101,9 +101,12 @@ class Session:
         if url.endswith("/api/extras/object-changes/"):
             return Resp({"results": self.changes})
         if "/config-plan/" in url:
-            return Resp({"id": "p1", "device": {"name": "br4-rtr-01"}, "plan_type": "remediation",
-                         "feature": [{"name": "interfaces"}], "status": {"name": "Approved"},
-                         "created": "2026-12-09T20:00:00.123456Z", "config_set": MGMT0, "change_control_id": ""})
+            body = {"id": "p1", "device": {"name": "br4-rtr-01"}, "plan_type": "remediation",
+                    "status": {"name": "Approved"},
+                    "created": "2026-12-09T20:00:00.123456Z", "config_set": MGMT0, "change_control_id": ""}
+            if (params or {}).get("exclude_m2m") == "false":     # as Nautobot 3.2: M2M only when asked
+                body["feature"] = [{"name": "interfaces"}]
+            return Resp(body)
         if url.endswith("/compliance-rule/"):
             return Resp({"results": [{"id": "r1", "feature": {"name": "interfaces"}},
                                      {"id": "r2", "feature": {"name": "ntp"}}]})
@@ -144,3 +147,15 @@ def test_status_and_change_control_id_and_note():
     assert ("PATCH", "http://nb/api/plugins/golden-config/config-plan/p1/",
             {"status": "st-ip", "change_control_id": "R1"}) in s.calls
     assert ("POST", "http://nb/api/plugins/golden-config/config-plan/p1/notes/", {"note": "Refused by R1: x"}) in s.calls
+
+
+def test_a_plan_answer_without_its_features_is_an_error_not_an_empty_plan():
+    """The first live push (R20261209T211705Z) read no features: Nautobot left the M2M field out."""
+    class NoM2M(Session):
+        def get(self, url, params=None, timeout=None):
+            if "/config-plan/" in url:
+                params = {k: v for k, v in (params or {}).items() if k != "exclude_m2m"}
+            return super().get(url, params, timeout)
+    s = NoM2M()
+    with pytest.raises(ValueError, match="no feature field"):
+        P.Nautobot(lambda: s, "http://nb").plan("p1")
