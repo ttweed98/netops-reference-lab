@@ -14,9 +14,11 @@ turned grey and never green. **Step g done** (section 16): Golden Config complia
 feature from `compliance/arista_eos.yml`, 54 of 54 green, joins the evidence; a br4 restart turned
 only its `interfaces` feature red among the compliance rows, and a push turned it green. **Run
 records under systemd** (section 14, W1-W5): every run record is pushed with the orchestrator's own
-write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login. **Step h in
-progress** (section 17): alerts on the evidence, routed by Alertmanager to a receiver that leaves a file
-per alert in Downloads.
+write deploy key, so a scheduled renewal's record reaches GitHub without VS Code's login. **Step h done**
+(section 17): 14 alerts on the evidence and the syslog counts, each tested in promtool, routed by
+Alertmanager to a receiver that leaves a file per alert in Downloads; the four live proofs passed
+(max routes, BFD, a br4 restart, a stopped exporter), and the br4 restart found a false alarm that is
+now fixed (finding 8).
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -184,7 +186,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | e | `collector exporter`: intent from Nautobot, check results, `config_version`; timers for the check tools (done, section 14) |
 | f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs (done, section 15) |
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
-| h | Alerting rules and their tests; the webhook receiver; syslog reader; the three live alert proofs (in progress, section 17) |
+| h | Alerting rules and their tests; the webhook receiver; syslog reader; the live alert proofs (done, section 17) |
 | i | M11 per-secret hashes |
 | j | M12 single-feature pushes |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
@@ -689,7 +691,7 @@ pushes, j), 9 (per-secret hashes, i), 10 (close, k).
   (started first); terminal 2 the restart, `executor diff`, `golden_config.py --backup`, `--compliance`,
   `collector compliance`; then the push, with the watcher started again. Never restart or fault dc-core-01.
 
-## 17. Step h: alerts (in progress; pieces 1 and 2 built 2026-12-08)
+## 17. Step h: alerts (done 2026-12-09; pieces 1 and 2 built 2026-12-08)
 
 **What it is.** Prometheus raises alerts from the evidence; Alertmanager sends each one to a small
 receiver on the lab host, which leaves a file in Downloads, the way the timers report anything not
@@ -756,7 +758,16 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | H8 proof (1), `maxroutes` on dc-core-02's iBGP (`bgp-fault-maxroutes-br1.txt`, watcher `alert-check-20261209T150431Z.txt`) | `IF_MAXROUTESLIMIT` at 15:17:18.8Z and iBGP Idle 0.05 s later; `BgpMaxRoutesLimit@dc-core-02` firing by 15:17:47Z (the reader's 30 s), file at 15:18:14Z; `BgpSessionDown` on both cores firing at 15:19:47Z, files at 15:20:14Z; abort, iBGP stayed Idle ("forever") and the script cleared it, all 9 sessions back 2.5 s later; `RESOLVED` files at 15:23:14Z and 15:25:14Z; 8 eBGP sessions up throughout, every config unchanged; **RESULT PASS**. `executor diff dc-core-02`: key lines only (no Management0 drift after this abort) |
 | H8 proof (3), br4 restarted (`containerlab restart --node br4-rtr-01`, watcher `alert-check-20261209T152808Z.txt`) | `BgpSessionDown` on br4 and both cores pending, never fired (the restart was shorter than 2 min, H2); `EvidenceStale@br4-rtr-01` pending, never fired; `BootDriftManagement0@br4-rtr-01` pending 15:29:53Z, firing 15:31:53Z, file 15:32:14Z; the diff shows Management0. **But `BgpMaxRoutesLimit@dc-core-02` fired too (finding 8)**, so the watcher said FAIL. Then pushed (`R20261209T161554Z-br4-rtr-01-d76e`, confirmed, 9 of 9 compliant): the alert resolved, `...162714Z-BootDriftManagement0-br4-rtr-01-RESOLVED.txt`; `check_alerts.py` PASS, nothing firing |
 
-Proof (4), the stopped exporter, follows; then (1) and (3) again with the per-session rule.
+| Per-session `BgpMaxRoutesLimit` applied (`session29-maxroutes-apply-20261209T164013Z.txt`, commit `b794996`) | reader rebuilt and healthy, exporter restarted; `netops_syslog_peer_messages` shows proof (1)'s limit and warning on dc-core-02 for peer 10.0.0.1, once per receiver; rules check PASS, nothing active |
+| H8 proof (4), the collector exporter stopped 12 min (17:12:12Z to 17:24:16Z; watcher `alert-check-20261209T170328Z.txt`, `--expect EvidenceStale`, nothing else allowed) | `EvidenceStale` pending at 17:12:58Z for all six routers and `lab`, firing at 17:22:59Z after its 10 min, seven FIRING files at 17:23:14Z; nothing else fired (`BgpMaxRoutesLimit` and `LoginFailures` stood down on the stale counts, as H4a meant); nothing active at 17:24:59Z, 43 s after the restart; seven RESOLVED files at 17:28:14Z; **RESULT PASS**. Evidence check after: PASS, every row green |
+
+Proofs (1) and (3) were not run again after the fix: promtool test 10 is exactly proof (3)'s case and
+fails on the old rule, and the next br4 restart or `maxroutes` run checks it live.
+
+**Section 8 criterion 7 is met:** every alert has a rule and a promtool test (run in CI and by
+`check_rules.sh`); `BgpMaxRoutesLimit`, `BgpUpBfdDown` and `BootDriftManagement0` fired live, each left
+its FIRING and RESOLVED files, and resolved as designed; `EvidenceStale` too. Still open: 8 (plan
+pushes, j), 9 (per-secret hashes, i), 10 (close, k).
 
 ### Findings
 
