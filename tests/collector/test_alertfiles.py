@@ -86,7 +86,14 @@ def test_over_http(tmp_path):
     try:
         assert post("/alert", json.dumps(note()).encode()) == 200
         assert post("/other", json.dumps(note()).encode()) == 404
-        assert post("/alert", b"x" * (alertfiles.MAX_BODY + 1)) == 400
+        # Too big: the receiver judges Content-Length alone and never reads the body, so send only
+        # the headers. Sending a real 1 MB body raced the server's close (BrokenPipeError on CI).
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.putrequest("POST", "/alert")
+        c.putheader("Content-Type", "application/json")
+        c.putheader("Content-Length", str(alertfiles.MAX_BODY + 1))
+        c.endheaders()
+        assert c.getresponse().status == 400
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         c.request("GET", "/")
         assert c.getresponse().status == 200
