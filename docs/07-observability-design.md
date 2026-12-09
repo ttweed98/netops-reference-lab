@@ -707,7 +707,7 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | `collector/alertfiles.py`, `python -m collector alert-receiver` | the receiver, run by `netops-collector-alerts.service`: one file per notification, `alert-<time>-<alertname>-<device>-FIRING.txt` or `-RESOLVED.txt`, never overwritten; reads nothing, holds no credential; refuses anything but a version 4 notification |
 | `observability/tests/check_alerts.py` | snapshot (nothing firing) or `--watch N --expect A@dev,... [--may ...]`: exactly the expected alerts fire, leave their files and resolve |
 | `services/syslog-reader/` (compose service `syslog-reader`, piece 2) | counts `IF_MAXROUTESLIMIT`, `IF_MAXROUTESEARLYWARNING`, `LOGIN_FAILED` and BGP `NOTIFICATION` per receiver and router address, in the last 10 min and 24 h and the time of the last one, all by the message's own RFC 5424 time; reads today's and yesterday's files at start, then follows them. No network, the receivers' log volumes read-only, no capability; writes `~/.local/state/netops-lab/syslog/counts.json` every 30 s |
-| exporter (piece 2) | serves the counts (`netops_syslog_messages{device,ip,receiver,message,window}`, `netops_syslog_last_seen_seconds`, `netops_syslog_read_ok`, `netops_syslog_read_time_seconds`), naming each folder's router from intent's management addresses |
+| exporter (piece 2) | serves the counts (`netops_syslog_messages{device,ip,receiver,message,window}`, `netops_syslog_last_seen_seconds`, `netops_syslog_read_ok`, `netops_syslog_read_time_seconds`), naming each folder's router from intent's management addresses; the two limit messages also per BGP peer (`netops_syslog_peer_messages{...,peer,window}`, finding 8) |
 | evidence (piece 2) | a source row `tool syslog`, grey when the counts are older than 2 min or unreadable: **816 rows** |
 
 | Alert | Fires when | Waits | Severity |
@@ -724,7 +724,7 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | `Dot1xPortUnauthorized` | a `dot1x_port` row red | 2 min | critical |
 | `SupplicantNotAuthenticated` | a `supplicant` row red | 2 min | critical |
 | `SnoopingDrops` | a snooping drop counter rose in the last 10 min | at once | warning |
-| `BgpMaxRoutesLimit` | a limit message from the router in the last 24 h while one of its BGP rows is red; counts fresh | at once | critical |
+| `BgpMaxRoutesLimit` | a limit message for a peer in the last 24 h while that same session's BGP row is red (per session, finding 8); counts fresh | at once | critical |
 | `LoginFailures` | 5 or more `LOGIN_FAILED` on one router in 10 min (the larger receiver's count); counts fresh | at once | warning |
 
 ### Decisions (Tony, session 29; all as recommended)
@@ -753,7 +753,10 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | H8 proof (2), the `bfd 4` fault on br4-rtr-01's link to dc-core-02, watched by `check_alerts.py --watch 1200 --expect BgpUpBfdDown@br4-rtr-01,BgpUpBfdDown@dc-core-02 --may BgpSessionDown@br4-rtr-01,BgpSessionDown@dc-core-02` (`alert-check-20261209T000307Z.txt`) | both pending at 00:04:07Z, firing at 00:05:07Z after the 1 min `for:`; files `...000529Z-BgpUpBfdDown-br4-rtr-01-FIRING.txt` and `-dc-core-02-FIRING.txt` ("BGP to 10.4.1.3 is up but its BFD session is down"); nothing active at 00:09:37Z; both `RESOLVED` files at 00:10:29Z; `BgpSessionDown` never fired; **RESULT PASS**. Afterwards `executor diff dc-core-02` green, only the key lines of finding 6 (`diff-20261209T000844Z.json`) |
 | Recovery after the host rebooted overnight (2026-12-09, Windows update), with alerts live | runbook section 4 as rewritten from findings 3-5; all six routers pushed and confirmed, each 9 of 9 compliant; lab-state backup rerun GREEN; renewal rerun green; evidence **816 rows green**, `check_alerts.py` PASS, nothing firing. `EvidenceStale@dc-core-01` went pending for the stale backup rows (finding 5) and cleared before its 10 min |
 
-Proofs (1) `maxroutes`, (3) the br4 restart and (4) the stopped exporter follow.
+| H8 proof (1), `maxroutes` on dc-core-02's iBGP (`bgp-fault-maxroutes-br1.txt`, watcher `alert-check-20261209T150431Z.txt`) | `IF_MAXROUTESLIMIT` at 15:17:18.8Z and iBGP Idle 0.05 s later; `BgpMaxRoutesLimit@dc-core-02` firing by 15:17:47Z (the reader's 30 s), file at 15:18:14Z; `BgpSessionDown` on both cores firing at 15:19:47Z, files at 15:20:14Z; abort, iBGP stayed Idle ("forever") and the script cleared it, all 9 sessions back 2.5 s later; `RESOLVED` files at 15:23:14Z and 15:25:14Z; 8 eBGP sessions up throughout, every config unchanged; **RESULT PASS**. `executor diff dc-core-02`: key lines only (no Management0 drift after this abort) |
+| H8 proof (3), br4 restarted (`containerlab restart --node br4-rtr-01`, watcher `alert-check-20261209T152808Z.txt`) | `BgpSessionDown` on br4 and both cores pending, never fired (the restart was shorter than 2 min, H2); `EvidenceStale@br4-rtr-01` pending, never fired; `BootDriftManagement0@br4-rtr-01` pending 15:29:53Z, firing 15:31:53Z, file 15:32:14Z; the diff shows Management0. **But `BgpMaxRoutesLimit@dc-core-02` fired too (finding 8)**, so the watcher said FAIL. Then pushed (`R20261209T161554Z-br4-rtr-01-d76e`, confirmed, 9 of 9 compliant): the alert resolved, `...162714Z-BootDriftManagement0-br4-rtr-01-RESOLVED.txt`; `check_alerts.py` PASS, nothing firing |
+
+Proof (4), the stopped exporter, follows; then (1) and (3) again with the per-session rule.
 
 ### Findings
 
@@ -786,6 +789,16 @@ Proofs (1) `maxroutes`, (3) the br4 restart and (4) the stopped exporter follow.
    found a DDNS update signed with the standby's key (`data-ddns-dc-srv-02`) in the lease test's window,
    though both servers were in hot-standby. The next run passed every check, failover included. Most
    likely an update the standby's D2 had queued while the pair came up; watch for it after the next restart.
+8. **`BgpMaxRoutesLimit` matched by router, not by session.** It fired on a limit message from the last
+   24 h while *any* BGP row of that router was red. In proof (3), 12 minutes after proof (1), br4's restart
+   turned dc-core-02's session to br4 red, and the alert fired for dc-core-02's iBGP limit, which had been
+   cleared long before. It never reached a file only because it cleared within the 30 s group wait; a
+   longer outage would have paged "max routes" until the 24 h window passed. Fixed (Tony, session 29):
+   the reader counts the two limit messages per peer (the address the message names), the exporter
+   serves `netops_syslog_peer_messages{...,peer}`, and the alert joins on device and peer, the BGP row's
+   `item`, as `BgpUpBfdDown` does; the alert names the peer. promtool test 10 is this exact case (a limit
+   on 10.0.0.1, the session to 10.4.1.3 down: no alert; 10.0.0.1 down: alert); the old per-router join
+   fails it.
 
 ### Runbook
 

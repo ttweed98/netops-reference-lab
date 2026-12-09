@@ -45,6 +45,7 @@ Metrics (labels in braces; 0 green, 1 red, 2 grey where a status is a number):
   netops_syslog_receiver_ok{receiver} 1|0
   netops_syslog_messages{device,ip,receiver,message,window}  messages in the last 10m / 24h, by their own time
   netops_syslog_last_seen_seconds{device,ip,receiver,message}
+  netops_syslog_peer_messages{device,ip,receiver,message,peer,window}   the two limit messages per BGP peer
                          device is the router whose management address the receiver's folder is named
                          after (from intent); "" for an address intent doesn't hold
 """
@@ -360,6 +361,14 @@ def render(state: dict, tools: dict, syslog: dict | None = None) -> str:
                               {**lab, "window": window})
                     m.add("netops_syslog_last_seen_seconds", iso_seconds(c.get("last")),
                           "When the last such message was logged.", lab)
+                    peers = c.get("peers")
+                    for peer, pc in sorted((peers if isinstance(peers, dict) else {}).items()):
+                        if not isinstance(pc, dict):
+                            continue
+                        for window in ("10m", "24h"):
+                            m.add("netops_syslog_peer_messages", pc.get(window),
+                                  "A limit message per BGP peer, in the window, by its own time (finding 8).",
+                                  {**lab, "peer": peer, "window": window})
     return m.text()
 
 

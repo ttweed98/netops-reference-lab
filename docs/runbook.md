@@ -266,7 +266,7 @@ Evidence dashboard for its history. Design: docs/07 §5 and §17.
 | `Dot1xPortUnauthorized` | 2 min | an 802.1X port is not Authorized | `uv run python -m executor supplicants --check`; `check_radius.py` |
 | `SupplicantNotAuthenticated` | 2 min | a branch host's supplicant is not AUTHENTICATED | as above |
 | `SnoopingDrops` | at once | DHCP snooping dropped messages in the last 10 minutes | which VLAN; a DHCP server or relay where none should be |
-| `BgpMaxRoutesLimit` | at once | a peer hit its maximum-routes limit (a limit message in the last 24 h) and a BGP session of that router is down: EOS leaves it Idle until cleared | find what sent too many routes; fix intent or the peer; then `clear ip bgp <peer>` on the router (docs/03 §8) |
+| `BgpMaxRoutesLimit` | at once | a peer hit its maximum-routes limit (a limit message for that peer in the last 24 h) and that same session is down: EOS leaves it Idle until cleared. The alert names the peer | find what sent too many routes; fix intent or the peer; then `clear ip bgp <peer>` on the router (docs/03 §8) |
 | `LoginFailures` | at once | 5 or more failed logins on one router in 10 minutes | the receivers' files for the user and source address (docs/05); TACACS+ accounting |
 
 What an alert should do is proven by fault tests (docs/07 §17): start

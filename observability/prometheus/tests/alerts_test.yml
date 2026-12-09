@@ -371,17 +371,17 @@ tests:
     input_series:
       - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
         values: 0+15x48
-      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",window="24h"}
+      - series: netops_syslog_peer_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",peer="10.0.0.1",window="24h"}
         values: 0x3 1x44
-      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-02",message="IF_MAXROUTESLIMIT",window="24h"}
+      - series: netops_syslog_peer_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-02",message="IF_MAXROUTESLIMIT",peer="10.0.0.1",window="24h"}
         values: 0x3 1x44
       - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.0.1",source="gnmi"}
         values: 0x3 1x23 0x20
       - series: netops_evidence{check="bgp_session",device="dc-core-01",item="10.0.0.2",source="gnmi"}
         values: 0x3 1x23 0x20
-      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="br2-rtr-01",ip="10.255.2.1",receiver="syslog-01",message="IF_MAXROUTESLIMIT",window="24h"}
+      - series: netops_syslog_peer_messages{instance="10.255.255.254:9810",job="collector",device="br2-rtr-01",ip="10.255.2.1",receiver="syslog-01",message="IF_MAXROUTESLIMIT",peer="10.2.1.0",window="24h"}
         values: 1x48
-      - series: netops_evidence{check="bgp_session",device="br2-rtr-01",item="10.0.1.4",source="gnmi"}
+      - series: netops_evidence{check="bgp_session",device="br2-rtr-01",item="10.2.1.0",source="gnmi"}
         values: '0x48'
       - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="br1-rtr-01",ip="10.255.1.1",receiver="syslog-01",message="LOGIN_FAILED",window="10m"}
         values: 0x3 3x3 4x3 5x10 2x30
@@ -396,9 +396,10 @@ tests:
         exp_alerts:
           - exp_labels:
               device: dc-core-02
+              peer: 10.0.0.1
               severity: critical
             exp_annotations:
-              summary: 'dc-core-02: a BGP peer hit its maximum-routes limit and stays Idle until cleared (clear ip bgp)'
+              summary: 'dc-core-02: BGP peer 10.0.0.1 hit its maximum-routes limit and stays Idle until cleared (clear ip bgp 10.0.0.1)'
               runbook: docs/runbook.md#9-alerts
       - eval_time: 8m
         alertname: BgpMaxRoutesLimit
@@ -426,7 +427,7 @@ tests:
     input_series:
       - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
         values: 0+15x4 60x40
-      - series: netops_syslog_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",window="24h"}
+      - series: netops_syslog_peer_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",peer="10.0.0.1",window="24h"}
         values: 1x44
       - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.0.1",source="gnmi"}
         values: 1x44
@@ -438,9 +439,10 @@ tests:
         exp_alerts:
           - exp_labels:
               device: dc-core-02
+              peer: 10.0.0.1
               severity: critical
             exp_annotations:
-              summary: 'dc-core-02: a BGP peer hit its maximum-routes limit and stays Idle until cleared (clear ip bgp)'
+              summary: 'dc-core-02: BGP peer 10.0.0.1 hit its maximum-routes limit and stays Idle until cleared (clear ip bgp 10.0.0.1)'
               runbook: docs/runbook.md#9-alerts
       - eval_time: 1m
         alertname: LoginFailures
@@ -456,4 +458,34 @@ tests:
         exp_alerts: []
       - eval_time: 4m
         alertname: LoginFailures
+        exp_alerts: []
+  - name: '10 BgpMaxRoutesLimit is per session: a limit on one peer and another session down never fires it'
+    interval: 15s
+    input_series:
+      - series: netops_syslog_read_time_seconds{instance="10.255.255.254:9810",job="collector"}
+        values: 0+15x40
+      - series: netops_syslog_peer_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-01",message="IF_MAXROUTESLIMIT",peer="10.0.0.1",window="24h"}
+        values: 1x40
+      - series: netops_syslog_peer_messages{instance="10.255.255.254:9810",job="collector",device="dc-core-02",ip="10.255.0.2",receiver="syslog-02",message="IF_MAXROUTESLIMIT",peer="10.0.0.1",window="24h"}
+        values: 1x40
+      - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.0.0.1",source="gnmi"}
+        values: 0x23 1x7 0x8
+      - series: netops_evidence{check="bgp_session",device="dc-core-02",item="10.4.1.3",source="gnmi"}
+        values: 0x3 1x5 0x30
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: BgpMaxRoutesLimit
+        exp_alerts: []
+      - eval_time: 6m30s
+        alertname: BgpMaxRoutesLimit
+        exp_alerts:
+          - exp_labels:
+              device: dc-core-02
+              peer: 10.0.0.1
+              severity: critical
+            exp_annotations:
+              summary: 'dc-core-02: BGP peer 10.0.0.1 hit its maximum-routes limit and stays Idle until cleared (clear ip bgp 10.0.0.1)'
+              runbook: docs/runbook.md#9-alerts
+      - eval_time: 9m30s
+        alertname: BgpMaxRoutesLimit
         exp_alerts: []

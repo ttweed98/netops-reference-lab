@@ -141,18 +141,20 @@ groups:
           runbook: docs/runbook.md#9-alerts
 
       # A peer hit maximum-routes: EOS sends a Cease and leaves the session Idle "forever" (docs/03 §8),
-      # so this fires at once on a limit message from the last 24 h while one of that router's BGP rows
-      # is red, and resolves when they are green again, after `clear ip bgp`.
+      # so this fires at once on a limit message from the last 24 h for a peer while that same session's
+      # BGP row (item = the peer's address) is red, and resolves when it is green again, after
+      # `clear ip bgp`. Matched per session, not per router: a limit on one peer and another session
+      # down never fires it (docs/07 section 17, finding 8: br4's restart, 2026-12-09).
       - alert: BgpMaxRoutesLimit
         expr: |
-          (max by (device) (netops_syslog_messages{message="IF_MAXROUTESLIMIT", window="24h", device!=""}) > 0)
-          and on(device)
-          (count by (device) (netops_evidence{check="bgp_session"} == 1) > 0)
+          (max by (device, peer) (netops_syslog_peer_messages{message="IF_MAXROUTESLIMIT", window="24h", device!=""}) > 0)
+          and on(device, peer)
+          label_replace(netops_evidence{check="bgp_session"} == 1, "peer", "$1", "item", "(.*)")
           and on()
           ((time() - max(netops_syslog_read_time_seconds)) < 120)
         labels: {severity: critical}
         annotations:
-          summary: '{{ $labels.device }}: a BGP peer hit its maximum-routes limit and stays Idle until cleared (clear ip bgp)'
+          summary: '{{ $labels.device }}: BGP peer {{ $labels.peer }} hit its maximum-routes limit and stays Idle until cleared (clear ip bgp {{ $labels.peer }})'
           runbook: docs/runbook.md#9-alerts
 
       # Five or more failed logins on one router in 10 minutes (H5). Both receivers get every message,
