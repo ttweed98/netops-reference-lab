@@ -21,9 +21,10 @@ Alertmanager to a receiver that leaves a file per alert in Downloads; the four l
 now fixed (finding 8). **Step i done** (section 18): every push and
 rekey records the SHA-256 of each secret it sends, never the value, and names each redacted key line
 ("re-encoded, same secret", "secret changed", "no earlier hash"); a re-push of br1 with only re-encoded
-keys ended `no change` with nothing committed. **Step j built** (section 19): a single-feature push from a
+keys ended `no change` with nothing committed. **Step j done** (section 19): a single-feature push from a
 Golden Config plan a person approved in Nautobot, merged in an EOS session and refused if it changes
-anything outside its feature or leaves the feature short of intent; its live proof on br4 is next.
+anything outside its feature or leaves the feature short of intent; on br4 a remediation plan for
+`interfaces` was pushed and completed, and a plan that also touched `ntp` was refused with nothing committed.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -195,7 +196,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the live alert proofs (done, section 17) |
 | i | M11 per-secret hashes (done, section 18) |
-| j | M12 single-feature pushes (built, section 19; live proof next) |
+| j | M12 single-feature pushes (done, section 19) |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
 
 ## 10. Step a: proven (2026-12-07)
@@ -908,7 +909,7 @@ router reports "re-encoded, same secret" (and now commits nothing). Still open: 
 - The first push of a router after this step carries "no earlier hash" once; from then on its key lines
   are judged.
 
-## 19. Step j: single-feature pushes from approved plans (built 2026-12-09; live proof next)
+## 19. Step j: single-feature pushes from approved plans (done 2026-12-09)
 
 **What it is.** A change to one feature of one router, made from a Golden Config config plan that a
 person generated and approved in Nautobot, pushed by the orchestrator and the executor with the same
@@ -952,17 +953,41 @@ elsewhere: hence its plan mode.
 | J9 | `orchestrator push <router> --plan <id> [--feature <name>]`; the full push unchanged |
 | J10 | The live proof below, each router step asked separately; never dc-core-01 |
 
-### The proof (section 8 criterion 8)
+### The proof (section 8 criterion 8), br4, 2026-12-09
 
-1. Plans on: `nautobot_config.py` (Nautobot restarted), `golden_config.py --plans`, `check_apps.sh`.
-2. **The plan push:** restart br4 (the boot drift), `golden_config.py --backup br4-rtr-01` and `--compliance
-   br4-rtr-01` (`interfaces` red); in Nautobot, generate a remediation plan for br4, feature `interfaces`,
-   and set it Approved; `orchestrator push br4-rtr-01 --plan <id>`: the session diff holds only
-   Management0's two lines, scope and result green, confirmed, the plan Completed, compliance 54 of 54,
-   `mgmt_lldp br4` green about 4 minutes later.
-3. **The scope refusal:** a manual plan for br4 (Management0's two lines plus an `ntp server` line intent
-   doesn't have), `--feature interfaces`: refused at the scope check (`feature ntp changed`), the session
-   aborted, nothing committed, the plan Failed with the reason as a note.
+| Step | Result |
+|---|---|
+| Plans on (`session30-step-j-nautobot.txt`) | Nautobot image rebuilt under the same tag `netops-nautobot:3.2.10-lab2` (`nautobot_config.py` is copied into the image), recreated, healthy; `check_apps.sh` all passed ("deploy off, plans on"); `golden_config.py --plans`: Generate Config Plans enabled, both deploy jobs disabled, the five statuses there |
+| br4 restarted 21:06:19Z (`session30-step-j-restart.txt`) | `executor diff`: Management0's two lines and the NTP key line; backup green; compliance 8 of 9, only `interfaces` red. `BootDriftManagement0@br4-rtr-01` fired 21:09:44Z; `BgpMaxRoutesLimit` did **not** fire (finding 8's fix, live) |
+| Remediation plan `dac0a000` (made 21:13:39Z, Approved by admin 21:15:04Z) | config set `interface Management0` / `no lldp transmit` / `no lldp receive` |
+| First push `R20261209T211705Z-br4-rtr-01-d49e` | **refused at J3** ("exactly one feature, this one has 0"): the plan's features were not read (finding 1); router and plan untouched. Fixed in `ea11eec` |
+| **Plan push `R20261209T212201Z-br4-rtr-01-77d1`** (`session30-step-j-push.txt`) | session diff `interface Management0` +2 lines only; scope and result green; the approver shown; run ID typed; committed, verified in plan mode, confirmed; **plan Completed** with Change Control ID = the run ID and a note; backup green (`c343445`), **compliance 9 of 9** |
+| br4 restarted again 21:30:41Z (`session30-step-j-restart2.txt`) | the same drift; backup 21:33:17Z, compliance `interfaces` red |
+| Manual plan `8846d6e4` (made 21:35:30Z, Approved), `--feature interfaces` | Management0's two lines plus `ntp server vrf MGMT 10.255.100.99 iburst source Management0 key 2` |
+| **Scope refusal `R20261209T213642Z-br4-rtr-01-7e66`** (`session30-step-j-scope.txt`) | past every J3 check; on the loaded session **refused: "feature ntp changed: the plan reaches outside its feature"**; session aborted, no run ID asked, nothing committed; **plan Failed** with the reason as a note. `executor diff` straight after: only Management0 (the restart's drift), no `ntp` change |
+| Restore `R20261209T213728Z-br4-rtr-01-f4bc` | a full push: Management0 and the NTP key line (`no earlier hash`: br4's first hashes recorded); confirmed; backup green, compliance 9 of 9 |
+
+**Section 8 criterion 8 is met:** a remediation plan for one feature, approved in Nautobot, was pushed
+with commit confirm and the feature turned green; a plan whose session diff touched another feature was
+refused. Still open: 10 (close, k).
+
+### Findings
+
+1. **Nautobot 3.2 leaves many-to-many fields out of an API answer unless asked** (`exclude_m2m=false`,
+   main handover §5): the first plan push read the plan's features as none and refused it. The plan read
+   asks for them now, an answer without the field is an error, and the test fake answers as Nautobot does
+   (the tests had passed because the fake always returned the features).
+2. **`nautobot_config.py` is copied into the Nautobot image**: turning plans on is an image rebuild plus a
+   recreate (about 4 minutes of Nautobot down), not a restart.
+3. **The order of a plan proof matters**: J3 refuses a plan made before the feature's latest compliance
+   run (stale) and a plan for a compliant feature, so the drift, the backup and the compliance run come
+   first and the plan last. A manual plan made before the second restart was stale for that reason.
+4. **A merge leaves the key lines alone**: the plan push's diff held only Management0, with no type 7
+   re-encoding (that noise belongs to a full replace, section 18).
+5. **Golden Config's plan list hides Completed plans by default** (`alter_queryset`); filter by status to see them.
+6. **The Nautobot rebuild turned all 581 DDI rows grey** for one timer run (21:02, Nautobot down), so
+   `EvidenceStale@lab` fired at 21:12:59Z and cleared with the next run: unknown, never green, as designed.
+7. A br4 restart no longer fires `BgpMaxRoutesLimit` on dc-core-02 (section 17 finding 8, now proven live).
 
 ### Runbook
 
