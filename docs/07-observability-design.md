@@ -18,10 +18,10 @@ write deploy key, so a scheduled renewal's record reaches GitHub without VS Code
 (section 17): 14 alerts on the evidence and the syslog counts, each tested in promtool, routed by
 Alertmanager to a receiver that leaves a file per alert in Downloads; the four live proofs passed
 (max routes, BFD, a br4 restart, a stopped exporter), and the br4 restart found a false alarm that is
-now fixed (finding 8). **Step i built** (section 18): every push and
+now fixed (finding 8). **Step i done** (section 18): every push and
 rekey records the SHA-256 of each secret it sends, never the value, and names each redacted key line
-("re-encoded, same secret", "secret changed", "no earlier hash"); a push of only re-encoded keys on an
-unchanged router ends `no change`. Its live proof on br1 is next.
+("re-encoded, same secret", "secret changed", "no earlier hash"); a re-push of br1 with only re-encoded
+keys ended `no change` with nothing committed.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -190,7 +190,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs (done, section 15) |
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the live alert proofs (done, section 17) |
-| i | M11 per-secret hashes (built, section 18; live proof next) |
+| i | M11 per-secret hashes (done, section 18) |
 | j | M12 single-feature pushes |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
 
@@ -830,7 +830,7 @@ pushes, j), 9 (per-secret hashes, i), 10 (close, k).
   `docker compose ps syslog-reader` in `services/` (healthy); the evidence's `tool syslog` row green.
 - **What each alert means and what to do:** docs/runbook.md section 9.
 
-## 18. Step i: per-secret hashes in run records (built 2026-12-09; live proof next)
+## 18. Step i: per-secret hashes in run records (done 2026-12-09)
 
 **What it is.** EOS stores the TACACS+ and NTP keys as type 7 and re-encodes them with a new salt at
 every write, so every push diff shows them as a -/+ pair even when nothing changed (docs/02 §4.11;
@@ -868,13 +868,32 @@ BGP keys is unchanged.
 | I7 | `executor diff` labels key lines too, verdicts only |
 | I8 | Offline tests; the live proof on br1 (below), each router step asked separately |
 
-### The proof (section 8 criterion 9)
+### The proof (section 8 criterion 9), br1, 2026-12-09
 
-1. `executor diff br1-rtr-01`: the key lines labelled **no earlier hash** (no push has recorded hashes yet).
-2. Push br1: commits as before (the key lines are all it changes); the record carries `secrets` for
-   lab-tacacs/key, lab-ntp/key, lab-bgp-as65001/password and lab-local-account/secret.
-3. `executor diff br1-rtr-01` again: the key lines labelled **re-encoded, same secret as in** step 2's run.
-4. Push br1 again: ends **`no change`: re-encoded, same secret**, nothing committed, the router untouched.
+| Step | Result |
+|---|---|
+| 1 `executor diff br1-rtr-01` (`session30-step-i-diff1.txt`) | the intended and postprocessed configs line up on the real router; both key pairs labelled **no earlier hash** |
+| 2 push (`R20261209T195519Z-br1-rtr-01-e017`, `session30-step-i-push1.txt`) | diff +2 -2, only the TACACS+ and NTP key pairs, labelled **no earlier hash**; approved, committed, verified, **confirmed**; backup green ("no change to commit": the backups hold references), compliance 9 of 9; the record holds `secrets` for lab-bgp-as65001/password, lab-local-account/secret, lab-ntp/key and lab-tacacs/key (hashes only, read back in `session30-step-i-record.txt`) and pushed over the write key |
+| 3 `executor diff br1-rtr-01` (`session30-step-i-diff2.txt`) | `tacacs-server key <secret> [lab-tacacs/key]: re-encoded, same secret as in R20261209T195519Z-br1-rtr-01-e017`; "only type 7 keys re-encoded with the same secret: nothing to push" |
+| 4 push again (`R20261209T200315Z-br1-rtr-01-6b12`, `session30-step-i-push2.txt`) | both key pairs **re-encoded, same secret as in** step 2's run; **`no change`**: "re-encoded, same secret: only the type 7 key lines differ, and the router still holds R20261209T195519Z-br1-rtr-01-e017"; no approval asked, nothing committed, record pushed |
+
+**Section 8 criterion 9 is met:** run records carry per-secret hashes, and a re-push of an unchanged
+router reports "re-encoded, same secret" (and now commits nothing). Still open: 8 (plan pushes, j),
+10 (close, k).
+
+### Findings
+
+1. **EOS does not re-encode every type 7 key on every load.** Step 3's dry run showed only the TACACS+
+   pair; steps 1, 2 and 4 showed both (br4 once showed only the NTP line, section 12). Each key line is
+   judged on its own, so either case reads right.
+2. **The running config's SHA-256 is stable between pushes** (`snapshot_after` of step 2 equal to step
+   4's snapshot before, a few minutes apart, with the timers' reads in between), so I5's check holds
+   as designed.
+3. **gitleaks' pre-commit hook refused the first commit**: four made-up secrets in the new tests were
+   long, mixed-case strings next to `".../key"`, which is what a key looks like. Test secrets are now one
+   character repeated (`"t" * 30`); gitleaks finds nothing.
+4. **The Golden Config backup is unaffected by a re-encoded key** ("no change to commit"): the Config
+   Replace rules turn every key into its reference (docs/06), so the backup repo never saw this noise.
 
 ### Runbook
 
