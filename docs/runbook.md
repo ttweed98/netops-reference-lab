@@ -182,6 +182,10 @@ All read-only unless noted. Scripts that write a report put it in the reports fo
   Add `--rehearse` to run every step and roll back on purpose.
   Each redacted key pair in the diff is labelled (docs/07 §18): "re-encoded, same secret" is
   only EOS re-encoding a type 7 key; a push whose diff holds nothing else ends `no change`.
+- **One feature only, from a plan approved in Nautobot** (docs/07 §19): back up and run compliance
+  for the router, generate a remediation plan for the feature in Nautobot (Golden Config -> Config
+  Plans), set it Approved, then `uv run python -m orchestrator push <router> --plan <plan id>`.
+  It is refused if it would change anything outside the feature or leave the feature short of intent.
 - **After any template or config-context change:** commit and push; then
   `nautobot/setup/git_repos.py`, `nautobot/setup/export_fixtures.py` (no diff, or commit
   it), `nautobot/setup/golden_config.py --run` (6 of 6 identical; it also runs compliance),

@@ -43,8 +43,9 @@ PLUGINS_CONFIG = {
         "enable_compliance": True,
         "enable_sotagg": True,
         # Nautobot never changes the network: deploy stays with the Executor.
-        # (Golden Config's own defaults turn both of these on.)
-        "enable_plan": False,
+        # Plans are on (docs/07 M12, J2): a person generates and approves a plan
+        # here, and the orchestrator pushes it; Golden Config's deploy stays off.
+        "enable_plan": True,
         "enable_deploy": False,
         # render_secrets (the default postprocessing step) resolves secret
         # references through Vault at request time; intended configs in Git

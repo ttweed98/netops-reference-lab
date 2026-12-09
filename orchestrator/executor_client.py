@@ -60,6 +60,10 @@ class ExecutorClient:
     def load(self, config: str) -> dict:
         return self._run(load_and_diff, config=config, keep=True)
 
+    def load_plan(self, config: str, text: str, feature: str) -> dict:
+        """docs/07 M12: merge a plan's text, checked for scope and result (J4-J5); session kept open."""
+        return self._run(load_and_diff, config=config, keep=True, plan={"text": text, "feature": feature})
+
     def abort(self, session: str) -> dict:
         return self._run(abort_open, session=session)
 

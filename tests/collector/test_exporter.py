@@ -157,6 +157,12 @@ RECORDS = {
          "finished_at": "2026-12-07T23:01:00Z"},
     "runs/2026/12/R20261205T224929Z-hosts-8ee4.json":
         {"run_id": "R20261205T224929Z-hosts-8ee4", "device": "hosts", "mode": "hosts", "outcome": "applied"},
+    "runs/2026/12/R20261209T210000Z-br4-rtr-01-eeee.json":
+        {"run_id": "R20261209T210000Z-br4-rtr-01-eeee", "device": "br4-rtr-01", "mode": "plan",
+         "outcome": "confirmed", "finished_at": "2026-12-09T21:02:00Z"},
+    "runs/2026/12/R20261209T220000Z-br4-rtr-01-ffff.json":
+        {"run_id": "R20261209T220000Z-br4-rtr-01-ffff", "device": "br4-rtr-01", "mode": "plan",
+         "outcome": "refused"},
     "runs/2026/12/notes.txt": None,
 }
 
@@ -167,7 +173,7 @@ def test_config_version_is_the_newest_confirmed_change():
     assert got["br1-rtr-01"]["run_id"] == "R20261207T221156Z-br1-rtr-01-56f9"   # rehearse, renew, rollback skipped
     assert got["dc-core-01"]["run_id"] == "R20261207T230000Z-as65002-dddd"     # a later rekey listing it
     assert got["dc-core-02"]["run_id"] == "R20261207T230000Z-as65002-dddd"
-    assert "br4-rtr-01" not in got                                              # no record: no series
+    assert got["br4-rtr-01"]["run_id"] == "R20261209T210000Z-br4-rtr-01-eeee"   # a plan push counts (M12)
     assert got["br1-rtr-01"]["time"] == ex.iso_seconds("2026-12-07T22:12:20Z")
 
 

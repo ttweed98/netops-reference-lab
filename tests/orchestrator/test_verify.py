@@ -329,3 +329,18 @@ def test_port_status_reads_the_line_not_the_settings():
     text = ("Unauthorized access VLAN egress: No\nDot1X Authenticator Client\n\nPort status: Authorized\n")
     assert hostcheck.port_status(text) == "authorized"
     assert hostcheck.port_status("Unauthorized access VLAN egress: No\n") == "none"
+
+
+def test_plan_mode_config_check_feature_at_intent_and_nothing_else_changed():
+    """docs/07 M12, J7: after a plan push, its feature equals intent and the rest is as before."""
+    from pathlib import Path
+    from orchestrator.verify import check_plan_config
+    golden = (Path(__file__).resolve().parents[2] / "tests" / "expected" / "br4-rtr-01.cfg").read_text()
+    before = golden.replace("   no lldp transmit\n   no lldp receive\n", "", 1)       # the boot drift
+    ok = check_plan_config(golden, before, golden, "interfaces")
+    assert [(c["check"], c["status"]) for c in ok] == [("config", "green"), ("config scope", "green")]
+    other = before.replace("hostname br4-rtr-01", "hostname br4-rtr-01\nip host x 10.4.20.10", 1)
+    still = check_plan_config(golden, other, golden, "interfaces")    # drift outside the feature, kept
+    assert still[1]["status"] == "red" and "lines in no feature" in still[1]["detail"]
+    short = check_plan_config(golden, before, before, "interfaces")
+    assert short[0]["status"] == "red" and "no lldp transmit" in short[0]["detail"]

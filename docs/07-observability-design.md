@@ -21,7 +21,9 @@ Alertmanager to a receiver that leaves a file per alert in Downloads; the four l
 now fixed (finding 8). **Step i done** (section 18): every push and
 rekey records the SHA-256 of each secret it sends, never the value, and names each redacted key line
 ("re-encoded, same secret", "secret changed", "no earlier hash"); a re-push of br1 with only re-encoded
-keys ended `no change` with nothing committed.
+keys ended `no change` with nothing committed. **Step j built** (section 19): a single-feature push from a
+Golden Config plan a person approved in Nautobot, merged in an EOS session and refused if it changes
+anything outside its feature or leaves the feature short of intent; its live proof on br4 is next.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -148,6 +150,8 @@ each fire exactly the expected alert, and clear after.
 
 ## 7. Single-feature pushes (M12)
 
+As built: section 19 (the plan's own text is merged; J4 amends the cut described below).
+
 Built last, on the compliance results of step g. Golden Config 3.1.0 behaviour as read from source in
 session 9 (docs/02 §4.14): plans are created only by its job, can be read and have their status set
 through the API, and carry `change_control_id`. The executor merges (NAPALM `replace=False`) inside a
@@ -191,7 +195,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the live alert proofs (done, section 17) |
 | i | M11 per-secret hashes (done, section 18) |
-| j | M12 single-feature pushes |
+| j | M12 single-feature pushes (built, section 19; live proof next) |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
 
 ## 10. Step a: proven (2026-12-07)
@@ -903,6 +907,72 @@ router reports "re-encoded, same secret" (and now commits nothing). Still open: 
 - A push that ends `no change: re-encoded, same secret` changed nothing on the router: nothing to do.
 - The first push of a router after this step carries "no earlier hash" once; from then on its key lines
   are judged.
+
+## 19. Step j: single-feature pushes from approved plans (built 2026-12-09; live proof next)
+
+**What it is.** A change to one feature of one router, made from a Golden Config config plan that a
+person generated and approved in Nautobot, pushed by the orchestrator and the executor with the same
+safety as a full push. Golden Config's own deploy stays off: a plan is an input, never deployed by
+Nautobot. The router's first push is always a full replace (docs/02 §4.14).
+
+| Part | What |
+|---|---|
+| `orchestrator/plans.py` | the plan read from Nautobot (text, type, features, status, who approved it from the change log), the J3 refusals, the plan's status, Change Control ID and notes |
+| `orchestrator/planpush.py` | `run_plan`: the ten steps of a push with the plan as the change (its docstring lists them); `python -m orchestrator push <router> --plan <id> [--feature <name>]` |
+| `executor/features.py` | a config cut into the compliance features (netutils `section_config` and `compliance/arista_eos.yml`, as Golden Config cuts it); `scope()` and `reaches()` |
+| `executor/candidate.py` plan mode | the plan's text **merged** (NAPALM `load_merge_candidate`, the same named session, no `rollback clean-config`); the read-back becomes two checks, **scope** and **result** |
+| `orchestrator/verify.py` plan mode | the config check: the plan's feature equals intent and nothing else changed since the snapshot (the other checks as a full push) |
+| `nautobot/nautobot_config.py`, `golden_config.py --plans` | `enable_plan` on (the Config Plans menu), `enable_deploy` still off; the "Generate Config Plans" job enabled, both deploy jobs kept disabled; the five plan statuses checked. `check_apps.sh` now expects plans on |
+| exporter | `config_version` counts plan runs (mode `plan`) |
+| tests | `test_features.py` (the real golden files), `test_plans.py`, `test_planpush.py` (every outcome and the plan's status after it), plan mode in `test_candidate.py` and `test_verify.py`, the exporter. 861 offline tests |
+
+**Found before the build (Golden Config 3.1.0, hier-config 3.7.1 and NAPALM 5.2.0 read from their
+packages):** a plan's text is the stored compliance result for its features (`remediation`, `intended`
+or `missing`); through the API a plan's text, router, type and features are read-only, its status and
+Change Control ID are not, and plans can't be created; new plans start Not Approved. hier-config on
+br4's real config turns the boot drift into `interface Management0` / `no lldp transmit` / `no lldp
+receive`, an extra line into `no <line>`, and a wrong description into `no description WRONG` then the
+right one: a remediation plan removes lines, which a merge of intended text can't. `enable_plan` only
+shows the Config Plans menu; the jobs are registered either way. Step 8's verify required the whole
+running config to equal intent, which a single-feature push can't promise on a router with drift
+elsewhere: hence its plan mode.
+
+### Decisions (Tony, session 30; all as recommended)
+
+| # | Decision |
+|---|---|
+| J1 | Remediation plans, and manual plans with one feature named by `--feature`; exactly one feature; intended and missing plans refused (they can't remove lines) |
+| J2 | A person generates and approves the plan in Nautobot; the orchestrator only reads it, never sets Approved, and records who approved it and when from Nautobot's change log. (Recommended: refuse a plan approved by the orchestrator's own token user. Not built as stated: that token is the superuser `admin`, the same account a person may use in the UI, and the change log records UI and API changes alike, so the check would refuse a person's own approval. The orchestrator's scoped token, an open item, would make it enforceable) |
+| J3 | Refused before the router is touched: another router, not Approved, no approval in the change log, the wrong plan type or feature count, a feature not in the rules, a key or password in the plan, an empty plan, no compliance result, the feature already compliant, a plan older than the feature's latest compliance run (stale) |
+| J4 | The plan's text merged as it stands. **Amends docs/02 §4.14**, which planned to cut the full postprocessed config to the feature: that works only for intended plans, which can't remove lines |
+| J5 | Two checks on the loaded session: scope (every other feature, and every line in no feature, the same as the running config, secrets masked) and result (the feature equals intent). Either red: the session aborted, nothing committed, the run refused |
+| J6 | After J5: the session diff shown with the Nautobot approver; the run ID typed |
+| J7 | Same timed commit (120 s), verify and rollback; the config check in plan mode |
+| J8 | In Progress with Change Control ID = run ID at the commit; Completed after a confirm; Failed after a rollback or failure, or a refusal that makes the plan unusable (stale, already compliant, a secret, J5), with a Nautobot note saying why; a cancel or a refusal about the run (another router, not approved) leaves it as it was. Run record mode `plan`. Post-push backup and compliance as a full push |
+| J9 | `orchestrator push <router> --plan <id> [--feature <name>]`; the full push unchanged |
+| J10 | The live proof below, each router step asked separately; never dc-core-01 |
+
+### The proof (section 8 criterion 8)
+
+1. Plans on: `nautobot_config.py` (Nautobot restarted), `golden_config.py --plans`, `check_apps.sh`.
+2. **The plan push:** restart br4 (the boot drift), `golden_config.py --backup br4-rtr-01` and `--compliance
+   br4-rtr-01` (`interfaces` red); in Nautobot, generate a remediation plan for br4, feature `interfaces`,
+   and set it Approved; `orchestrator push br4-rtr-01 --plan <id>`: the session diff holds only
+   Management0's two lines, scope and result green, confirmed, the plan Completed, compliance 54 of 54,
+   `mgmt_lldp br4` green about 4 minutes later.
+3. **The scope refusal:** a manual plan for br4 (Management0's two lines plus an `ntp server` line intent
+   doesn't have), `--feature interfaces`: refused at the scope check (`feature ntp changed`), the session
+   aborted, nothing committed, the plan Failed with the reason as a note.
+
+### Runbook
+
+- **A single-feature change:** back up and run compliance for the router (`golden_config.py --backup <router>`,
+  `--compliance <router>`); in Nautobot, Golden Config -> Config Plans -> add: the router, plan type
+  Remediation, the one feature; open the plan, read it, set its status to Approved; then
+  `uv run python -m orchestrator push <router> --plan <plan id>` and type the run ID.
+- **Refused as stale:** compliance ran after the plan was made; generate the plan again.
+- A plan marked Failed by a refusal has a note saying why; it is never pushed again: generate a new one.
+- Golden Config's deploy jobs stay disabled (`golden_config.py --plans` checks it).
 
 ## Sources
 

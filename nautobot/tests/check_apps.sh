@@ -17,9 +17,9 @@ check "worker on netops-mgmt at 10.255.100.11" \
 
 check "apps loaded" "$(py 'from django.conf import settings; print(",".join(settings.PLUGINS))')" \
     "nautobot_plugin_nornir,nautobot_golden_config,nautobot_secrets_providers,nautobot_dns_models,nautobot_bgp_models"
-check "Golden Config deploy/plan off, postprocessing on" \
+check "Golden Config deploy off, plans on (docs/07 M12), postprocessing on" \
     "$(py 'from django.conf import settings as s; c=s.PLUGINS_CONFIG["nautobot_golden_config"]; print(c["enable_deploy"],c["enable_plan"], c["enable_postprocessing"])')" \
-    "False False True"
+    "False True True"
 check "installed versions" \
     "$(py 'from importlib.metadata import version as v; print(v("nautobot"), v("nautobot-golden-config"), v("nautobot-plugin-nornir"), v("nautobot-secrets-providers"), v("nautobot-dns-models"), v("nautobot-bgp-models"), v("hvac"))')" \
     "3.2.10 3.1.0 3.4.0 4.1.0 3.0.0 3.1.1 1.0.2"

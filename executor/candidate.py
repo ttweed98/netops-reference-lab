@@ -20,6 +20,13 @@ Two modes:
                         other change. The driver's session name is cleared before it
                         is closed, because NAPALM's close() aborts the session.
 
+Plan mode (plan={"text", "feature"}, docs/07 M12, J4-J5): a single-feature push. The plan's
+text is MERGED (NAPALM load_merge_candidate: the same named session, no "rollback
+clean-config"), and the read-back check becomes two: scope (every other feature, and every
+line in no feature, the same in the session as in the running config) and result (the plan's
+feature in the session equals the intended config's). Either failing is red and the session
+is aborted, so nothing outside the feature can be committed and a stale plan can't be.
+
 Secrets: the config passed in holds real secrets (Golden Config postprocessing).
 It is never written anywhere; the diff kept in the evidence is redacted.
 """
@@ -101,6 +108,19 @@ def summarize(diff: str) -> dict:
     return {"added": added, "removed": removed, "sections": sections}
 
 
+def plan_checks(feature: str, session: str, intended: str, running: str) -> list[dict]:
+    """J5: scope (nothing outside the feature changes) and result (the feature equals intent)."""
+    from executor import features               # imports this module's mask(); loaded on use
+    out = features.scope(session, running, feature)
+    short = features.reaches(session, intended, feature)
+    return [check("scope", RED if out else GREEN,
+                  "; ".join(out) + ": the plan reaches outside its feature" if out else
+                  f"only feature {feature} changes; every other feature and every line in no feature as running"),
+            check("result", RED if short else GREEN,
+                  f"feature {feature} would not equal intent: " + " | ".join(short[:6]) if short else
+                  f"feature {feature} equals intent after the plan")]
+
+
 def open_driver(ip: str, account: Account, status: str):
     """NAPALM's EOS driver over eAPI. TLS is verified against the lab root, except on a
     Planned or Staged router, which still presents EOS's self-signed certificate (DV-8)."""
@@ -113,12 +133,13 @@ def open_driver(ip: str, account: Account, status: str):
 
 
 def load_and_diff(task: Task, accounts: dict[str, Account], config: str, keep: bool = False,
-                  phase: Phase = Phase.BEFORE_COMMIT) -> Result:
-    """Nornir task. config is the postprocessed intended config for this router."""
+                  phase: Phase = Phase.BEFORE_COMMIT, plan: dict | None = None) -> Result:
+    """Nornir task. config is the postprocessed intended config for this router; plan, when given,
+    is {"text": the plan's config set, "feature": its one compliance feature} (plan mode)."""
     status, ip = task.host.data["status"], task.host.hostname
     account = accounts[account_for(status, phase)]
     ev = {"device": task.host.name, "ip": ip, "nautobot_status": status, "account": account.username,
-          "source": "napalm-eos", "mode": "keep" if keep else "dry-run",
+          "source": "napalm-eos", "mode": ("keep" if keep else "dry-run") + (" merge" if plan else ""),
           "collected_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
           "checks": [], "timings": {}}
     checks, timings = ev["checks"], ev["timings"]
@@ -133,21 +154,28 @@ def load_and_diff(task: Task, accounts: dict[str, Account], config: str, keep: b
         driver = open_driver(ip, account, status)
         lap("open (s)", t)
         t = time.monotonic()
-        driver.load_replace_candidate(config=config)
+        if plan:
+            driver.load_merge_candidate(config=plan["text"])
+        else:
+            driver.load_replace_candidate(config=config)
         session = driver.config_session
-        lap("load replace candidate (s)", t)
+        lap("load merge candidate (s)" if plan else "load replace candidate (s)", t)
         ev["session"] = session if keep else None
 
         t = time.monotonic()
         loaded = eapi.run(ip, account, [f"show session-config named {session}"], status, "text")[0]["output"]
         lap("read back (s)", t)
-        bad = drift(config, loaded)
-        if bad:
-            checks.append(check("loaded", RED, f"{len(bad)} line(s) differ from the intended config: "
-                                + " | ".join(bad[:6])))
+        if plan:
+            checks.extend(plan_checks(plan["feature"], loaded, config,
+                                      eapi.run(ip, account, ["show running-config"], status, "text")[0]["output"]))
         else:
-            checks.append(check("loaded", GREEN, f"EOS's version equals the intended config "
-                                f"({len(config_body(loaded))} lines, secrets masked)"))
+            bad = drift(config, loaded)
+            if bad:
+                checks.append(check("loaded", RED, f"{len(bad)} line(s) differ from the intended config: "
+                                    + " | ".join(bad[:6])))
+            else:
+                checks.append(check("loaded", GREEN, f"EOS's version equals the intended config "
+                                    f"({len(config_body(loaded))} lines, secrets masked)"))
 
         t = time.monotonic()
         diff = redact(driver.compare_config())

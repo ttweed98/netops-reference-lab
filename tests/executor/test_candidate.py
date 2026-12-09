@@ -187,3 +187,59 @@ def test_banner_text_belongs_to_the_banner_section():
     s = cand.summarize(diff)
     assert s["sections"] == ["banner login", "management console"]
     assert s["added"] == 6
+
+
+# ---- plan mode (docs/07 M12, J4-J5): merge, then scope and result ----
+
+from pathlib import Path   # noqa: E402
+
+BR4 = (Path(__file__).resolve().parents[2] / "tests" / "expected" / "br4-rtr-01.cfg").read_text()
+BR4_DRIFT = BR4.replace("   no lldp transmit\n   no lldp receive\n", "", 1)
+PLAN = {"text": "interface Management0\n  no lldp transmit\n  no lldp receive", "feature": "interfaces"}
+
+
+class MergeDriver(FakeDriver):
+    def load_replace_candidate(self, config):
+        raise AssertionError("a plan is merged, never a full replace")
+
+    def load_merge_candidate(self, config):
+        self.config_session = "napalm_1"
+        self.got = config
+
+
+class MergeBox(Box):
+    def eapi(self, ip, account, commands, status, fmt="json"):
+        if commands[0] == "show running-config":
+            return [{"output": "! Command: show running-config\n" + BR4_DRIFT}]
+        return super().eapi(ip, account, commands, status, fmt)
+
+
+def run_plan(monkeypatch, session_text, keep=True):
+    d = MergeDriver(loaded=session_text, diff=" interface Management0\n+   no lldp transmit\n+   no lldp receive\n")
+    monkeypatch.setattr(cand, "open_driver", lambda ip, account, st: d)
+    monkeypatch.setattr(eapi, "run", MergeBox(d).eapi)
+    nr = nornir_for([Router("br4-rtr-01", "10.255.4.1", "Active", {})])
+    res = nr.run(task=cand.load_and_diff, accounts=ACCOUNTS, config=BR4, keep=keep, plan=PLAN)["br4-rtr-01"]
+    assert res.exception is None, res.exception
+    return res[0].result, d
+
+
+def test_a_plan_is_merged_and_kept_when_scope_and_result_are_green(monkeypatch):
+    ev, d = run_plan(monkeypatch, BR4)
+    assert d.got == PLAN["text"] and ev["mode"] == "keep merge"
+    assert {c["check"]: c["status"] for c in ev["checks"]} == {"scope": "green", "result": "green", "diff": "green"}
+    assert ev["session"] == "napalm_1" and d.aborted == []
+
+
+def test_a_plan_that_spills_into_another_feature_is_aborted(monkeypatch):
+    spill = BR4.replace("ntp server", "ntp server vrf MGMT 10.255.100.99 iburst\nntp server", 1)
+    ev, d = run_plan(monkeypatch, spill)
+    states_ = {c["check"]: c["status"] for c in ev["checks"]}
+    assert states_["scope"] == "red" and ev["status"] == "red"
+    assert ev["session"] is None and d.aborted == ["napalm_1"]
+
+
+def test_a_plan_that_leaves_the_feature_short_is_aborted(monkeypatch):
+    ev, d = run_plan(monkeypatch, BR4_DRIFT)
+    assert {c["check"]: c["status"] for c in ev["checks"]}["result"] == "red"
+    assert d.aborted == ["napalm_1"]

@@ -30,10 +30,10 @@ def flag(sections: list[str]) -> dict[str, list[str]]:
     return out
 
 
-def present(run_id: str, device: str, summary: dict, diff: str, write=print) -> None:
+def present(run_id: str, device: str, summary: dict, diff: str, write=print, kind: str = "full replace") -> None:
     risky = flag(summary["sections"])
     write("=" * 78)
-    write(f"Run {run_id}: full replace on {device}  (+{summary['added']} -{summary['removed']} lines, "
+    write(f"Run {run_id}: {kind} on {device}  (+{summary['added']} -{summary['removed']} lines, "
           f"{len(summary['sections'])} sections)")
     write("=" * 78)
     if risky:

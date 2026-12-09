@@ -12,7 +12,9 @@ the same rule as the seed and git_repos.py:
 A fresh Golden Config install creates one setting ("Default Settings") whose dynamic
 group has an empty filter, which matches EVERY device. This script adopts that
 setting and narrows its scope; it stops if it finds more than one setting.
-Deploy and plan stay off in nautobot_config.py; Nautobot never changes the network.
+Deploy stays off in nautobot_config.py; Nautobot never changes the network. Plans are on
+(docs/07 M12, J2): a person generates and approves a plan in Nautobot, and only the
+orchestrator pushes it.
 
 With --backup [router ...] it runs Golden Config's "Backup Configurations" job (Phase 6,
 docs/06) for the named routers, or every router in scope, and reports each router's last
@@ -26,6 +28,11 @@ With --compliance [router ...] it runs Golden Config's "Perform Configuration Co
 router's backup with its intended config, feature by feature (compliance/arista_eos.yml, loaded by
 compliance_rules.py --apply). It reports each router's last compliance attempt and success and
 its non-compliant features. It changes nothing on a router.
+
+With --plans it enables Golden Config's "Generate Config Plans" job (Nautobot installs jobs
+disabled) so a person can make a plan in Nautobot (docs/07 M12, J2), makes sure the two deploy jobs
+stay disabled (Golden Config's own deploy is never used: the orchestrator pushes plans), and checks
+the five plan statuses exist. It changes nothing on a router.
 
 With --run it also runs Golden Config's "Generate Intended Configurations" job for
 the in-scope routers, then compares each stored intended config with the CI golden
@@ -42,6 +49,7 @@ Usage (from the repo's top folder):
     uv run python nautobot/setup/golden_config.py --backup               # apply, back up every router
     uv run python nautobot/setup/golden_config.py --compliance br4-rtr-01   # apply, compliance for one router
     uv run python nautobot/setup/golden_config.py --compliance           # apply, compliance for every router
+    uv run python nautobot/setup/golden_config.py --plans                # apply, plan job on, deploy jobs off
 """
 
 import difflib
@@ -365,6 +373,37 @@ def compare(session, names):
     return failed == 0
 
 
+PLAN_JOB = "GenerateConfigPlans"
+DEPLOY_JOBS = ("DeployConfigPlans", "DeployConfigPlanJobButtonReceiver")
+PLAN_STATUSES = ("Not Approved", "Approved", "In Progress", "Completed", "Failed")
+
+
+def enable_plans(session) -> bool:
+    """docs/07 M12, J2: the plan job on, Golden Config's deploy jobs off, the plan statuses there."""
+    print("\nConfig plans (docs/07 M12)")
+    ok = True
+    for cls in (PLAN_JOB, *DEPLOY_JOBS):
+        jobs = session.get(f"{URL}/api/extras/jobs/", timeout=30, params={
+            "module_name": "nautobot_golden_config.jobs", "job_class_name": cls}).json().get("results", [])
+        if not jobs:
+            print(f"  red        job {cls} not found")
+            ok = False
+            continue
+        job, want = jobs[0], cls == PLAN_JOB
+        if bool(job.get("enabled")) != want:
+            session.patch(f"{URL}/api/extras/jobs/{job['id']}/", json={"enabled": want},
+                          timeout=30).raise_for_status()
+            print(f"  {'enabled ' if want else 'disabled'}   job {job.get('name', cls)}")
+        else:
+            print(f"  unchanged  job {job.get('name', cls)} {'enabled' if want else 'disabled'}")
+    have = {r["name"] for r in session.get(f"{URL}/api/extras/statuses/", timeout=30, params={
+        "content_types": "nautobot_golden_config.configplan", "limit": 100}).json().get("results", [])}
+    missing = [n for n in PLAN_STATUSES if n not in have]
+    print(f"  {'red       ' if missing else 'green     '} plan statuses: "
+          + (f"missing {', '.join(missing)}" if missing else ", ".join(PLAN_STATUSES)))
+    return ok and not missing
+
+
 def main():
     tok = token()
     nb = pynautobot.api(URL, token=tok)
@@ -377,6 +416,8 @@ def main():
         if unknown:
             sys.exit(f"Not in Golden Config's scope: {', '.join(unknown)}")
         return 0 if run_backup(nb, session, wanted or names) else 1
+    if "--plans" in sys.argv:
+        return 0 if enable_plans(session) else 1
     if "--compliance" in sys.argv:
         wanted = sys.argv[sys.argv.index("--compliance") + 1:]
         unknown = sorted(set(wanted) - set(names))

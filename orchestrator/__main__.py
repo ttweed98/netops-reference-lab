@@ -1,6 +1,7 @@
 """Run one change on one router (design doc §4.7). From the repo's top folder:
 
     uv run python -m orchestrator push <router> [--rehearse] [--timer SECONDS]
+    uv run python -m orchestrator push <router> --plan <plan id> [--feature <name>]
     uv run python -m orchestrator renew <router> [--early]
     uv run python -m orchestrator renew radius-01|radius-02 --early
     uv run python -m orchestrator renew --scheduled
@@ -18,6 +19,11 @@
                  Golden Config's compliance runs for the router and its result per feature goes
                  in the record too (docs/07 M7, step g)
       --rehearse   every step, real commit, then always roll back
+      --plan       a single-feature push from a Golden Config plan a person approved in Nautobot
+                   (docs/07 M12, section 19): the plan merged in an EOS session, refused if it
+                   changes anything outside its feature or leaves the feature short of intent;
+                   the plan set In Progress, then Completed or Failed
+      --feature    the one feature of a manual plan (a remediation plan names its own)
       --timer      commit-confirm timer; default 120 s, set from br1's measured runs
       --bgp-key    let the push change an existing BGP MD5 key (refused otherwise, docs/02 §5.15);
                    only to repair a router a rekey run left on the old key
@@ -157,12 +163,37 @@ def main(argv: list[str]) -> int:
         i = args.index("--timer")
         timer = int(args[i + 1])
         del args[i:i + 2]
+    plan_id = feature = None
+    for flag in ("--plan", "--feature"):
+        if flag in args:
+            i = args.index(flag)
+            if i + 1 >= len(args):
+                print(f"push: {flag} needs a value")
+                return 2
+            if flag == "--plan":
+                plan_id = args[i + 1]
+            else:
+                feature = args[i + 1]
+            del args[i:i + 2]
     names = [a for a in args[1:] if not a.startswith("--")]
     if len(names) != 1:
         print("push: exactly one router per run (waves are separate runs)")
         return 2
     from orchestrator.backup import request_backup
     from orchestrator.compliance import request_compliance
+    if feature and not plan_id:
+        print("push: --feature goes with --plan")
+        return 2
+    if plan_id:
+        if rehearse or bgp_key:
+            print("push --plan: no --rehearse or --bgp-key (a plan push is a real single-feature change)")
+            return 2
+        from executor.inventory import NAUTOBOT
+        from orchestrator.planpush import run_plan
+        from orchestrator.plans import Nautobot
+        rec = run_plan(names[0], plan_id, feature, ExecutorClient, intent, Nautobot(intent.session, NAUTOBOT), Store,
+                       verify, timer=timer, backup=request_backup, compliance=request_compliance)
+        return 0 if rec.data["outcome"] == "confirmed" else 1
     rec = run_change(names[0], ExecutorClient, intent, Store, verify, rehearse=rehearse, timer=timer,
                      allow_bgp_key=bgp_key, backup=None if rehearse else request_backup,
                      compliance=None if rehearse else request_compliance)

@@ -16,8 +16,8 @@ the tools' result files, which are small):
                          minus the Secret names), keeping the last good copy if Nautobot fails
   eapi      every  30 s  BFD peers on every Active router; 802.1X port state where the router
                          enforces it; DHCP snooping counters on the relay gateways; supplicants
-  runs      every 300 s  config_version: each router's newest confirmed run (push, or a rekey
-                         that lists the router), docs/02 §4.10, M8
+  runs      every 300 s  config_version: each router's newest confirmed run (push, plan push,
+                         or a rekey that lists the router), docs/02 §4.10, M8, M12
 
 Unknown is never green: a reading that fails is dropped (its series disappear) and only its
 read time remains, so the rules see it as missing or old. Every value carries the time it was read.
@@ -178,7 +178,8 @@ def parse_wpa(text: str) -> dict:
 
 def config_versions(routers, list_fn, read_fn) -> dict:
     """{router: {"run_id", "time"}}: the newest run record with outcome confirmed that changed the
-    router's config: a push of that router, or a rekey whose routers include it."""
+    router's config: a push or a plan push (docs/07 M12) of that router, or a rekey whose routers
+    include it."""
     pushes, rekeys = {}, []
     for p in list_fn():
         m = RUN_NAME.match(Path(p).name)
@@ -196,7 +197,7 @@ def config_versions(routers, list_fn, read_fn) -> dict:
             if not rec or rec.get("outcome") != "confirmed":
                 continue
             mode = rec.get("mode")
-            if (mode == "push" and rec.get("device") == router) or \
+            if (mode in ("push", "plan") and rec.get("device") == router) or \
                (mode == "rekey" and router in (rec.get("routers") or [])):
                 out[router] = {"run_id": rec["run_id"], "time": iso_seconds(rec.get("finished_at"))}
                 break

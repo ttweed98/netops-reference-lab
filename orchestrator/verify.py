@@ -55,6 +55,20 @@ def check_config(pushed: str, running: str) -> dict:
     return c("config", GREEN, "running config equals the pushed config (secrets masked)")
 
 
+def check_plan_config(pushed: str, before: str, running: str, feature: str) -> list[dict]:
+    """docs/07 M12, J7: a single-feature push. The plan's feature equals intent, and nothing outside
+    it differs from the running config before the change (other features keep any drift they had)."""
+    from executor import features
+    short = features.reaches(running, pushed, feature)
+    out = features.scope(running, before, feature)
+    return [c("config", RED if short else GREEN,
+              f"feature {feature} differs from intent: " + " | ".join(short[:6]) if short else
+              f"feature {feature} equals intent (secrets masked)"),
+            c("config scope", RED if out else GREEN,
+              "; ".join(out) + " since the snapshot before" if out else
+              "every other feature as in the snapshot before")]
+
+
 def check_interfaces(sot_interfaces: list[dict], status: dict) -> list[dict]:
     out, seen = [], status.get("interfaceStatuses", {})
     for i in sot_interfaces:
@@ -161,6 +175,9 @@ def verify(client, record, deadline: float) -> dict:
                   for ri in sot.get("bgp_routing_instances") or [] for ep in ri["endpoints"]}
     peer_status = {n: intent.device_status(n) for n in peer_names}
     pushed = client.postprocessed_config()            # held in memory only
+    plan = (getattr(record, "data", None) or {}).get("plan")   # docs/07 M12, J7: a single-feature push
+    scope = ({"feature": plan["feature"], "before": record.data["snapshot_before"]["config"]}
+             if plan else None)
     reader = HOSTS()
     hosts = hostcheck.prepare(sot, reader)
     marker = f"netops-lab-verify-{record.run_id}"
@@ -174,7 +191,7 @@ def verify(client, record, deadline: float) -> dict:
     raw: dict = {}
     while True:
         attempts += 1
-        checks = _round(client, sot, peer_status, pushed, markers, sent, raw, hosts, reader)
+        checks = _round(client, sot, peer_status, pushed, markers, sent, raw, hosts, reader, scope)
         blocking = [x for x in checks if x["blocking"] and x["status"] != GREEN]
         if not blocking or time.monotonic() + POLL_S >= until:
             break
@@ -201,7 +218,7 @@ def found_any(ip: str, markers: list[str]) -> dict:
     return out
 
 
-def _round(client, sot, peer_status, pushed, markers, sent, raw, hosts=None, reader=None) -> list[dict]:
+def _round(client, sot, peer_status, pushed, markers, sent, raw, hosts=None, reader=None, scope=None) -> list[dict]:
     run = client.collect(Phase.PENDING, ["show running-config"], "text")
     reads = client.collect(Phase.PENDING, READS)
     if not run.get("ok") or not reads.get("ok"):
@@ -210,7 +227,9 @@ def _round(client, sot, peer_status, pushed, markers, sent, raw, hosts=None, rea
     status, bgp, ntp, priv = reads["results"]
     raw.clear()
     raw.update(zip(READS, reads["results"]))
-    checks = [check_config(pushed, run["results"][0]["output"])]
+    running = run["results"][0]["output"]
+    checks = (check_plan_config(pushed, scope["before"], running, scope["feature"]) if scope
+              else [check_config(pushed, running)])
     checks += check_interfaces(sot["interfaces"], status)
     checks += check_bgp(sot.get("bgp_routing_instances") or [], peer_status, bgp)
     checks.append(check_ntp(ntp))
