@@ -16,6 +16,10 @@ Safety:
   - rehearse=True runs every step and always rolls back (used before O2 exists, and to
     practise a push);
   - the record is saved whatever happens; the run refuses to start if it can't be saved;
+  - step 4 records each secret's SHA-256 (never a value) and labels every key line of the diff
+    against the newest confirmed push of the router (docs/07 M11, I1-I5): a diff of only type 7
+    keys re-encoded with the same secret ends "no change" with nothing committed, but only while
+    the running config equals that push's snapshot after;
   - after a confirmed push, `backup` (when given) asks Nautobot to back up the router
     (docs/06 B7); then `compliance` (when given) asks for Golden Config's compliance on that
     backup (docs/07 M7, G3). Both results go in the record and never change the outcome.
@@ -26,6 +30,7 @@ import time
 from executor.accounts import Phase
 from executor.commit import CONFIRM_MARGIN
 from executor.precheck import GREEN, GREY, RED
+from executor import secrethash
 from orchestrator import approval
 from orchestrator.keydiff import password_changes
 from orchestrator.lock import Locked, device_lock
@@ -57,7 +62,7 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
         with device_lock(device, rec.run_id, **lock_kw):
             try:
                 _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write,
-                       allow_bgp_key)
+                       allow_bgp_key, store)
             except Stop as stop:
                 rec.finish(stop.outcome, stop.reason)
             except Exception as err:   # a bug or an outage in our own code: never leave a commit behind
@@ -83,7 +88,8 @@ def run_change(device: str, client_factory, intent, store, verify, rehearse: boo
     return rec
 
 
-def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write, allow_bgp_key=False):
+def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, read, write, allow_bgp_key=False,
+           store=None):
     rec.step(1, "run ID and lock", GREEN, rec.run_id)
     client = state["client"] = client_factory(device)
     rec.set(nautobot_status_before=client.status)
@@ -111,14 +117,19 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
     rec.step(3, "snapshot", GREEN, f"{snap['lines']} lines, sha256 {snap['sha256'][:16]}")
 
     # 4. load and diff, session kept open
-    loaded = client.load(client.postprocessed_config())
+    config = client.postprocessed_config()          # held in memory only
+    loaded = client.load(config)
     rec.step(4, "load and diff", loaded["status"], evidence={k: v for k, v in loaded.items() if k != "diff"})
     rec.set(diff=loaded.get("diff", ""), diff_summary=loaded.get("summary"))
     if loaded["status"] != GREEN or not loaded.get("session"):
         raise Stop("refused", "candidate did not load cleanly")
     session = state["session"] = loaded["session"]
+    reencoded = _secret_hashes(device, rec, intent, store, config, loaded.get("diff", ""), snap, write)
+    del config
     if not loaded.get("diff"):
         raise Stop("no change", "the running config already matches intent")
+    if reencoded:
+        raise Stop("no change", reencoded)
     # A BGP key changes on both ends at once or not at all (docs/02 §5.15 K4): a push would
     # change one end and the session would drop at its hold timer
     keys = sorted(password_changes(loaded["diff"]))
@@ -132,6 +143,8 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
 
     # 5. approval, then intent re-checked
     approval.present(rec.run_id, device, loaded["summary"], loaded["diff"], write)
+    for line in secrethash.describe(rec.data.get("secret_lines") or []):
+        write(f"Key line: {line}")       # docs/07 M11: what each redacted key pair is
     decision = approval.ask(rec.run_id, read)
     rec.set(approval=decision)
     rec.step(5, "approval", GREEN if decision["approved"] else RED, f"by {decision['approver']}")
@@ -178,6 +191,38 @@ def _steps(device, rec, state, client_factory, intent, verify, rehearse, timer, 
         client.refresh()
     rec.set(snapshot_after=client.snapshot(Phase.CONFIRMED))
     rec.finish("confirmed", "verified and confirmed")
+
+
+def _secret_hashes(device, rec, intent, store, config, diff, snap, write) -> str | None:
+    """docs/07 M11 (I1-I5): record each secret's SHA-256 and judge the diff's key lines against
+    the newest confirmed push of this router. Returns the 'no change' reason when the diff holds
+    only keys re-encoded with the same secret AND the running config equals that push's snapshot
+    after (the router still holds exactly what it pushed); otherwise None and the run goes on.
+    Never stops a run by itself: no hashes means the key lines are labelled 'no earlier hash'."""
+    try:
+        intended = intent.intended_config(device)
+        now = secrethash.hashes(intended, config)
+    except Exception as err:     # SecretMatchError, or Nautobot unreachable: label only, push as before
+        rec.step(4, "secret hashes", GREY, f"not available: {err}")
+        return None
+    last = getattr(store, "last_confirmed", lambda d: None)(device)
+    before, since = (last or {}).get("secrets"), (last or {}).get("run_id")
+    entries = secrethash.classify(diff, intended, now, before, since if before else None)
+    rec.set(secrets=now, secret_lines=entries, secrets_compared_with=since if before else None)
+    rec.step(4, "secret hashes", GREEN, f"{len(now)} secret(s) hashed; "
+             + (f"compared with {since}" if before else "no earlier confirmed push with hashes"))
+    if not secrethash.only_reencoded(diff, intended, entries):
+        return None                      # the labels are shown with the diff, before approval
+    for line in secrethash.describe(entries):
+        write(f"Key line: {line}")
+    after = ((last or {}).get("snapshot_after") or {}).get("sha256")
+    if after and after == snap.get("sha256"):
+        rec.step(4, "re-encoded keys only", GREEN, f"running config equals the snapshot after {since}; "
+                 "nothing to commit")
+        return f"re-encoded, same secret: only the type 7 key lines differ, and the router still holds {since}"
+    rec.step(4, "re-encoded keys only", GREEN, f"same secrets as {since}, but the running config changed since "
+             "that push, so the push goes ahead (I5)")
+    return None
 
 
 def _clean_up(rec, state):

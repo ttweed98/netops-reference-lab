@@ -39,6 +39,7 @@ from executor.accounts import Phase
 from executor.precheck import GREEN, GREY, RED
 from orchestrator import approval, keydiff
 from orchestrator.lock import LOCKS, Locked, device_lock
+from executor import secrethash
 from orchestrator.runrecord import RunRecord
 from orchestrator.workflow import TIMER_S, Stop, _safe
 
@@ -213,7 +214,14 @@ def _steps(asn, h, names, rec, state, client_factory, intent, verify, read, writ
     # 4. load and diff on every router, sessions kept open; scope check
     diffs, changed_all = {}, {}
     for n in names:
-        loaded = clients[n].load(clients[n].postprocessed_config())
+        config = clients[n].postprocessed_config()     # held in memory only
+        loaded = clients[n].load(config)
+        try:                                           # docs/07 M11, I6: each router's secret hashes
+            state.setdefault("secrets", {})[n] = secrethash.hashes(intent.intended_config(n), config)
+        except Exception as err:
+            rec.step(4, f"{n}: secret hashes", GREY, f"not available: {err}")
+        del config
+        rec.set(secrets=state.get("secrets", {}))
         rec.step(4, f"{n}: load and diff", loaded["status"], evidence={k: v for k, v in loaded.items() if k != "diff"})
         if loaded["status"] != GREEN or not loaded.get("session"):
             raise Stop("refused", f"{n}: candidate did not load cleanly")

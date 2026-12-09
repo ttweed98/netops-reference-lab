@@ -14,7 +14,10 @@
         Dry run of §4.7 step 4: load the postprocessed intended config into an EOS
         config session as a full replace, check EOS's version equals it, show the diff,
         abort. The running config never changes. All routers if none named. The
-        evidence keeps the diff with every secret redacted.
+        evidence keeps the diff with every secret redacted. Each redacted key pair is
+        labelled against the newest confirmed push in the local netops-lab-backups
+        clone (docs/07 M11): "re-encoded, same secret", "secret changed" or "no earlier
+        hash"; the labels carry no value and no hash.
 
     uv run python -m executor hosts --check [node ...]
         Read-only (design doc §5.9, §5.13): each Linux node holds its data-plane intent
@@ -59,7 +62,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import dns, eapi, hosts, inventory, kea, radius, supplicants, vault
+from executor import dns, eapi, hosts, inventory, kea, radius, secrethash, supplicants, vault
 from executor.accounts import read_accounts
 from executor.candidate import load_and_diff
 from executor.certificate import install_certificate
@@ -74,6 +77,24 @@ class _Done(list):
 
     def __init__(self, record: dict):
         super().__init__([type("R", (), {"result": record})()])
+
+
+def label_keys(name: str, ev: dict, config: str) -> None:
+    """docs/07 M11, I7: say what each redacted key pair in a dry-run diff is, judged against the
+    newest confirmed push in the local netops-lab-backups clone. Only verdicts go into the
+    evidence (it is written to Downloads): no value and no hash."""
+    if not ev.get("diff"):
+        return
+    try:
+        intended = inventory.intended_config(name)
+        now = secrethash.hashes(intended, config)
+    except Exception as err:      # SecretMatchError or Nautobot: the diff stands as it is
+        ev["secret_lines_error"] = f"{type(err).__name__}: {err}"
+        return
+    last = secrethash.last_confirmed(name) or {}
+    before = last.get("secrets")
+    ev["secret_lines"] = secrethash.classify(ev["diff"], intended, now, before, last.get("run_id") if before else None)
+    ev["only_reencoded_keys"] = secrethash.only_reencoded(ev["diff"], intended, ev["secret_lines"])
 
 
 def report(command: str, results) -> int:
@@ -95,6 +116,12 @@ def report(command: str, results) -> int:
             print(f"       - {a}")
         if rec.get("summary"):
             print(f"       sections changed: {', '.join(rec['summary']['sections']) or 'none'}")
+        for line in secrethash.describe(rec.get("secret_lines") or []):
+            print(f"       key line: {line}")
+        if rec.get("only_reencoded_keys"):
+            print("       only type 7 keys re-encoded with the same secret: nothing to push")
+        if rec.get("secret_lines_error"):
+            print(f"       key lines not labelled: {rec['secret_lines_error']}")
         if rec.get("timings"):
             print(f"       timings: {rec['timings']}")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -172,7 +199,9 @@ def main(argv: list[str]) -> int:
         accounts = read_accounts()
 
         def dry_run(task):
-            return load_and_diff(task, accounts, configs[task.host.name], keep=False)
+            r = load_and_diff(task, accounts, configs[task.host.name], keep=False)
+            label_keys(task.host.name, r.result, configs[task.host.name])
+            return r
 
         return report(command, inventory.nornir_for(routers).run(task=dry_run))
 

@@ -110,6 +110,21 @@ def routers(names: list[str] | None = None) -> list[Router]:
     return found
 
 
+def intended_config(name: str) -> str:
+    """Golden Config's stored intended config: secret references, never values (docs/07 M11)."""
+    s = requests.Session()
+    s.headers.update({"Authorization": f"Token {nautobot_token()}", "Accept": "application/json"})
+    rows = s.get(f"{NAUTOBOT}/api/plugins/golden-config/golden-config/",
+                 params={"limit": 200, "depth": 1}, timeout=30).json()["results"]
+    for row in rows:
+        if (row.get("device") or {}).get("name") == name:
+            text = row.get("intended_config") or ""
+            if not text.strip():
+                raise ValueError(f"{name}: Golden Config holds no intended config")
+            return text
+    raise ValueError(f"{name}: no Golden Config record")
+
+
 def postprocessed_config(name: str) -> str:
     """The config to push: Golden Config's intended config with every secret resolved from
     Vault (design doc §4.2). Held in memory only; never written to disk or a log."""

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import requests
 
+from executor import inventory
 from executor.inventory import NAUTOBOT, nautobot_token
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,15 +33,7 @@ def session() -> requests.Session:
 
 
 def intended_config(device: str) -> str:
-    rows = session().get(f"{NAUTOBOT}/api/plugins/golden-config/golden-config/",
-                         params={"limit": 200, "depth": 1}, timeout=30).json()["results"]
-    for row in rows:
-        if (row.get("device") or {}).get("name") == device:
-            text = row.get("intended_config") or ""
-            if not text.strip():
-                raise ValueError(f"{device}: Golden Config holds no intended config")
-            return text
-    raise ValueError(f"{device}: no Golden Config record")
+    return inventory.intended_config(device)
 
 
 def intended_hash(device: str) -> str:

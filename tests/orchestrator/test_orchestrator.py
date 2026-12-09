@@ -320,3 +320,115 @@ def test_no_compliance_unless_the_push_is_confirmed(tmp_path, kw):
     rec, *_ = run(tmp_path, backup=lambda d: {"status": "green"},
                   compliance=lambda d, backup: asked.append(d) or {"status": "green"}, **kw)
     assert asked == [] and "compliance" not in rec.data
+
+
+# ---- docs/07 M11, I1-I5: per-secret hashes and the re-encoded-keys case ----
+
+from pathlib import Path   # noqa: E402
+
+from executor import secrethash   # noqa: E402
+
+INTENDED = (Path(__file__).resolve().parents[2] / "tests" / "expected" / "br1-rtr-01.cfg").read_text()
+VALUES = {"lab-tacacs/key": "t" * 30, "lab-ntp/key": "n" * 20,
+          "lab-bgp-as65001/password": "b" * 32,
+          "lab-local-account/secret": "$6$s$" + "h" * 20}
+KEYS_ONLY = ("-tacacs-server key 7 <redacted>\n+tacacs-server key 7 <redacted>\n"
+             "-ntp authentication-key 2 sha1 7 <redacted>\n+ntp authentication-key 2 sha1 7 <redacted>\n")
+LOAD_KEYS = {"status": GREEN, "session": "napalm_1", "diff": KEYS_ONLY,
+             "summary": {"added": 2, "removed": 2, "sections": ["tacacs-server key 7 <redacted>",
+                                                              "ntp authentication-key 2 sha1 7 <redacted>"]}}
+
+
+def post(values=VALUES):
+    return secrethash.REF.sub(lambda m: values[f"{m['group']}/{m['field']}"], INTENDED)
+
+
+class KeyClient(FakeClient):
+    def __init__(self, device, values=VALUES, **over):
+        super().__init__(device, **over)
+        self.values = values
+    def postprocessed_config(self): return post(self.values)
+
+
+class KeyIntent(Intent):
+    def __init__(self, fail=False, **kw):
+        super().__init__(**kw)
+        self.fail = fail
+    def intended_config(self, device):
+        if self.fail:
+            raise ValueError("Nautobot unreachable")
+        return INTENDED
+
+
+class KeyStore(Store):
+    def __init__(self, last=None):
+        super().__init__()
+        self.last = last
+    def last_confirmed(self, device): return self.last
+
+
+def baseline(values=VALUES, after="same"):
+    return {"run_id": "R20261208T100000Z-br1-rtr-01-aaaa", "mode": "push", "outcome": "confirmed",
+            "secrets": {k: secrethash.digest(v) for k, v in values.items()}, "snapshot_after": {"sha256": after}}
+
+
+def run_keys(tmp_path, client_values=VALUES, last=None, load=LOAD_KEYS, intent=None):
+    client = KeyClient("br1-rtr-01", values=client_values, load=load)
+    store, out = KeyStore(last), []
+    rec = workflow.run_change("br1-rtr-01", lambda d: client, intent or KeyIntent(), store, ok_verify,
+                              read=lambda prompt: rec_box["id"], write=out.append, lock_root=tmp_path)
+    return rec, client, store, out
+
+
+def test_reencoded_keys_with_the_same_secret_on_an_unchanged_router_end_no_change(tmp_path):
+    rec, client, store, out = run_keys(tmp_path, last=baseline())
+    assert rec.data["outcome"] == "no change"
+    assert rec.data["reason"].startswith("re-encoded, same secret")
+    assert "commit" not in client.calls and client.calls[-1] == "abort"
+    assert sorted(rec.data["secrets"]) == sorted(VALUES)
+    assert {e["verdict"] for e in rec.data["secret_lines"]} == {secrethash.SAME}
+    assert rec.data["secrets_compared_with"] == "R20261208T100000Z-br1-rtr-01-aaaa"
+    assert any(o.startswith("Key line: tacacs-server key") for o in out)
+    saved = json.dumps(store.saved)
+    assert not any(v in saved for v in VALUES.values())     # never a value in the record
+
+
+def test_same_secrets_but_the_router_changed_since_that_push_still_pushes(tmp_path):
+    rec, client, *_ = run_keys(tmp_path, last=baseline(after="different"))
+    assert rec.data["outcome"] == "confirmed" and "commit" in client.calls
+    assert any(s["name"] == "re-encoded keys only" and "goes ahead" in s["detail"] for s in rec.data["steps"])
+
+
+def test_no_earlier_hash_pushes_and_labels_the_lines(tmp_path):
+    rec, client, store, out = run_keys(tmp_path, last={"run_id": "R0", "secrets": None})
+    assert rec.data["outcome"] == "confirmed"
+    assert {e["verdict"] for e in rec.data["secret_lines"]} == {secrethash.NO_EARLIER}
+    assert rec.data["secrets_compared_with"] is None
+    assert "Key line: ntp authentication-key 2 sha1 <secret> [lab-ntp/key]: no earlier hash" in out
+
+
+def test_a_changed_secret_is_pushed(tmp_path):
+    rec, client, *_ = run_keys(tmp_path, client_values={**VALUES, "lab-tacacs/key": "u" * 30},
+                               last=baseline())
+    assert rec.data["outcome"] == "confirmed"
+    assert {e["secret"]: e["verdict"] for e in rec.data["secret_lines"]}["lab-tacacs/key"] == secrethash.CHANGED
+
+
+def test_other_lines_in_the_diff_are_pushed_with_the_keys_labelled(tmp_path):
+    load = {**LOAD_KEYS, "diff": KEYS_ONLY + " interface Management0\n+   no lldp transmit\n+   no lldp receive\n"}
+    rec, client, *_ = run_keys(tmp_path, last=baseline(), load=load)
+    assert rec.data["outcome"] == "confirmed"
+    assert {e["verdict"] for e in rec.data["secret_lines"]} == {secrethash.SAME}
+
+
+def test_hashes_not_available_never_stop_a_push(tmp_path):
+    rec, client, *_ = run_keys(tmp_path, last=baseline(), intent=KeyIntent(fail=True))
+    assert rec.data["outcome"] == "confirmed"
+    assert any(s["name"] == "secret hashes" and s["status"] == GREY for s in rec.data["steps"])
+    assert "secrets" not in rec.data
+
+
+def test_an_empty_diff_still_records_the_hashes(tmp_path):
+    rec, client, *_ = run_keys(tmp_path, last=baseline(), load={**LOAD_KEYS, "diff": "", "summary": None})
+    assert rec.data["outcome"] == "no change" and "already matches" in rec.data["reason"]
+    assert sorted(rec.data["secrets"]) == sorted(VALUES)

@@ -18,7 +18,10 @@ write deploy key, so a scheduled renewal's record reaches GitHub without VS Code
 (section 17): 14 alerts on the evidence and the syslog counts, each tested in promtool, routed by
 Alertmanager to a receiver that leaves a file per alert in Downloads; the four live proofs passed
 (max routes, BFD, a br4 restart, a stopped exporter), and the br4 restart found a false alarm that is
-now fixed (finding 8).
+now fixed (finding 8). **Step i built** (section 18): every push and
+rekey records the SHA-256 of each secret it sends, never the value, and names each redacted key line
+("re-encoded, same secret", "secret changed", "no earlier hash"); a push of only re-encoded keys on an
+unchanged router ends `no change`. Its live proof on br1 is next.
 
 Phase 7 compares what the network **is** with what Nautobot says it **should be**, and shows every
 result as evidence: **green** (matches intent), **red** (drift), **grey** (unknown or stale). Every
@@ -187,7 +190,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | f | Recording rules, the three states, the evidence dashboard; `link` and `bfd` red proofs (done, section 15) |
 | g | Compliance in Golden Config; 54 of 54 green; br4 boot-drift proof (done, section 16) |
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the live alert proofs (done, section 17) |
-| i | M11 per-secret hashes |
+| i | M11 per-secret hashes (built, section 18; live proof next) |
 | j | M12 single-feature pushes |
 | k | Close: done criteria with evidence, docs, README, `status.json` |
 
@@ -826,6 +829,61 @@ pushes, j), 9 (per-secret hashes, i), 10 (close, k).
 - **Health:** `uv run python observability/tests/check_alerts.py` (nothing firing);
   `docker compose ps syslog-reader` in `services/` (healthy); the evidence's `tool syslog` row green.
 - **What each alert means and what to do:** docs/runbook.md section 9.
+
+## 18. Step i: per-secret hashes in run records (built 2026-12-09; live proof next)
+
+**What it is.** EOS stores the TACACS+ and NTP keys as type 7 and re-encodes them with a new salt at
+every write, so every push diff shows them as a -/+ pair even when nothing changed (docs/02 §4.11;
+finding 6 of section 17). The diff is redacted, so the pair looks the same whether the secret changed or
+not. Step i records the SHA-256 of every secret a run sends, never the value, and judges each key line
+of a diff against the newest confirmed push of the same router. A diff that holds nothing but keys
+re-encoded with the same secret, on a router that still holds exactly what that push left, now ends
+`no change` with nothing committed, instead of a 120 s commit-confirm cycle that changes nothing.
+
+| Part | What |
+|---|---|
+| `executor/secrethash.py` | `values()` lines up Golden Config's intended config (secret references) with the postprocessed config (values) line by line and returns each value under `<Secrets Group>/<field>`, in memory only; `hashes()` turns them into SHA-256; `classify()` judges each key line of a redacted diff; `only_reencoded()`; `last_confirmed()` reads the newest confirmed push of a router from the local `netops-lab-backups` clone (read only) |
+| `orchestrator/workflow.py` step 4 | after the load: hashes into the record (`secrets`), a verdict per key line (`secret_lines`), the run compared with (`secrets_compared_with`); the labels shown under the diff before approval; the `no change` case (I5) |
+| `orchestrator/rekey.py` step 4 | each router's hashes into the rekey record (`secrets: {router: {...}}`) |
+| `python -m executor diff` | each key pair labelled in the output and the evidence file (verdicts only: the file goes to Downloads, so no hash) |
+| `executor/inventory.py` | `intended_config()` (the orchestrator's `intent.intended_config` now calls it) |
+| tests | `tests/executor/test_secrethash.py` (br1's real golden file as the intended config), workflow cases in `tests/orchestrator/test_orchestrator.py`, rekey and `executor diff` cases. 814 offline tests |
+
+Verdicts: **re-encoded, same secret** (a -/+ pair, hash equal to that push's); **secret changed** (hash
+differs: a rotation, pushed as before); **no earlier hash** (no confirmed push with hashes yet, or no
+hashes this run); **added** / **removed** (a key line with no partner). BGP passwords and the local
+account's SHA-512 hash are not re-encoded by EOS, so in a diff they are real changes; the K4 guard on
+BGP keys is unchanged.
+
+### Decisions (Tony, session 30; all as recommended)
+
+| # | Decision |
+|---|---|
+| I1 | Hashes computed in the orchestrator at step 4 from the intended and postprocessed configs it already fetches; values in memory only. If the two don't line up, the step is grey ("not available") and the push goes on as before |
+| I2 | Plain SHA-256. The run record already holds the routers' reversible type 7 keys in its snapshots, and every lab secret is long and machine-made, so a keyed hash would protect nothing more. Revisit (HMAC with a key in Vault) if records ever leave the private repo or a secret becomes human-chosen |
+| I3 | `secrets: {"lab-tacacs/key": "<sha256>", ...}` (section 6) plus `secret_lines`, one entry per key line with its group/field and verdict |
+| I4 | Each key line judged against the newest **confirmed push** of that router (rehearsals, renewals, rollbacks and `no change` runs are not a baseline) |
+| I5 | Only re-encoded keys with the same secret **and** the running config's SHA-256 equal to that push's `snapshot_after`: `no change`, reason "re-encoded, same secret", session aborted. Same secrets on a router that changed since (a boot, an abort drift, a rekey): the push goes ahead with the lines labelled |
+| I6 | `push` (and rehearsals) and `rekey` record hashes; `renew` pushes no config |
+| I7 | `executor diff` labels key lines too, verdicts only |
+| I8 | Offline tests; the live proof on br1 (below), each router step asked separately |
+
+### The proof (section 8 criterion 9)
+
+1. `executor diff br1-rtr-01`: the key lines labelled **no earlier hash** (no push has recorded hashes yet).
+2. Push br1: commits as before (the key lines are all it changes); the record carries `secrets` for
+   lab-tacacs/key, lab-ntp/key, lab-bgp-as65001/password and lab-local-account/secret.
+3. `executor diff br1-rtr-01` again: the key lines labelled **re-encoded, same secret as in** step 2's run.
+4. Push br1 again: ends **`no change`: re-encoded, same secret**, nothing committed, the router untouched.
+
+### Runbook
+
+- A push or `executor diff` now prints `Key line: ... [<group>/<field>]: <verdict>` under the diff.
+  "re-encoded, same secret" is the noise of section 17 finding 6, now named; "secret changed" is a real
+  key change (a rotation) and is pushed.
+- A push that ends `no change: re-encoded, same secret` changed nothing on the router: nothing to do.
+- The first push of a router after this step carries "no earlier hash" once; from then on its key lines
+  are judged.
 
 ## Sources
 

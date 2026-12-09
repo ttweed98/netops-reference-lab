@@ -443,3 +443,24 @@ def test_another_rotated_key_in_a_core_diff_names_the_cause(tmp_path, clock):
     rec, _, lab, _ = go(tmp_path, clock, over=over)
     assert rec.data["outcome"] == "refused" and "10.3.1.3" in rec.data["reason"]
     assert "One AS at a time" in rec.data["reason"] and not did(lab, "commit")
+
+
+class HashIntent(Intent):
+    """intended_config with one secret reference: the fake client's config is 'hostname <router>'."""
+    def intended_config(self, d):
+        return '{{ "lab-x" | get_secret_by_secret_group_name("key") }}\nend\n'
+
+
+def test_a_rekey_records_each_routers_secret_hashes_never_a_value(tmp_path, clock):
+    """docs/07 M11, I6: the hash of what each router was sent (here the whole first line)."""
+    from executor import secrethash
+    rec, *_ = go(tmp_path, clock, intent=HashIntent())
+    assert rec.data["outcome"] == "confirmed", rec.data.get("reason")
+    assert rec.data["secrets"] == {n: {"lab-x/key": secrethash.digest(f"hostname {n}")}
+                                   for n in ["br1-rtr-01", "dc-core-01", "dc-core-02"]}
+
+
+def test_a_rekey_without_hashes_goes_on_and_says_so(tmp_path, clock):
+    rec, *_ = go(tmp_path, clock)              # this Intent has no intended_config
+    assert rec.data["outcome"] == "confirmed"
+    assert any(s["name"].endswith("secret hashes") and s["status"] == "grey" for s in rec.data["steps"])

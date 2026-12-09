@@ -180,6 +180,8 @@ All read-only unless noted. Scripts that write a report put it in the reports fo
 - **A router change:** check the clock, `uv run python -m executor diff <router>`, then
   `uv run python -m orchestrator push <router>`; read the diff and type the run ID.
   Add `--rehearse` to run every step and roll back on purpose.
+  Each redacted key pair in the diff is labelled (docs/07 §18): "re-encoded, same secret" is
+  only EOS re-encoding a type 7 key; a push whose diff holds nothing else ends `no change`.
 - **After any template or config-context change:** commit and push; then
   `nautobot/setup/git_repos.py`, `nautobot/setup/export_fixtures.py` (no diff, or commit
   it), `nautobot/setup/golden_config.py --run` (6 of 6 identical; it also runs compliance),

@@ -66,6 +66,7 @@ A push's backup and compliance results are in its run record and never change it
 
 import sys
 
+from executor import secrethash
 from orchestrator import intent, runrecord
 from orchestrator.executor_client import ExecutorClient
 from orchestrator import scheduled
@@ -77,6 +78,7 @@ from orchestrator.workflow import TIMER_S, run_change
 class Store:
     ready = staticmethod(runrecord.ready)
     save = staticmethod(runrecord.save)
+    last_confirmed = staticmethod(secrethash.last_confirmed)   # docs/07 M11: the baseline for key lines
 
 
 def main(argv: list[str]) -> int:
