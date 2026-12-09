@@ -749,7 +749,11 @@ reader, `BgpMaxRoutesLimit`, `LoginFailures`).
 | Delivery (a test alert `ReceiverTest@lab-test`, sent with amtool, ending by itself after 2 min) | `alert-20261208T233131Z-ReceiverTest-lab-test-FIRING.txt` 30 s after it was sent (the group wait); `alert-20261208T233631Z-ReceiverTest-lab-test-RESOLVED.txt` 5 min later (the group interval) |
 | Piece 2 applied, first try (`step-h-piece2-apply-20261208T234536Z.txt`) | rules **66** (52 + 14), none unhealthy; the reader did not start (finding 1), so the new `tool syslog` row went grey and `EvidenceStale` went pending for it: a stopped reader shows, as H4a meant |
 
-The live alert proofs (H8) follow.
+| `EvidenceStale@lab` for real, while the reader was down (finding 1) | `alert-20261208T235729Z-EvidenceStale-lab-FIRING.txt`; after the fix, `alert-20261209T000229Z-EvidenceStale-lab-RESOLVED.txt` |
+| H8 proof (2), the `bfd 4` fault on br4-rtr-01's link to dc-core-02, watched by `check_alerts.py --watch 1200 --expect BgpUpBfdDown@br4-rtr-01,BgpUpBfdDown@dc-core-02 --may BgpSessionDown@br4-rtr-01,BgpSessionDown@dc-core-02` (`alert-check-20261209T000307Z.txt`) | both pending at 00:04:07Z, firing at 00:05:07Z after the 1 min `for:`; files `...000529Z-BgpUpBfdDown-br4-rtr-01-FIRING.txt` and `-dc-core-02-FIRING.txt` ("BGP to 10.4.1.3 is up but its BFD session is down"); nothing active at 00:09:37Z; both `RESOLVED` files at 00:10:29Z; `BgpSessionDown` never fired; **RESULT PASS**. Afterwards `executor diff dc-core-02` green, only the key lines of finding 6 (`diff-20261209T000844Z.json`) |
+| Recovery after the host rebooted overnight (2026-12-09, Windows update), with alerts live | runbook section 4 as rewritten from findings 3-5; all six routers pushed and confirmed, each 9 of 9 compliant; lab-state backup rerun GREEN; renewal rerun green; evidence **816 rows green**, `check_alerts.py` PASS, nothing firing. `EvidenceStale@dc-core-01` went pending for the stale backup rows (finding 5) and cleared before its 10 min |
+
+Proofs (1) `maxroutes`, (3) the br4 restart and (4) the stopped exporter follow.
 
 ### Findings
 
@@ -759,6 +763,29 @@ The live alert proofs (H8) follow.
    keeps every COPY in a folder the base already has.
 2. **amtool warns about its label parser** for an annotation with a space, then parses it with the classic
    parser; the alert arrived as sent. Only the manual test alert uses amtool.
+3. **`containerlab redeploy` replaces the `netops-mgmt` network.** After the host rebooted, Vault, Nautobot,
+   the services and observability would not start: "network ... not found", the old network's ID. Postgres
+   and Redis, not on that network, started. `docker compose up -d --force-recreate` attaches them by name
+   again; nothing is lost (volumes). The old runbook said `docker compose up -d`: it had only ever followed
+   a rebuild, never a reboot with the containers still there.
+4. **The power-loss order was circular.** Router verification now checks the hosts behind the router
+   (docs/02 5.16, h6), and the hosts can't be green until Kea runs, which waits for `orchestrator hosts`,
+   which the runbook put after the pushes. br1-rtr-01's first push (`R20261209T105533Z-br1-rtr-01-7c18`)
+   rolled back: every router check green, br1-host-01 red on all eight VLANs. The router never changed.
+   New order: DC servers, their namespace containers, branch hosts, RADIUS and the supplicants, then the
+   pushes (runbook section 4).
+5. **Timers that fire during an outage write a red report and do not run again by themselves.** The
+   lab-state backup (01:43; Vault and Nautobot down), the renewal (05:47; red only because Kea was not
+   running, nothing was due) and the collector's hourly backups and compliance reads, which kept
+   dc-core-01's pre-push rows until the next hour and set `EvidenceStale` pending. Each was rerun by hand
+   (runbook section 4, step 12) and went green.
+6. **The TACACS+ and NTP key lines show in diffs before and after a push.** Intent writes both keys in
+   clear (type 0) and EOS stores them as type 7, re-encrypted each time, so the text differs; after the
+   pushes some routers showed both lines, some one. Not drift: compliance was 9 of 9 on every router.
+7. **Seen once, not reproduced:** the first `check_kea.sh` after the branch hosts took their leases
+   found a DDNS update signed with the standby's key (`data-ddns-dc-srv-02`) in the lease test's window,
+   though both servers were in hot-standby. The next run passed every check, failover included. Most
+   likely an update the standby's D2 had queued while the pair came up; watch for it after the next restart.
 
 ### Runbook
 

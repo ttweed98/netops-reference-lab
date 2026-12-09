@@ -36,7 +36,8 @@ Contents: [1 Before you start](#1-before-you-start) ·
   lab-state backups.
 - **Three Git repositories:** this one (public), `netops-lab-intended` (public,
   Golden Config's intended configs) and `netops-lab-backups` (private, router backups
-  and run records), cloned beside this one in `~/projects/`.
+  and run records). `netops-lab-backups` is cloned beside this one in `~/projects/`;
+  `netops-lab-intended` is not cloned on the host (Golden Config keeps its own copy).
 
 ## 2. First build, in the order the lab was built
 
@@ -88,31 +89,64 @@ The collector exporter and every timer start with the host; the exporter retries
 
 ## 4. After a power loss
 
-No container has a restart policy and Vault always comes back sealed. In this order:
+No container has a restart policy and Vault always comes back sealed. The redeploy in
+step 2 replaces the `netops-mgmt` network, so every stopped container on it points at a
+network that no longer exists ("network ... not found"): start each one with
+`--force-recreate`, never a plain `docker compose up -d`. Nothing is lost; the data is in
+volumes. A router push verifies the hosts behind the router too, so the hosts come back
+before any push (proven 2026-12-09, docs/07 section 17, findings 3-6). In this order:
 
-1. `git status` in the three repositories.
+1. `git status` in this repository and in `netops-lab-backups`.
 2. The lab without `--cleanup`, so every router keeps its saved config:
    `sudo containerlab redeploy -t topology/lab.clab.yml`. Wait about 2 minutes.
-3. Vault: `docker compose up -d` in `services/vault`, unseal twice,
+3. Vault: `docker compose up -d --force-recreate` in `services/vault`, unseal twice,
    `uv run --with hvac==1.0.2 python services/tests/check_vault.py`.
-4. Nautobot: `docker compose up -d` in `nautobot/`, then `sh nautobot/tests/check_apps.sh`.
-5. Services: `docker compose up -d` in `services/` (the data-plane name servers, Kea,
-   RADIUS and the supplicants will fail here until step 8; that is expected).
-6. **Boot drift:** at every boot EOS rejects Management0's `no lldp transmit` and
-   `no lldp receive` lines. `uv run python -m executor diff` on all six; push each router
-   that shows `interface Management0`, one at a time, cores last.
-7. The Linux nodes' addresses and the branch hosts' DHCP clients:
-   `uv run python -m executor hosts --check`, then `uv run python -m orchestrator hosts`.
-8. The containers that live in the nodes' namespaces:
+4. Nautobot: `docker compose up -d --force-recreate` in `nautobot/`, wait about 4 minutes,
+   then `sh nautobot/tests/check_apps.sh`.
+5. Services: `docker compose up -d --force-recreate` in `services/`. Kea and D2 exit
+   ("this node has no 10.0.30.10 yet") and the data-plane name servers start without their
+   addresses until step 7; that is expected.
+6. **Boot drift, read only:** at every boot EOS rejects Management0's `no lldp transmit` and
+   `no lldp receive` lines. `uv run python -m executor diff` on all six; expect
+   `interface Management0` on each. Do not push yet (step 10). The `tacacs-server key 7`
+   and `ntp authentication-key ... 7` lines show in most diffs, before and after a push:
+   intent writes both keys in clear (type 0) and EOS stores them re-encrypted, so the
+   type-7 text differs from run to run. They are not drift.
+7. The DC servers' addresses, then the containers in their namespaces:
    ```
-   uv run python -m executor radius render
-   cd ~/projects/netops-reference-lab/services && docker compose up -d --force-recreate dns-dc-ns-01 dns-dc-srv-01 dns-dc-srv-02 d2-dc-srv-01 d2-dc-srv-02 kea-dc-srv-01 kea-dc-srv-02 radius-01 radius-02 supplicant-br1-host-01 supplicant-br2-host-01 supplicant-br3-host-01 supplicant-br4-host-01
+   uv run python -m executor hosts --check
+   uv run python -m orchestrator hosts dc-srv-01 dc-srv-02 dc-ns-01
+   cd ~/projects/netops-reference-lab/services && docker compose up -d --force-recreate dns-dc-ns-01 dns-dc-srv-01 dns-dc-srv-02 kea-dc-srv-01 kea-dc-srv-02 d2-dc-srv-01 d2-dc-srv-02
    cd ~/projects/netops-reference-lab
    ```
-9. `sh services/tests/check_dns.sh data`, `sh services/tests/check_kea.sh`,
-   `uv run python -m executor supplicants --check`, `uv run python -m collector ddi`.
-10. Observability: `docker compose up -d` in `observability/`, then the evidence check
-    (section 5).
+   Then `sh services/tests/check_dns.sh data` (a secondary's serial can lag the primary for
+   its first minute) and `sh services/tests/check_kea.sh` (its br1-host-01 lease test fails
+   until step 8).
+8. The branch hosts' DHCP clients: `uv run python -m orchestrator hosts br1-host-01
+   br2-host-01 br3-host-01 br4-host-01`, then `uv run python -m executor hosts --check`.
+9. RADIUS and 802.1X:
+   ```
+   uv run python -m executor radius render
+   cd ~/projects/netops-reference-lab/services && docker compose up -d --force-recreate radius-01 radius-02 supplicant-br1-host-01 supplicant-br2-host-01 supplicant-br3-host-01 supplicant-br4-host-01
+   cd ~/projects/netops-reference-lab
+   ```
+   Then `uv run python -m executor supplicants --check`, `uv run python -m collector ddi` and
+   `sh services/tests/check_kea.sh` again: all green before any push.
+10. **The pushes:** `uv run python -m orchestrator push <router>` for each router that showed
+    `interface Management0`, one at a time: br1, br2, br3, br4, then dc-core-02, then
+    dc-core-01. Each push verifies the router and the hosts cabled to it, then takes a
+    backup and runs compliance, so the backups that went stale in the outage are fresh again.
+    A push made before steps 7-9 are green rolls back (verification did not pass); nothing
+    changes, and the push works once the hosts are back.
+11. Observability: `docker compose up -d --force-recreate` in `observability/`.
+12. **The timers that fired during the outage** ran against stopped containers and wrote a
+    red report. Run again whichever fell inside it:
+    `sudo systemctl start netops-lab-backup.service` (01:43),
+    `sudo systemctl start netops-cert-renewal.service` (05:47), and
+    `sudo systemctl start netops-collector-backups.service netops-collector-compliance.service`
+    (hourly at :23 and :33; run them after the pushes, or the evidence keeps the stale backup
+    rows until the next hour and `EvidenceStale` goes pending). Read each journal (section 5).
+13. The evidence check and the alerts (section 5): every row green, nothing firing.
 
 A `containerlab deploy --reconfigure` is different: it resets every router to the
 bootstrap. After one, run `topology/bootstrap.py verify --set-staged` and push every
