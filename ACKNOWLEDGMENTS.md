@@ -41,7 +41,7 @@ This lab is built from public work by people and organizations who share what th
 
 ## Projects
 
-Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; rsyslog; FreeRADIUS; wpa_supplicant (Jouni Malinen); [age](https://github.com/FiloSottile/age) (Filippo Valsorda); [rclone](https://rclone.org/) (Nick Craig-Wood); gnmic; Prometheus; Grafana.
+Nautobot and its Golden Config, Nornir, Secrets Providers, DNS Models and BGP Models apps (Network to Code); Nornir; NAPALM; Netmiko; containerlab; netlab; Arista cEOS; ISC Kea and BIND 9; HashiCorp Vault; tac_plus-ng (Marc Huber); chrony; rsyslog; FreeRADIUS; wpa_supplicant (Jouni Malinen); [age](https://github.com/FiloSottile/age) (Filippo Valsorda); [rclone](https://rclone.org/) (Nick Craig-Wood); gnmic; Prometheus and Alertmanager; Grafana; [netutils](https://github.com/networktocode/netutils) (Network to Code), whose `section_config` cuts a config into compliance features; [hier_config](https://github.com/netdevops/hier_config), which writes the remediation lines of a single-feature config plan.
 
 ## Services
 

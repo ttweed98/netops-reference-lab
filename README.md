@@ -39,12 +39,12 @@ its dashboard rows green.
 **Live build status:** [devnetauto.com/lab](https://devnetauto.com/lab), read from
 [`status.json`](status.json) in this repository.
 
-> **Where v1 stands.** Phases 0 to 6 are done, and Phase 7 (monitoring and evidence)
-> is built up to compliance: the topology, the source of truth, config generation
-> and deployment, DDI with RADIUS and 802.1X, backups, streaming telemetry, the
-> evidence model and per-feature compliance all run and are proven. Still to come:
-> alerts, single-feature pushes from approved plans, per-secret hashes in run
-> records, then the recorded demo (Phase 8). Details under [Status](#status).
+> **Where v1 stands.** Phases 0 to 7 are done: the topology, the source of truth,
+> config generation and deployment, DDI with RADIUS and 802.1X, backups, streaming
+> telemetry, the evidence model, per-feature compliance, alerts, single-feature pushes
+> from approved plans and per-secret hashes in run records all run and are proven.
+> Next is Phase 8: adding a branch from Nautobot end to end, and the recorded demo.
+> Details under [Status](#status).
 
 ![NetOps Reference Lab v1 topology](docs/img/topology-v1.svg)
 
@@ -240,7 +240,22 @@ Every router change is one run with one run ID
 
 The record names what changed, every check with its raw reply, the timings and the
 outcome, and the router's running config is then named by that run ID
-(`config_version`) on every graph.
+(`config_version`) on every graph. The record also holds a SHA-256 of every secret the
+change sent, never the secret itself, so each key line in a diff is named: EOS
+re-encoding a key it stores reversibly ("re-encoded, same secret") or a real change. A
+push whose diff holds nothing but re-encoded keys on an unchanged router ends "no
+change" and commits nothing.
+
+**One feature at a time.** A change can also come from a Golden Config **config
+plan** for one feature: Nautobot works out the lines that bring the feature back to
+intent (including the `no` lines that remove what shouldn't be there), a person reads
+and approves the plan in Nautobot, and `orchestrator push <router> --plan <id>` merges
+it in a config session. Before anything is committed, two checks run on the loaded
+session: nothing outside that feature may change, and the feature must then equal
+intent; either failing refuses the run. The same commit confirm, verification and
+rollback follow, and the plan is marked Completed or Failed in Nautobot. Golden
+Config's own deploy stays off: Nautobot never changes the network
+([docs/07 §19](docs/07-observability-design.md)).
 
 ## Backups
 
@@ -264,12 +279,12 @@ Design and proof: [docs/06](docs/06-backups-design.md).
 
 ## How it checks things
 
-Checking happens at four points, and every result is green (matches intent), red
+Checking happens at five points, and every result is green (matches intent), red
 (drift) or grey (unknown or stale), never green by default:
 
 1. **Before a change, in CI:** every template renders for every router, with its
    must-have lines, matching its golden file; the compliance rules cover every line
-   exactly once; config contexts match their schemas; about 750 offline tests; the
+   exactly once; config contexts match their schemas; about 860 offline tests; the
    Prometheus rules pass their unit tests; no secret anywhere in Git history.
 2. **During a change:** the diff is read before anything commits, and after the
    commit the orchestrator verifies three levels (config reads back as intended; BGP
@@ -297,7 +312,14 @@ Checking happens at four points, and every result is green (matches intent), red
    Stopping gnmic or the exporter, or freezing a router, turned its rows grey and
    never green. A WAN link down and a BFD failure turned exactly the expected rows
    red, and green again after. A router restart's boot drift showed as one red
-   compliance feature until a push restored it.
+   compliance feature until a push restored it, and then until an approved
+   single-feature plan restored it. Each alert fired on its own fault, left its file
+   and cleared.
+5. **Alerts:** 14 alerts read the same evidence (a red row raises the alert for its
+   check, a grey row only "no fresh reading", never a false "down"), each with a wait
+   measured from real faults so a router restart doesn't page, each tested as code in
+   CI. Alertmanager sends them to a small receiver on the host that leaves one file
+   per alert and router, firing and then resolved.
 
 Design and proofs: [docs/07](docs/07-observability-design.md).
 
@@ -368,8 +390,8 @@ history. Every tool and image is pinned to an exact version, with image digests,
 | 4 | Config generation and deploy | Done: every router configured from intent with commit confirm |
 | 5 | DDI: DHCP, DNS, IPAM, RADIUS, 802.1X | Done |
 | 6 | Backups to Git | Done: router backups, lab-state backups, restore test |
-| 7 | Monitoring and evidence | **In progress:** telemetry, evidence, dashboards and compliance done; alerts, single-feature pushes from approved Golden Config plans and per-secret hashes in run records to come |
-| 8 | README and recorded demo | Next: "Add branch" for br5, the recording |
+| 7 | Monitoring and evidence | Done: telemetry, evidence, dashboards, compliance, alerts, single-feature pushes from approved Golden Config plans, per-secret hashes in run records |
+| 8 | README and recorded demo | **In progress:** "Add branch" for br5, the recording |
 
 Each phase's design doc records what was decided, how it was built and the evidence
 that it works. Known limits of the platform are recorded as deviations (docs/03,
@@ -497,6 +519,11 @@ uv sync
 uv run python nautobot/seed/seed.py --plan   # show what will be loaded; changes nothing
 uv run python nautobot/seed/seed.py          # load it
 ```
+
+The services (TACACS+, NTP, syslog, DNS, Kea, RADIUS) and the observability stack
+(gnmic, Prometheus, Grafana, Alertmanager) start after Vault and Nautobot, each with
+its own secrets from Vault; [docs/runbook.md](docs/runbook.md) sections 2 and 3 give
+the full order and every command, and section 4 the recovery after the host restarts.
 
 Nautobot is then at <http://localhost:8080> (log in with the superuser from
 `nautobot/.env`). The seed script is safe to run again: a second run reports

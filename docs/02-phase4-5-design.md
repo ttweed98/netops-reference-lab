@@ -37,8 +37,8 @@
 | 4 | Config generation + deploy (this document, §4) | Done 2026-12-05 |
 | 5 | **DDI: DHCP + DNS + IPAM** (this document, §5), with RADIUS, 802.1X and DHCP snooping (§5.8) | Done 2026-12-06 (§5.7) |
 | 6 | Backups (`docs/06-backups-design.md`) | Done 2026-12-07 (docs/06 §7) |
-| 7 | Monitoring and evidence | Active |
-| 8 | README + demo | Planned |
+| 7 | Monitoring and evidence (`docs/07-observability-design.md`) | Done 2026-12-09 (docs/07 §20) |
+| 8 | README + demo | Active |
 
 `status.json` and the landing page move to eight phases in the first Phase 4 commit.
 

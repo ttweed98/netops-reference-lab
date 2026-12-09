@@ -1,6 +1,7 @@
 # Phase 7: Monitoring and evidence (design)
 
-Status: **approved, session 23 (2026-12-07)**. Decisions M1-M12 taken by Tony in session 23, all as
+Status: **Phase 7 done, 2026-12-09 (session 30); every done criterion with its evidence in section 20.**
+Design approved in session 23 (2026-12-07): decisions M1-M12 taken by Tony, all as
 recommended; the build steps (section 9) follow in order, each proven before the next. **Steps a, b
 and c done** (sections 10-12): the paths cEOS serves, the gNMI call names, a gap in the routers found
 and closed (every gNMI call now authorized per call through TACACS+). **Step d done** (section 13):
@@ -197,7 +198,7 @@ that diff with the same `section_config` rules as compliance. Removals come from
 | h | Alerting rules and their tests; the webhook receiver; syslog reader; the live alert proofs (done, section 17) |
 | i | M11 per-secret hashes (done, section 18) |
 | j | M12 single-feature pushes (done, section 19) |
-| k | Close: done criteria with evidence, docs, README, `status.json` |
+| k | Close: done criteria with evidence, docs, README, `status.json` (done, section 20) |
 
 ## 10. Step a: proven (2026-12-07)
 
@@ -998,6 +999,36 @@ refused. Still open: 10 (close, k).
 - **Refused as stale:** compliance ran after the plan was made; generate the plan again.
 - A plan marked Failed by a refusal has a note saying why; it is never pushed again: generate a new one.
 - Golden Config's deploy jobs stay disabled (`golden_config.py --plans` checks it).
+
+## 20. Phase 7 done (2026-12-09): each criterion and its evidence
+
+| # | Criterion (section 8) | Met by | Evidence |
+|---|---|---|---|
+| 1 | gnmic streams from all six over verified TLS; stopped gnmic or an unreachable router turns grey, never green | steps d, f | §13 (`telemetry-check-20261207T232216Z`, 46 of 46; the gnmic grey proof `-232308Z`); §15 (`evidence-check-20261208T152823Z-pause4`: a paused br4 grey, none green) |
+| 2 | `svc-telemetry` can't Set or configure; accounting at both TACACS+ servers | steps b, c | §11 (`check_tacacs.py` 34 of 34 per server); §12 (`gnmi_role_check.py` 48 of 48: Set refused, every call accounted) |
+| 3 | Intent against observed all green; `link` and `bfd` turn exactly the expected rows red, then green | step f | §15 (`-143430Z-brlink4`: the 8 expected rows; `-150201Z-bfd4`: the 2 BFD ends; green after) |
+| 4 | Compliance 6 × 9 green; br4 boot drift red only in `interfaces`, a push green | step g | §16 (`compliance-check-…163828Z`, `evidence-check-20261208T180904Z-restart4` PASS); again in §19 |
+| 5 | One evidence dashboard: DDI, backups, compliance, telemetry, each with source, read time and state; a stopped tool grey | steps e, f, g | §14 (`--grey`, `--stale` proofs), §15 (the Evidence dashboard), §16 (compliance rows and their 2 h limit) |
+| 6 | `config_version` per router = its newest confirmed run; runs as annotations | steps e, f | §14 (`netops_config_version_info`), §15 (run annotations on the router dashboard); plan pushes count too (§19) |
+| 7 | Every alert has a promtool test in CI; `BgpMaxRoutesLimit`, `BgpUpBfdDown`, `BootDriftManagement0` proven live with their files | step h | §17 (14 alerts, 10 test groups in CI; the four live proofs with their FIRING and RESOLVED files) |
+| 8 | An approved single-feature plan pushed with commit confirm turns its feature green; a plan reaching another feature is refused | step j | §19 (`R20261209T212201Z-br4-rtr-01-77d1` Completed, compliance 9 of 9; `R20261209T213642Z-br4-rtr-01-7e66` refused, "feature ntp changed") |
+| 9 | Per-secret hashes in run records; an unchanged re-push reports "re-encoded, same secret" | step i | §18 (`R20261209T195519Z-br1-rtr-01-e017` with hashes; `R20261209T200315Z-br1-rtr-01-6b12` `no change`) |
+| 10 | Docs, README, ACKNOWLEDGMENTS, the diagram and `status.json` in one push | step k | this commit: docs/07 status and this section, docs/02 §2, README (where v1 stands, how a change is made, the checks, status, run it), ACKNOWLEDGMENTS (hier_config, netutils, Alertmanager), `status.json` phase 7 done and phase 8 active. The diagram is unchanged and current (its CI check): steps h to j added no node or service on the management network |
+
+CI: every Phase 7 commit green on the Actions page except four step h runs (#131, #133, #134, #136) that
+failed on a test race, not on the code; fixed in `4d26804` (session 30), green since.
+
+**Open after Phase 7** (none blocks Phase 8):
+- **A row that only an error run makes lingers grey for an hour.** The DDI run of 21:02Z on 2026-12-09
+  (Nautobot down for its rebuild) wrote three `… : intent` rows; the runs after it were green and don't
+  have those rows, but the rules keep a row seen in the last hour (F2), so the three stayed grey and
+  `EvidenceStale@lab` stayed firing until they aged out. Correct (unknown is never green), but noisy;
+  a fix belongs in the rules (drop a tool's rows that its newest result doesn't hold).
+- The orchestrator still uses the superuser Nautobot token (a scoped token, J2's approver check).
+- The collector exporter on the diagram (it is a process on the lab host, not a management-network service).
+- Grafana's password-change procedure is untested (§13); `executor diff` cuts the first letter of some
+  section names (`nterface`, `anagement`; cosmetic).
+- Screenshots for devnetauto.com/lab (the Evidence dashboard, an alert file) and the website redesign.
 
 ## Sources
 
